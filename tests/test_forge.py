@@ -172,7 +172,11 @@ def test_mr_pushes_the_branch_and_opens_a_draft_from_the_packet(hc, monkeypatch,
     body = Path(create[create.index("--body-file") + 1]).read_text()
     assert "- add function" in body and "- mul function" in body
     assert "Automated review: ship" in body and "Risk tier: low" in body
-    assert "- [x] add(a, b) returns the sum — `test_add`" in body and "Checks: build pass, tests pass (full suite)" in body
+    assert "- [x] add(a, b) returns the sum — `test_add`" in body
+    # "done" comes with its proof: each check's command and the end of its output from the final full suite
+    assert "Checks: the final full suite at `" in body and "- build: pass" in body and "- tests: pass" in body
+    assert "<summary>tests — pass: end of output</summary>" in body and "2 passed" in body
+    assert "$ " in body and "-m pytest" in body
     assert body.rstrip().endswith("Closes #34")
     p = hc.progress()
     assert p["mr"]["url"].endswith("/merge_requests/7") and p["mr"]["base"] == "main"
@@ -252,3 +256,24 @@ def test_private_mode_request_carries_only_the_code(hc, monkeypatch, tmp_path):
     assert run_cli(hc, "mr", "calc") == 0
     files = subprocess.run(["git", "ls-tree", "-r", "--name-only", "feat/calc"], cwd=hc.bare, capture_output=True, text=True).stdout
     assert "calc/add.py" in files and ".semipilot" not in files
+
+
+def test_mr_without_check_output_says_it_is_not_verified(hc, monkeypatch, tmp_path):
+    from semipilot import review
+    hc.scenario()
+    o, _ = hc.run()
+    o.progress.check_results = []
+    assert "it is not verified" in review.mr_body(o)
+    hc.cfg["forge"]["check_output_lines"] = 0
+    o.progress.check_results = [{"name": "tests", "passed": True, "seconds": 1, "output": "x" * 50}]
+    body = review.mr_body(o)
+    assert "- tests: pass" in body and "<details>" not in body
+
+
+def test_check_output_with_backticks_keeps_its_fence(hc):
+    from semipilot import review
+    hc.scenario()
+    o, _ = hc.run()
+    o.progress.check_results = [{"name": "lint", "passed": True, "seconds": 1, "cmd": "lint", "output": "```bad```"}]
+    body = review.mr_body(o)
+    assert "````\n$ lint\n```bad```\n````" in body

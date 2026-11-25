@@ -194,9 +194,10 @@ def legacy_config_notes(cfg: dict) -> list[str]:
 # must stay uncommitted: ignored by the clean-tree check, left out of every commit, kept through every reset, and
 # off-limits to the agents.
 PRIVATE_PATHS = [".semipilot/", ".agents/skills/semipilot-*/", ".claude/skills/semipilot-*/", "scripts/kb/",
-                 ".githooks/", "docs/cards/", ".github/workflows/knowledge-layer*.yml"]
+                 ".githooks/", "docs/cards/", ".github/workflows/knowledge-layer*.yml",
+                 ".claude/hooks/semipilot_guard.py", ".claude/hooks/semipilot-guard.json"]
 PRIVATE_IF_UNTRACKED = ["AGENTS.md", "CLAUDE.md", "docs/README.md", "docs/decisions.md", "docs/dependencies.md",
-                        "docs/CHANGELOG.md"]
+                        "docs/CHANGELOG.md", ".claude/settings.local.json"]
 EXCLUDE_BEGIN = "# >>> semipilot local files (managed by semipilot: `private` / `git.local_paths` in .semipilot/config.yaml)"
 EXCLUDE_END = "# <<< semipilot local files"
 

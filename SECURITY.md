@@ -16,12 +16,16 @@ cannot do, and how to report a problem.
 Denied on every call by the harness's own permission rules (deny wins over any allow):
 `git push`, `git commit`, `git reset`, `git clean`, `git checkout`, `git switch`, `git branch`, `git stash`,
 `git rebase`, `git merge`, `rm`, `sudo`, `npm install`, `pip install`, `npm publish`, `docker`, `kubectl`,
-`terraform`, `curl`, `wget`, and web access. Flags that would disable these rules (`--allow-all-tools`, `--yolo`,
+`terraform`, `curl`, `wget`, and web access — plus what `protect:` names ([docs/protect.md](docs/protect.md)):
+by default the forge CLIs (`gh`, `glab`), deploy CLIs and remote Supabase commands, and on Claude Code reading or
+editing `.env*`, key files and `secrets/`. Flags that would disable these rules (`--allow-all-tools`, `--yolo`,
 `--dangerously-skip-permissions`, `bypassPermissions`, …) and every session-resume flag are refused before a
 process starts.
 
 Verified after every call, independent of the agent: the run branch is still checked out; locked tests are unchanged;
-only the task's files changed; the diff is within its cap; your checks pass. Violations are reverted or stop the run.
+only the task's files changed; no protected file changed and no added line looks like a credential
+(`protect.diff_patterns`); the diff is within its cap; your checks pass. Violations are reverted or stop the run;
+a protected change stops it before anything is committed.
 A tree reset never runs on a branch other than the run branch.
 
 On Claude Code, settings files are not loaded for loop calls (`--setting-sources ""`), so a repository's

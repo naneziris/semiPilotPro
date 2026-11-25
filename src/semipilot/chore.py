@@ -36,6 +36,7 @@ from . import forge, usage as usage_mod
 from .config import INSTRUCTION_CANDIDATES, Layout, instructions_file, local_set, sync_excludes
 from .harness import UnknownHarnessError, get_harness
 from .orchestrator import _ANSI, Git, TestLock, blocked_question, render_prompt, run_checks
+from . import guard
 from .runner import HaltRun, Runner
 
 PROTECTED = ("docs/cards/", ".github/instructions/")
@@ -317,6 +318,11 @@ class Chore:
             changed = [f for f in self.git.changed_files(base_sha) if not self.managed(f)]
             viol = lock.violations()
             bad = [f for f in changed if self.protected(f)]
+            found = guard.scan_change(guard.from_config(self.cfg), changed,
+                                      self.git.added_lines(base_sha, exclude=[self.lay.rel(self.lay.root) + "/"])) if changed else []
+            if found:  # a protected file or a credential: no second attempt, the branch is dropped
+                self.log(f"chore {chore}: protected change — {guard.describe(found)}")
+                return {"status": "failed", "detail": "protected change: " + guard.describe(found)}
             add, rem = self.git.diff_lines(base_sha, exclude=[self.lay.rel(self.lay.root) + "/"])
             if res.timed_out:
                 errors = "The previous attempt timed out."

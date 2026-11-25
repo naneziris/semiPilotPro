@@ -6,7 +6,7 @@ compatibility: "Needs python3 for scripts/kb/kb.py (or Node for knowledge layers
 argument-hint: "<feature-slug>"
 metadata:
   author: Nikos Aneziris
-  version: "0.3.0"
+  version: "0.4.0"
   suite: semipilot
 ---
 

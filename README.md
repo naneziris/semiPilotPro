@@ -48,7 +48,7 @@ evidence per acceptance criterion. See [docs/autonomy.md](docs/autonomy.md).
 ## Quick start
 
 ```bash
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v6
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v7
 cd your-repo
 semipilot init --harness claude      # or: --harness copilot   (installs the skills where that agent finds them)
 semipilot doctor                     # tells you what is still missing
@@ -70,13 +70,13 @@ Then, per feature:
    reviewer's rubric), then assumptions, blocked tasks, checks, warnings.
    Wrong assumption → `semipilot rollback <feature> T3`, fix the spec, `semipilot resume <feature>`.
 5. **Ship** — when you have read the diff: `semipilot mr <feature>` pushes the branch and opens a draft request whose
-   description is built from the packet.
+   description is built from the packet and ends with the checks' output — the proof that it is done.
 
 | Step | Where |
 |---|---|
 | refine, spec critic, scribe | your agent's chat (`/semipilot-…`) |
-| `preflight`, `status`, `review`, `rollback`, `intake`, `mr` | chat or terminal |
-| `run`, `resume`, `approve`, `replan`, `chore` | **a plain terminal tab** — they run for a long time and start their own agents |
+| `preflight`, `status`, `review`, `rollback`, `intake`, `mr`, `metrics`, `hooks` | chat or terminal |
+| `run`, `resume`, `approve`, `replan`, `chore`, `eval` | **a plain terminal tab** — they run for a long time and start their own agents |
 
 Full walkthrough: **[docs/getting-started.md](docs/getting-started.md)**.
 
@@ -101,7 +101,12 @@ Verified by the orchestrator after every agent call, or built into the command l
   path raises the tier by itself.
 - **Scope and size.** Files outside the task, files owned by another task, and oversized diffs are reverted or block
   the task.
-- **Done means your checks pass** — lint, typecheck, tests, build, as configured — never the agent's opinion.
+- **Done means your checks pass** — lint, typecheck, tests, build, as configured — never the agent's opinion. The
+  merge request carries their output.
+- **Secrets and production stay out of reach.** `protect:` names files no agent may read or change, commands no
+  agent may run (deploys, remote databases, forge CLIs) and text that must never be committed (keys). The deny
+  rules carry them into every call, and a scan of every change stops the run before such a change is committed
+  ([protect.md](docs/protect.md)). In your own Claude Code sessions, `semipilot hooks` holds the same rules.
 - **No silent guesses.** Ambiguity becomes a logged, reversible decision (`decisions.md`) or a `BLOCKED:` question.
 - **Outages are not failures.** Transient errors back off and retry without blaming the task; auth and quota halt
   immediately; a circuit breaker stops a long outage; `resume` continues where it stopped.
@@ -126,7 +131,10 @@ Verified by the orchestrator after every agent call, or built into the command l
 | [CLI reference](docs/cli.md) | Every command, flag and exit code |
 | [Architecture](docs/architecture.md) | How the engine works, and how to add a harness |
 | [Troubleshooting](docs/troubleshooting.md) | Common failures and what to do |
-| [Upgrading](docs/upgrading.md) | What changed in 0.3 (v6) and 0.2 (v5), and how to migrate |
+| [Protect](docs/protect.md) | The rules that must hold: secrets, deploy commands, credentials in diffs — deny rules, change scan, Claude Code hooks |
+| [Harness evals](docs/evals.md) | `semipilot eval`: does a change to the setup make the loop better or worse? |
+| [Metrics](docs/metrics.md) | `semipilot metrics`: first pass, rework, drift, plan → MR time per feature |
+| [Upgrading](docs/upgrading.md) | What changed in 0.4 (v7), 0.3 (v6) and 0.2 (v5), and how to migrate |
 | [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) | |
 
 ## Honest limits
@@ -144,13 +152,19 @@ Verified by the orchestrator after every agent call, or built into the command l
   files — that reading has not been verified against a live Copilot CLI yet ([configuration](docs/configuration.md#cost)).
   Budgets cap iterations, wall-clock time and, optionally, spend.
 - **`intake` and `mr` are tested against a fake `gh`/`glab`**, not a live forge. Use `--dry-run` first.
+- **`protect` is a speed bump, not a vault.** Deny rules, the change scan and the hooks stop the common accidents
+  (an agent reading `.env`, deploying, pasting a key). The real protection is a loop machine without production
+  credentials ([protect.md](docs/protect.md)). Copilot CLI cannot deny reads by path.
+- **Evals cost what runs cost**, and with few tasks most differences are noise; the report says how much
+  ([evals.md](docs/evals.md)).
 - **Go and `make`-based projects** run the whole test set for every task (no per-file scoping) — slower, still works.
 
 ## Repository layout
 
 ```
 src/semipilot/          the CLI and the orchestrator (harness.py = the adapters; roles/ = the loop's role prompts;
-                        risk.py, review.py, usage.py, forge.py, chore.py = the 0.3 additions)
+                        risk.py, review.py, usage.py, forge.py, chore.py = the 0.3 additions; guard.py, hooks.py,
+                        metrics.py, evals.py = the 0.4 additions)
 skills/                 the Agent Skills pack (single source of truth; packaged into the wheel)
 .claude-plugin/         plugin manifests, so the skills can be installed as a plugin (Claude Code and Copilot CLI)
 bin/                    launchers for running from a download (no pip)
@@ -160,5 +174,6 @@ docs/                   documentation; docs/design/ holds the design records
 ```
 
 The previous, step-by-step manual pipeline is on the `v3` branch; `v4` is the first CLI-only version; `v5` made it
-harness-neutral; `v6` (this branch, 0.3) adds risk tiers, the review gate, cost reporting, chores and the forge
-commands. Why: [docs/design/v6-loops-and-factories.md](docs/design/v6-loops-and-factories.md).
+harness-neutral; `v6` (0.3) added risk tiers, the review gate, cost reporting, chores and the forge commands
+([why](docs/design/v6-loops-and-factories.md)); `v7` (this branch, 0.4) adds `protect`, the Claude Code hooks, check
+output in merge requests, metrics and harness evals ([why](docs/design/v7-playbook-assessment.md)).

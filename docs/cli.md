@@ -5,10 +5,10 @@ the git root. `--repo <path>` (before the command) points it elsewhere.
 
 | Command | What it does | Exit codes |
 |---|---|---|
-| `semipilot init [--harness copilot\|claude] [--skills copilot,claude\|both] [--here] [--force]` | Config, the skill pack, `AGENTS.md` if you have no instructions file | 0 |
+| `semipilot init [--harness copilot\|claude] [--skills copilot,claude\|both] [--here] [--force] [--no-hooks]` | Config, the skill pack, `AGENTS.md` if you have no instructions file; for Claude Code also the guard hooks | 0 |
 | `semipilot doctor [--live]` | Checks config, harness installed, skills, instructions, checks, knowledge layer; `--live` adds one small model call to check the login | 0 ok · 1 something to fix |
 | `semipilot preflight <feature>` | All run checks + the planner's questions; no branch is created | 0 ready · 3 questions to answer · 1 cannot start |
-| `semipilot run <feature> [--branch NAME] [--stack] [--no-questions]` | The loop, on a new branch from the current one (alias `pilotinloop`) | 0 completed · 3 your turn (questions, `plan_approval`, `task_review`) · 2 stopped otherwise (incl. `completed_with_blocked`) · 1 cannot start |
+| `semipilot run <feature> [--branch NAME] [--stack] [--no-questions]` | The loop, on a new branch from the current one (alias `pilotinloop`) | 0 completed · 3 your turn (questions, `plan_approval`, `task_review`) · 2 stopped otherwise (incl. `completed_with_blocked`, `protected_change`) · 1 cannot start |
 | `semipilot status` | Every feature's stage and the next command | 0 |
 | `semipilot review [feature] [--agent]` | Prints `report.md`, the review packet first (default: the last run); `--agent` runs the reviewer agent again first | 0 · 1 no report / cannot run |
 | `semipilot resume [feature]` | Continues on the run's branch at the stage that stopped (planning, tests or tasks); blocked tasks get fresh attempts; after a `task_review` stop it accepts that task | 0 completed · 3 your turn · 2 stopped · 1 cannot resume |
@@ -18,6 +18,9 @@ the git root. `--repo <path>` (before the command) points it elsewhere.
 | `semipilot intake <issue> [--slug NAME]` | Reads a GitHub/GitLab issue (number or URL) into `.semipilot/features/<slug>/issue.md` for `/semipilot-refine` | 0 · 1 could not read it |
 | `semipilot mr [feature] [--dry-run] [--force]` | Pushes the run branch and opens a draft merge / pull request from the review packet (alias `pr`) | 0 · 1 refused or failed |
 | `semipilot chore [name] [--list] [--dry-run] [--history] [--reset]` | One small unattended fix on its own branch | 0 fixed / nothing to do / waiting for review · 2 did not pass · 1 cannot start |
+| `semipilot hooks [--check] [--remove]` | Claude Code hooks that hold `protect:` in your own sessions ([protect.md](protect.md)) | 0 · 1 not installed / out of date (`--check`) |
+| `semipilot metrics [--write] [--json]` | One line per feature from the checkpoints ([metrics.md](metrics.md)) | 0 |
+| `semipilot eval [--task T] [--runs N] [--variant V] [--baseline FILE\|latest] [--gate] [--max-drop N] [--fail-below P] [--keep] [--label L]` | The harness evals: past tasks through the loop in fresh copies ([evals.md](evals.md)); `--list`, `--new NAME` | 0 · 2 a gate failed · 1 cannot run |
 | `semipilot kb init [--system PREFIX] [--force]` | Installs the knowledge layer | 0 |
 | `semipilot kb <validate\|index\|resolve\|drift\|guard\|catchup> …` | Runs `scripts/kb/kb.py` (or the bundled copy) | as `kb.py` |
 | `semipilot config` | Prints the effective configuration | 0 |
@@ -41,7 +44,11 @@ and stops cleanly before any branch exists.) `--no-questions` skips the planner'
 to the run branch themselves. See [autonomy.md](autonomy.md).
 
 **`mr`, `intake`.** Use `gh` or `glab`, detected from the `origin` remote or set in `forge.provider`. `mr` is the only
-command that pushes. See [forge.md](forge.md).
+command that pushes. The description ends with each check's command and the end of its output from the final full
+suite; a branch with no recorded output says it is not verified. See [forge.md](forge.md).
+
+**`eval`.** Every trial is a full loop run with your harness, in a temporary copy: it costs what a run costs. See
+[evals.md](evals.md).
 
 **`chore`.** One run = at most one commit on a new `chore/…` branch, then back to the branch you started from. See
 [chores.md](chores.md).

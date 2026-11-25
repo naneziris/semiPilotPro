@@ -15,7 +15,7 @@ From nothing to a reviewed feature branch. Allow 15 minutes for setup, then the 
 ## Install
 
 ```bash
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v6
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v7
 semipilot --version
 ```
 
@@ -23,12 +23,12 @@ semipilot --version
 
 The tool is pure Python and bundles its one runtime dependency, so a plain copy of the files runs as-is:
 
-1. Download the `v6` branch as a ZIP (GitHub → Code → Download ZIP, or
-   `https://github.com/naneziris/semiPilotPro/archive/refs/heads/v6.zip`) and unzip it anywhere. Keep the folder
+1. Download the `v7` branch as a ZIP (GitHub → Code → Download ZIP, or
+   `https://github.com/naneziris/semiPilotPro/archive/refs/heads/v7.zip`) and unzip it anywhere. Keep the folder
    whole: `bin/`, `src/` and `skills/` belong together.
 2. Run `bin/semipilot` (macOS/Linux) or `bin\semipilot.cmd` (Windows). Put `bin/` on your PATH if you can. If you
-   cannot change PATH, call the launcher by its full path (`~/tools/semiPilotPro-v6/bin/semipilot doctor`) or add a
-   shell alias (`alias semipilot=~/tools/semiPilotPro-v6/bin/semipilot`).
+   cannot change PATH, call the launcher by its full path (`~/tools/semiPilotPro-v7/bin/semipilot doctor`) or add a
+   shell alias (`alias semipilot=~/tools/semiPilotPro-v7/bin/semipilot`).
 
 Nothing is installed and nothing is written outside the folder; deleting the folder uninstalls it. Without the
 `jsonschema` package the plan is validated by shape only; pip/pipx installs get the full JSON-schema check.
@@ -51,6 +51,7 @@ semipilot init --harness claude        # or --harness copilot
 | `.semipilot/.gitignore` | Keeps per-call logs out of git |
 | `.claude/skills/semipilot-*/` or `.agents/skills/semipilot-*/` | The [skill pack](skills.md), where your chat finds it |
 | `AGENTS.md` | One page of instructions every agent reads first — only created if you have no instructions file yet |
+| `.claude/hooks/semipilot_guard.py`, `.claude/settings.json` | Claude Code only: hooks that keep your own sessions away from secrets files, deploy commands and pushes to `main` ([protect.md](protect.md); `--no-hooks` skips them) |
 
 Use `--skills both` when your team uses both chats (Copilot users and Claude Code users on one repository).
 
@@ -72,7 +73,10 @@ you want to keep, such as your own package.json tweaks, under `git.local_paths`.
    `{{TODO}}` placeholders. When an agent makes the same mistake twice, add a line.
 3. **Check:** `semipilot doctor` (add `--live` once to confirm the agent CLI is logged in; that costs one small
    call). It verifies the config, that the harness is installed, the skill pack, the
-   instructions file, the checks, and the knowledge layer if you have one.
+   instructions file, the checks, the `protect` rules and hooks, and the knowledge layer if you have one.
+4. **Look at `protect`** (`semipilot config` shows it): the files no agent may read or change, the commands no
+   agent may run, and the key formats that must never be committed. Add what your project has: a production config
+   file, your deploy command, a pattern for your own service key. See [protect.md](protect.md).
 
 ### Optional: the knowledge layer
 

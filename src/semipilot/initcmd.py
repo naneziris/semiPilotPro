@@ -6,6 +6,8 @@ Writes (never overwrites your config or your instructions; --force refreshes onl
     <skills folder>/semipilot-*/    the skill pack, where the harness's chat finds it:
                                       copilot → .agents/skills/   (VS Code Copilot chat + Copilot CLI)
                                       claude  → .claude/skills/   (Claude Code)
+    .claude/hooks/, .claude/settings.json   Claude Code only: hooks that hold the `protect:` rules in your own
+                                    sessions (`semipilot hooks`; skip with --no-hooks)
     AGENTS.md                       one-page instructions every agent reads (only if no instructions file exists)
     CLAUDE.md                       `@.github/copilot-instructions.md` — only for Claude Code when that is your only
                                     instructions file (Claude Code reads AGENTS.md or CLAUDE.md, not Copilot's file)
@@ -175,7 +177,7 @@ def set_private(cfg_file: Path, local_paths: Optional[list] = None) -> bool:
 
 
 def init(repo: Path, force: bool = False, harness: Optional[str] = None,
-         skills_for: Optional[list] = None, private: bool = False) -> tuple[Detected, list, dict]:
+         skills_for: Optional[list] = None, private: bool = False, hooks: bool = True) -> tuple[Detected, list, dict]:
     """Returns (detected stack, [(action, path)], info) where info has harness, why, skills_for, notes."""
     repo = Path(repo).resolve()
     lay = Layout(repo)
@@ -215,6 +217,15 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
             _write(claude_md, "@.github/copilot-instructions.md\n", report)
         elif claude_md.exists() and (repo / "AGENTS.md").exists() and "AGENTS.md" not in claude_md.read_text(encoding="utf-8"):
             notes.append("CLAUDE.md exists, so Claude Code will not read AGENTS.md — add a line `@AGENTS.md` to CLAUDE.md")
+    if hooks and ("claude" in chats or h == "claude"):
+        from . import hooks as hooks_mod
+        from .config import load_config
+        try:
+            report += hooks_mod.install(repo, load_config(repo))
+            notes.append("Claude Code hooks installed (.claude/hooks/): they hold `protect:` in your own Claude Code "
+                         "sessions; rerun `semipilot hooks` after changing `protect` or `hooks` in the config")
+        except ValueError as e:
+            notes.append(f"Claude Code hooks not installed: {e}")
     rc = ((yaml.safe_load(lay.config.read_text(encoding="utf-8")) or {}).get("runner") or {}) if lay.config.exists() else {}
     if rc.get("command") and Path(str(rc["command"]).split()[0]).name != HARNESSES[h].default_command:
         notes.append(f"runner.command in .semipilot/config.yaml is {rc['command']!r}, which overrides the {h} harness's "

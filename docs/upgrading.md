@@ -1,5 +1,29 @@
 # Upgrading
 
+## From v6 (semipilot 0.3) to v7 (0.4)
+
+0.4 adds rules that hold and measurements; the loop builds as before. Config, requirements, plans and checkpoints
+carry over; a run interrupted on 0.3 resumes on 0.4.
+
+```bash
+pipx install --force git+https://github.com/naneziris/semiPilotPro.git@v7     # or download the v7 ZIP
+cd your-repo
+semipilot init            # 0.4 skills; on Claude Code also the guard hooks (--no-hooks to skip)
+semipilot doctor          # new lines: protect rules, Claude Code hooks
+```
+
+What behaves differently without you changing anything:
+
+| Change | Effect | To get the 0.3 behaviour |
+|---|---|---|
+| **The loop's agents may not run** `gh`, `glab`, `vercel`, `netlify deploy`, `fly deploy`, `firebase deploy` or the remote Supabase commands (`db push`, `db reset`, `migration up`, `link`, `functions deploy`, `secrets`). | The deny-list refuses them; refused calls show up in the report's warnings. On the loop's deny-lists a rule's flags are not matched, so `supabase db reset` and `supabase migration up` are refused locally too. | `protect: {commands: []}` |
+| **Claude Code agents may not read or edit** `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `secrets/`. `.env.example` is included. | Refused by the deny rules. | `protect: {paths: [...]}` with your own list, or `[]` |
+| **The change scan** after every agent call. | A changed protected file or an added line that looks like a key stops the run with `protected_change` (exit 2) before anything is committed. | `protect: {paths: [], diff_patterns: []}` |
+| **Check output is kept** in the checkpoint and pasted into `semipilot mr` descriptions. | Longer descriptions, with the proof. Output matching `diff_patterns` is redacted. | `forge: {check_output_lines: 0}`, `check_output_keep_lines: 0` |
+
+New, and off until you use them: `semipilot hooks` (on Copilot projects), `hooks.after_edit`,
+`semipilot metrics`, `semipilot eval`. See [protect.md](protect.md), [metrics.md](metrics.md), [evals.md](evals.md).
+
 ## From v5 (semipilot 0.2) to v6 (0.3)
 
 0.3 changes **where the human is**, not how the loop builds. Your config, requirements, plans, cards and skills

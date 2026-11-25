@@ -102,5 +102,8 @@ orchestrator resolves the tags itself and puts the reading list in the prompt, s
 - [design/pilotinloop-handoff-v2.md](design/pilotinloop-handoff-v2.md) — the loop's design of record: every rule
   and the bug it fixes.
 - [design/copilot-cli-findings.md](design/copilot-cli-findings.md) — what Copilot CLI verifiably supports headless.
+- [design/v7-playbook-assessment.md](design/v7-playbook-assessment.md) — why 0.4 added `protect`, the hooks, check
+  output in merge requests, metrics and harness evals, and which of the AI-native SDLC playbook's suggestions it
+  did not adopt
 - [design/v6-loops-and-factories.md](design/v6-loops-and-factories.md) — why 0.3 added risk tiers, the review gate,
   cost reporting, chores and the forge commands, and what it deliberately left out.

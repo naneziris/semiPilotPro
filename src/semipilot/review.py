@@ -287,6 +287,43 @@ def packet(loop) -> list[str]:
     return L
 
 
+def _fence(text: str) -> str:
+    """A code fence longer than any run of backticks in `text`."""
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def check_evidence(loop) -> list[str]:
+    """The proof that the work is done: each check's command and the end of its output, from the final full-suite
+    run (or, for a partial run, the last task's checks — said so). Without recorded output it says plainly that the
+    request is not verified."""
+    p = loop.progress
+    lines = int(((loop.cfg.get("forge") or {}).get("check_output_lines", 25)) or 0)
+    results = p.check_results or []
+    if not results:
+        return ["", "**No check output was recorded for this branch — it is not verified.** Run the checks and paste "
+                    "their output here before review."]
+    head = (loop.last_good_commit() or "")[:8]
+    at = next((c.get("at") for c in results if c.get("at")), "")
+    when = f" ({at[:16].replace('T', ' ')} UTC)" if at else ""
+    if p.final_checks_passed is None:
+        scope = f"the checks after the last finished task, at `{head}`{when} — **the final full suite did not run**"
+    else:
+        scope = f"the final full suite at `{head}`{when}" + ("" if p.final_checks_passed else " — **it FAILED**")
+    L = ["", f"Checks: {scope}", ""]
+    for c in results:
+        L.append(f"- {c['name']}: {'pass' if c['passed'] else 'FAIL'} ({c.get('seconds', '?')}s)")
+    if lines <= 0:
+        return L
+    for c in results:
+        out = "\n".join(str(c.get("output") or "").splitlines()[-lines:]).rstrip()
+        body = (f"$ {c['cmd']}\n" if c.get("cmd") else "") + (out or "(no output)")
+        fence = _fence(body)
+        L += ["", f"<details><summary>{c['name']} — {'pass' if c['passed'] else 'FAIL'}: end of output</summary>", "",
+              fence, body, fence, "", "</details>"]
+    return L
+
+
 def mr_body(loop, issue: Optional[str] = None) -> str:
     """The merge request description: what was built, what a reviewer should know, how it was verified."""
     p = loop.progress
@@ -316,10 +353,7 @@ def mr_body(loop, issue: Optional[str] = None) -> str:
     L += ["", "### Verification", ""]
     for e in criterion_evidence(loop):
         L.append(f"- [{'x' if e['status'] == 'done' else ' '}] {_one_line(e['text'], 160)} — `{e['ref']}`")
-    if p.check_results:
-        L.append("")
-        L.append("Checks: " + ", ".join(f"{c['name']} {'pass' if c['passed'] else 'FAIL'}" for c in p.check_results)
-                 + (" (full suite)" if p.final_checks_passed is not None else ""))
+    L += check_evidence(loop)
     if issue:
         L += ["", f"Closes {issue}"]
     return "\n".join(L).strip() + "\n"

@@ -31,6 +31,8 @@ The definition of done: a list of `{name, cmd}` run in order after every impleme
 failure, and once more (without `{task_tests}`) as the final full suite. `{task_tests}` expands to the current
 task's locked test files plus the files of tasks already done. A `cmd` starting with `#` is a TODO and blocks the run.
 `check_output_tail_lines` (200) and `check_output_max_bytes` (16000) cap how much failing output goes back to the agent (the end is kept, colour codes are stripped, very long lines are cut). Quiet reporters (no colour, no coverage table) make the most of it.
+`check_output_keep_lines` (40) is how much of every check's output the checkpoint keeps, passed or failed, with
+anything matching `protect.diff_patterns` redacted: `semipilot mr` pastes it into the description as the proof.
 
 ### `tests`
 | Key | Default | |
@@ -180,6 +182,26 @@ anyone measuring the loop. `implementation-progress.json` carries the totals und
 | `diff_cap_lines_per_run` | 3000 | above → run stops |
 | `allow_new_test_files` | true | implementer may add (never modify locked) tests |
 | `stuck_detection` | true | same error signature twice → blocked |
+| `protected_branches` | `[main, master, develop]` | branches that change only through a merge request: the Claude Code hooks block `git push` to them (the loop's agents cannot push at all) |
+
+### `protect` — the rules that must hold
+Files no agent may read or change, commands no agent may run, and text that must never be added. Enforced by the
+deny rules of every loop call, by the change scan after every loop call (a match stops the run with
+`protected_change` before anything is committed) and by the Claude Code hooks. Lists replace the defaults; each
+entry is a string or `{<field>, why}`. See [protect.md](protect.md).
+
+| Key | Default | |
+|---|---|---|
+| `paths` | `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `secrets/`, `.secrets/` | gitignore-like globs (`{glob, why}`) |
+| `commands` | forge CLIs (`gh`, `glab`), deploy CLIs (`vercel`, `netlify deploy`, `fly deploy`, `firebase deploy`), remote Supabase commands | words, then flags (`{cmd, why}`) |
+| `diff_patterns` | private keys; AWS, GitHub, GitLab, Anthropic, OpenAI, Slack, Stripe live and Google keys | `{name, regex, why, paths, exclude}` |
+
+### `hooks`
+| Key | Default | |
+|---|---|---|
+| `after_edit` | `[]` | commands the Claude Code hook runs after every edit, `{file}` = the edited file (formatter, linter); a failure is reported to Claude |
+
+`semipilot hooks` writes the hooks; rerun it after changing `protect` or `hooks`.
 
 ### `infra`
 | Key | Default | |
@@ -226,6 +248,7 @@ Where issues and merge requests live; see [forge.md](forge.md).
 | `draft` | `true` | open requests as drafts |
 | `open_mr` | `manual` | `auto`: a completed run with passing final checks opens its request by itself |
 | `commands.issue_view` / `commands.mr_create` | — | replace the command line (a list; `{ref}`, `{title}`, `{body}`, `{body_file}`, `{base}`, `{branch}`) |
+| `check_output_lines` | 25 | lines of each check's output pasted into the description (0 = names and pass/fail only) |
 
 ### `chores`
 One small unattended fix per run; see [chores.md](chores.md).

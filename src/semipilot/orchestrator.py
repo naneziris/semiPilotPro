@@ -38,6 +38,7 @@ from typing import Optional
 
 from .config import (INSTRUCTION_CANDIDATES, Layout, instructions_file, kb_commands, knowledge_layer_present, local_set,
                      sync_excludes)
+from . import guard
 from . import review as review_mod
 from . import risk as risk_mod
 from . import usage as usage_mod
@@ -70,6 +71,18 @@ def state_dir(cfg: dict, repo: Path, run_id: str) -> Path:
     d = base / repo.name / run_id
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def merge_denials(*parts: dict) -> dict:
+    """Sum per-role permission-denial counts (one run can span several sessions: resume)."""
+    out: dict = {}
+    for part in parts:
+        for role, d in (part or {}).items():
+            o = out.setdefault(role, {"calls": 0, "denied": 0, "tools": []})
+            o["calls"] += int(d.get("calls", 0))
+            o["denied"] += int(d.get("denied", 0))
+            o["tools"] = sorted(set(o["tools"]) | set(d.get("tools") or []))
+    return out
 
 
 # =============================================================================== git
@@ -164,6 +177,33 @@ class Git:
                 add += int(parts[0])
                 rem += int(parts[1])
         return add, rem
+
+    def added_lines(self, base: str, exclude: Optional[list[str]] = None) -> dict:
+        """file → [(line number, text)] of every line added since `base` (untracked files included; binary files and
+        local files left out)."""
+        self.run("add", "-N", "--", ".")
+        args = ["diff", "-U0", "--no-color", "--no-ext-diff", "--relative", base]
+        if exclude:
+            args += ["--", ".", *[f":(exclude){e.rstrip('/')}" for e in exclude]]
+        try:
+            out = self.run(*args)
+        finally:
+            self.run("reset", "-q", "--", ".")
+        added: dict = {}
+        current, n = None, 0
+        for line in out.splitlines():
+            if line.startswith("+++ "):
+                path = line[4:].strip()
+                current = path[2:] if path.startswith("b/") else (None if path == "/dev/null" else path)
+                if current and self.is_local(current):
+                    current = None
+            elif line.startswith("@@"):
+                m = re.search(r"\+(\d+)", line)
+                n = int(m.group(1)) if m else 0
+            elif current and line.startswith("+"):
+                added.setdefault(current, []).append((n, line[1:]))
+                n += 1
+        return added
 
     def reset_hard(self, sha: str, preserve: Optional[list[str]] = None) -> list[str]:
         preserve = preserve or []
@@ -400,7 +440,11 @@ def run_checks(cfg: dict, cwd: Path, only: Optional[list[str]] = None,
         t0 = time.monotonic()
         r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
         passed = r.returncode == 0
-        results.append({"name": chk["name"], "passed": passed, "seconds": round(time.monotonic() - t0, 1)})
+        keep = int(cfg.get("check_output_keep_lines", 40))
+        results.append({"name": chk["name"], "passed": passed, "seconds": round(time.monotonic() - t0, 1),
+                        "cmd": cmd.strip(), "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                        **({"output": guard.redact(guard.from_config(cfg), trim_output(r.stdout + "\n" + r.stderr, keep, 8000))}
+                           if keep > 0 else {})})
         if not passed:
             ok = False
             out = trim_output(r.stdout + "\n" + r.stderr, tail, int(cfg.get("check_output_max_bytes", 16000)))
@@ -559,6 +603,11 @@ class Progress:
     red_check: dict = field(default_factory=dict)     # task id → "red" | "green" | "skipped" (tests before the code)
     review: dict = field(default_factory=dict)        # the reviewer agent's normalised verdict (review.py)
     mr: dict = field(default_factory=dict)            # {"url", "at"} once `semipilot mr` opened one
+    # ---- since 0.4
+    plan_accepted_at: Optional[str] = None            # when the critics accepted the plan (metrics: plan → MR)
+    replans: int = 0                                  # times a human sent the plan back (`semipilot replan`)
+    denials: dict = field(default_factory=dict)       # role → tool calls the permission rules refused (Claude Code)
+    protect: list = field(default_factory=list)       # findings of the change scan that stopped the run (guard.py)
 
     @classmethod
     def load(cls, path: Path) -> "Progress":
@@ -608,6 +657,8 @@ class Loop:
         self.plan: Optional[dict] = None
         self.lock = TestLock(self.repo, cfg["tests"]["patterns"])
         self.t_start = time.monotonic()
+        self._denials_base: dict = {}
+        self.rules = guard.from_config(cfg)
 
     # ------------------------------------------------------------------ helpers
     def log(self, msg: str) -> None:
@@ -660,6 +711,7 @@ class Loop:
         self.runner.cost_by_role = carried_roles
         if previous is not None:
             self.runner.ledger = previous.ledger
+            self.runner.denials = previous.denials
         return self.runner
 
     def instructions(self) -> tuple[str, str]:
@@ -705,6 +757,21 @@ class Loop:
         """Uncommitted changes outside semipilot's own state files (those are uncommitted for most of a run)."""
         return any(not self.is_managed(f) for f in self.git.status_paths())
 
+    def enforce_protect(self, base: str, who: str) -> None:
+        """The change scan (guard.py): stop the run, before anything is committed, when an agent changed a protected
+        file or added text matching `protect.diff_patterns`. The attempt is discarded; the message says why and what
+        to do. Not a retry: an agent reaching for credentials is something a person has to see."""
+        changed = [f for f in self.git.changed_files(base) if not self.is_managed(f)]
+        if not changed:
+            return
+        findings = guard.scan_change(self.rules, changed, self.git.added_lines(base, exclude=self.managed()))
+        if not findings:
+            return
+        self.progress.protect = findings
+        self.reset_tree(f"{who} made a protected change")
+        raise HaltRun("protected_change", f"{who}: {guard.describe(findings)} Nothing was committed; the attempt was "
+                                          f"discarded. Then `semipilot resume {self.feature}`.")
+
     def elapsed_min(self) -> float:
         return (time.monotonic() - self.t_start) / 60 + float(self.progress.budget.get("elapsed_min_before_resume", 0))
 
@@ -721,6 +788,8 @@ class Loop:
                     by_role[role] = round(by_role.get(role, 0) + usd, 4)
                 self.progress.budget["cost_by_role"] = by_role
             self.progress.budget["usage"] = self.usage_summary()
+            if self.runner.denials or self._denials_base:
+                self.progress.denials = merge_denials(self._denials_base, self.runner.denials)
         self.progress.test_lock = self.lock.to_json()
         self.progress.save(self.progress_path)
         self.lay.last_run.write_text(self.feature + "\n", encoding="utf-8")
@@ -974,6 +1043,9 @@ class Loop:
         for chk in self.cfg["checks"]:
             if str(chk.get("cmd", "")).lstrip().startswith("#"):
                 raise PreflightError(f"check `{chk.get('name')}` is still a TODO in .semipilot/config.yaml")
+        bad = guard.validate(self.rules)
+        if bad:
+            raise PreflightError("; ".join(bad))
 
     def commit_feature_files(self, what: str) -> None:
         """If the only uncommitted files are this feature's own Markdown (spec, answers), commit them —
@@ -1143,6 +1215,8 @@ class Loop:
         self.progress.budget["cost_usd_before_resume"] = self.progress.budget.get("cost_usd", 0)
         self.progress.budget["cost_by_role_before_resume"] = dict(self.progress.budget.get("cost_by_role") or {})
         self.progress.budget["usage_before_resume"] = self.progress.budget.get("usage") or {}
+        self._denials_base = dict(self.progress.denials or {})
+        self.progress.protect = []
         if self.progress.stop_reason == "task_review":  # resuming after a per-task stop accepts the task just read
             for t in self.progress.tasks:
                 if t.get("review") == "pending":
@@ -1243,6 +1317,7 @@ class Loop:
             raise HaltRun("plan_rejected", f"critics rejected the plan {rounds} time(s); see {self.lay.rel(self.rejections_path)}")
         self.plan = plan
         (self.sdir() / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        self.progress.plan_accepted_at = self.now().isoformat()
         self.progress.plan_feedback = ""
         self.progress.plan_approval = {}  # a new plan is a new thing to approve
         self.assess_risk()
@@ -1375,6 +1450,7 @@ class Loop:
         self.progress.tasks = []
         self.progress.plan_approval = {}
         self.progress.plan_feedback = feedback
+        self.progress.replans = int(self.progress.replans or 0) + 1
         self.progress.stop_reason = "replan_requested"
         self.progress.save(self.progress_path)
         self.commit_state("plan sent back for replanning")
@@ -1429,6 +1505,7 @@ class Loop:
         if non_test:
             self.git.restore_paths(self.progress.base_commit, non_test)
             self.progress.warnings.append(f"test-writer touched non-test files, reverted: {', '.join(non_test)}")
+        self.enforce_protect(self.progress.base_commit, "the test-writer")
         self.lock.lock()
         sha = self.git.commit(self.commit_message("acceptance tests (locked)", kind="test"), exclude=self.managed())
         self.progress.tests_commit = sha
@@ -1608,6 +1685,7 @@ class Loop:
                 continue
             if scope_msg:
                 self.progress.warnings.append(f"{task['id']}: {scope_msg}")
+            self.enforce_protect(base, f"the implementer ({task['id']})")
             add, rem = self.git.diff_lines(base, exclude=self.managed())
             if add + rem > g["diff_cap_lines_per_task"]:
                 self.reset_tree(f"{task['id']} diff cap")
@@ -1655,6 +1733,7 @@ class Loop:
         bad = [f for f in changed if f not in before and f not in impl_files and not self.lock.matches(f)]
         if bad:
             self.git.restore_paths(self.last_good_commit(), bad)
+        self.enforce_protect(self.last_good_commit(), f"the test-fixer ({task['id']})")
         touched = [f for f in before if (self.repo / f).exists() and hashlib.sha256((self.repo / f).read_bytes()).hexdigest() != before[f]]
         if not touched:
             return False
@@ -1810,7 +1889,13 @@ class Loop:
         L += ["", "## 8. Critic rejections"]
         rej = [(c["round"], v) for c in p.critique for v in c["verdicts"] if v["verdict"] != "accept"]
         L += [f"- round {r}: {v['critic']}: " + "; ".join(v["issues"]) for r, v in rej] or ["_None._"]
-        L += ["", "## 9. Warnings"] + ([f"- {w}" for w in p.warnings] or ["_None._"])
+        warn = list(p.warnings)
+        for role, d in sorted((p.denials or {}).items()):
+            tools = f" ({', '.join(d['tools'])})" if d.get("tools") else ""
+            warn.append(f"{role}: {d['denied']} tool call(s) in {d['calls']} call(s) refused by the permission rules"
+                        f"{tools} — if the agent needed one, the way forward is in docs/protect.md (do that step "
+                        "yourself, or widen `harnesses.<harness>.allow` / narrow `protect`)")
+        L += ["", "## 9. Warnings"] + ([f"- {w}" for w in warn] or ["_None._"])
         L += ["", "## 10. Next steps", "",
               f"- Wrong assumption? `semipilot rollback {p.feature} T<n>` then fix the spec and `semipilot resume {p.feature}`",
               f"- Blocked or interrupted? answer in the spec / decisions, then `semipilot resume {p.feature}`",

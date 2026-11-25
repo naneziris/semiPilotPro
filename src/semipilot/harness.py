@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import guard
 from . import usage as usage_mod
 
 ROLES = ("planner", "plan-fidelity-critic", "plan-critic", "test-writer", "test-fixer", "implementer", "reviewer",
@@ -76,7 +77,23 @@ class Harness:
         return list((self.hcfg.get("allow") or {}).get(profile) or [])
 
     def deny(self) -> list:
-        return list(self.hcfg.get("deny") or [])
+        """The harness deny-list plus the `protect:` rules (guard.py) in this CLI's syntax. Deny wins over allow."""
+        out = list(self.hcfg.get("deny") or [])
+        rules = guard.from_config(self.cfg)
+        for r in self.protect_rules(rules):
+            if r not in out:
+                out.append(r)
+        return out
+
+    def protect_rules(self, rules: dict) -> list:
+        """`protect.paths` / `protect.commands` as deny rules of this CLI (empty when it has no such rules)."""
+        return []
+
+    @staticmethod
+    def command_words(cmd: str) -> str:
+        """A protect command's words without its flags: deny-lists match the start of a command, so a rule like
+        `supabase db reset --linked` is denied as `supabase db reset` (the hooks match the flags too)."""
+        return " ".join(w for w in cmd.split() if not w.startswith("-"))
 
     def failure_patterns(self) -> dict:
         """The harness's own patterns plus the user's top-level `failure_patterns` (extra regexes per class)."""
@@ -227,6 +244,11 @@ class CopilotHarness(Harness):
     def scrub(self, stdout, stderr):
         return usage_mod.strip_copilot_stats(stdout), usage_mod.strip_copilot_stats(stderr)
 
+    def protect_rules(self, rules: dict) -> list:
+        # Copilot CLI's tool rules have no per-path form for reads: `protect.paths` is enforced on changes only (the
+        # orchestrator's change scan). Commands become `shell(<words>)`, which also covers their subcommands.
+        return [f"shell({self.command_words(r['cmd'])})" for r in rules.get("commands", []) if self.command_words(r["cmd"])]
+
 
 class ClaudeCodeHarness(Harness):
     """Claude Code: `claude -p --output-format json` with the prompt on stdin, `--permission-mode dontAsk` (anything
@@ -265,6 +287,9 @@ class ClaudeCodeHarness(Harness):
         if deny:
             argv += ["--disallowedTools", *deny]
         return Invocation(argv, stdin=prompt)
+
+    def protect_rules(self, rules: dict) -> list:
+        return claude_protect_rules(rules)
 
     def state_dir_rules(self) -> list:
         """Deny file tools on the orchestrator's state dir (plan.json lives there during a run). Claude Code's file
@@ -310,6 +335,8 @@ class ClaudeCodeHarness(Harness):
             meta["usage"] = used
         if isinstance(obj.get("permission_denials"), list):
             meta["permission_denials"] = len(obj["permission_denials"])
+            meta["denied_tools"] = sorted({str(d.get("tool_name")) for d in obj["permission_denials"]
+                                           if isinstance(d, dict) and d.get("tool_name")})
         if obj.get("errors"):
             errs = obj["errors"]
             meta["errors"] = "\n".join(map(str, errs)) if isinstance(errs, list) else str(errs)
@@ -334,6 +361,33 @@ class ClaudeCodeHarness(Harness):
         if status == 429 or (status is not None and 500 <= status <= 599):
             return "transient"
         return None
+
+
+def claude_path_patterns(glob: str) -> list:
+    """A protect path (gitignore-like) as Claude Code permission paths: no `/` = at any depth (`**/x`), else
+    relative to the project (`./x`); a folder also covers everything under it."""
+    g = glob.strip()
+    folder = g.endswith("/")
+    g = g.rstrip("/")
+    g = g[2:] if g.startswith("./") else g
+    if not g:
+        return []
+    base = f"**/{g}" if "/" not in g else ("./" + g.lstrip("/") if not g.startswith("**/") else g)
+    return [base + "/**"] if folder else [base]
+
+
+def claude_protect_rules(rules: dict) -> list:
+    """`protect:` as Claude Code deny rules: Read/Edit per protected path (Edit covers every file-editing tool),
+    Bash per protected command."""
+    out = []
+    for r in rules.get("paths", []):
+        for pat in claude_path_patterns(r["glob"]):
+            out += [f"Read({pat})", f"Edit({pat})"]
+    for r in rules.get("commands", []):
+        words = Harness.command_words(r["cmd"])
+        if words:
+            out += [f"Bash({words})", f"Bash({words} *)"]
+    return out
 
 
 HARNESSES = {h.name: h for h in (CopilotHarness, ClaudeCodeHarness)}

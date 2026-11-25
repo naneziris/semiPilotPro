@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "semipilot"
-version = "0.3.0"
+version = "0.4.0"
 description = "Requirements → Gate 1 → PilotInLoop: an unattended, test-first build loop for GitHub Copilot CLI and Claude Code, with humans at the gates a feature's risk tier asks for, a prepared review, small unattended chores, a deterministic knowledge layer, and an Agent Skills pack."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -27,8 +27,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/naneziris/semiPilotPro"
-Documentation = "https://github.com/naneziris/semiPilotPro/tree/v6/docs"
-Changelog = "https://github.com/naneziris/semiPilotPro/blob/v6/CHANGELOG.md"
+Documentation = "https://github.com/naneziris/semiPilotPro/tree/v7/docs"
+Changelog = "https://github.com/naneziris/semiPilotPro/blob/v7/CHANGELOG.md"
 Issues = "https://github.com/naneziris/semiPilotPro/issues"
 
 [project.optional-dependencies]

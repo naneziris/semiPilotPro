@@ -164,6 +164,7 @@ class Runner:
         self.cost_usd: float = 0.0
         self.cost_by_role: dict = {}
         self.ledger = Ledger()         # calls, seconds and reported usage per role (usage.py)
+        self.denials: dict = {}        # role → {"calls", "denied", "tools"}: tool calls the permission rules refused
         self._unknown_seen: set = set()
 
     # ------------------------------------------------------------------ command
@@ -214,6 +215,12 @@ class Runner:
             self.cost_usd += float(cost)
             self.cost_by_role[role] = self.cost_by_role.get(role, 0.0) + float(cost)
         self.ledger.add(role, dur, used)
+        n_denied = meta.get("permission_denials")
+        if isinstance(n_denied, int) and n_denied > 0:
+            d = self.denials.setdefault(role, {"calls": 0, "denied": 0, "tools": []})
+            d["calls"] += 1
+            d["denied"] += n_denied
+            d["tools"] = sorted(set(d["tools"]) | set(meta.get("denied_tools") or []))
         res.usage = used
         self._write_log(log_path, role, prompt, res)
         call = {"label": attempt_label, "role": role, "kind": res.kind, "exit": code,

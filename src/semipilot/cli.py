@@ -15,11 +15,15 @@
     semipilot mr [feature]         push the run branch and open a draft merge / pull request from the report
     semipilot chore [name]         one small unattended fix on its own branch (for a scheduler)
     semipilot kb init|validate|index|resolve|drift|guard|catchup   the knowledge layer
+    semipilot hooks                Claude Code hooks that hold the `protect:` rules in your own sessions
+    semipilot metrics              one line per feature: first pass, rework, drift, plan → MR time
+    semipilot eval                 the harness evals: past tasks run through the loop, pass rate and cost
     semipilot config               print the effective configuration
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -86,11 +90,12 @@ def cmd_init(a) -> int:
     if a.skills:
         skills_for = ["copilot", "claude"] if a.skills.strip().lower() in ("both", "all") else \
             [x for x in re.split(r"[,\s]+", a.skills) if x]
-    d, report, info = init(repo, force=a.force, harness=a.harness, skills_for=skills_for, private=a.private)
+    d, report, info = init(repo, force=a.force, harness=a.harness, skills_for=skills_for, private=a.private,
+                           hooks=not a.no_hooks)
     h = info["harness"]
     say(f"semipilot init → {repo.name} (detected: {d.stack}; loop harness: {h}, {info['why']})")
     for action, path in report:
-        label = {"write": "installed", "update": "updated  "}.get(action, "kept     ")
+        label = {"write": "installed", "update": "updated  ", "remove": "removed  "}.get(action, "kept     ")
         say(f"  {label}  {_rel(path, repo)}")
     for n in info["notes"]:
         say(f"  note: {n}")
@@ -210,6 +215,19 @@ def cmd_doctor(a) -> int:
     chore_items = [c for c in ((cfg.get("chores") or {}).get("items") or []) if isinstance(c, dict)]
     if chore_items:
         info(f"chores: {', '.join(str(c.get('name')) for c in chore_items)} — `semipilot chore --list` shows what each would fix")
+    from . import guard as guard_mod, hooks as hooks_mod
+    rules = guard_mod.from_config(cfg)
+    bad = guard_mod.validate(rules)
+    check(f"protect: {len(rules['paths'])} path(s), {len(rules['commands'])} command(s), "
+          f"{len(rules['diff_patterns'])} diff pattern(s) — held by deny rules and the change scan",
+          not bad, "; ".join(bad))
+    if harness and harness.name == "copilot" and rules["paths"]:
+        info("protect.paths on Copilot CLI: changes are caught by the change scan; reads cannot be denied per path")
+    st = hooks_mod.status(repo, cfg)
+    if st["installed"]:
+        check(f"Claude Code hooks ({st['settings']})", st["current"], "out of date with the config — run `semipilot hooks`")
+    elif (harness and harness.name == "claude") or (repo / ".claude").is_dir():
+        info("Claude Code hooks not installed — `semipilot hooks` holds `protect` in your own Claude Code sessions too")
     if harness and harness.name == "copilot":
         u = (harness.hcfg.get("usage") or {}) if isinstance(harness.hcfg.get("usage"), dict) else {}
         src = str(u.get("source") or "auto").lower()
@@ -330,6 +348,8 @@ NEXT_STEP = {
     "task_review": ("a task is done and waits for your review (this feature's risk tier asks for it)",
                     "read the commit named above, then `semipilot resume {f}`   (to reject it: `semipilot rollback {f} <task>`)"),
     "replan_requested": ("the plan was sent back with your feedback", "semipilot resume {f}"),
+    "protected_change": ("an agent changed a protected file or added what looks like a credential; nothing was committed",
+                         "read the detail above (it says why and the way forward), then `semipilot resume {f}`"),
     "tests_not_red": ("locked tests pass before any implementation exists", "read those tests (they may prove nothing), then `semipilot resume {f}` to go on anyway, or sharpen the criteria and start over"),
 }
 
@@ -338,7 +358,8 @@ def say_stop(reason: str, feature: str, detail: str = "", report: str = "") -> N
     what, nxt = NEXT_STEP.get(reason, (reason, "semipilot review {f}"))
     say(f"{'Your turn' if reason in HUMAN_GATES else 'Stopped'}: {what}  [{reason}]")
     if detail and reason != "plan_approval":  # (that one's detail is the Next line below)
-        say(f"  {detail.strip().splitlines()[-1][:300]}")
+        # a block from the guard carries its why and its way forward: never cut it
+        say(f"  {detail.strip() if reason == 'protected_change' else detail.strip().splitlines()[-1][:300]}")
     if report:
         say(f"Report:  {report}")
     say(f"Next:    {nxt.format(f=feature)}")
@@ -593,7 +614,7 @@ def cmd_kb(a) -> int:
         report, notes = kb_init(repo, ia.system, ia.force)
         say(f"semipilot kb init → {repo.name}")
         for action, path in report:
-            label = {"write": "installed", "update": "updated  "}.get(action, "kept     ")
+            label = {"write": "installed", "update": "updated  ", "remove": "removed  "}.get(action, "kept     ")
             say(f"  {label}  {_rel(path, repo)}")
         for n in notes:
             say(f"  note: {n}")
@@ -602,6 +623,113 @@ def cmd_kb(a) -> int:
         say("Then `semipilot kb validate && semipilot kb index` and commit.")
         return 0
     return run_kb(find_repo(a.repo), args)
+
+
+def cmd_hooks(a) -> int:
+    from . import hooks
+
+    repo = find_repo(a.repo)
+    cfg = load_config(repo)
+    if a.check:
+        st = hooks.status(repo, cfg)
+        if not st["installed"]:
+            say("Claude Code hooks: not installed — `semipilot hooks` installs them")
+            return 1
+        if not st["current"]:
+            say(f"Claude Code hooks: installed ({st['settings']}) but out of date with .semipilot/config.yaml — "
+                "`semipilot hooks` refreshes them")
+            return 1
+        say(f"Claude Code hooks: installed and current ({st['settings']})")
+        return 0
+    try:
+        report = hooks.remove(repo, cfg) if a.remove else hooks.install(repo, cfg)
+    except ValueError as e:
+        say(f"Not changed: {e}")
+        return 1
+    for action, path in report:
+        label = {"write": "installed", "update": "updated  ", "remove": "removed  "}.get(action, "kept     ")
+        say(f"  {label}  {_rel(path, repo)}")
+    if not a.remove:
+        say()
+        say("These hooks act in your own Claude Code sessions. The loop never loads them; its calls carry the same")
+        say("rules as deny rules, and every change it makes is scanned before it is committed (docs/protect.md).")
+    return 0
+
+
+def cmd_eval(a) -> int:
+    from . import evals
+
+    repo = find_repo(a.repo)
+    try:
+        if a.new:
+            d = evals.new_task(repo, a.new)
+            say(f"made {_rel(d, repo)}/ — put the code before the work in repo/ (or set `source:`), the original ask in")
+            say("requirements.md, the proof in task.yaml > accept (hidden/ for tests the agents must not see).")
+            return 0
+        if a.list:
+            ts = evals.tasks(repo)
+            if not ts:
+                say(f"no tasks in {evals.EVAL_DIR}/ — `semipilot eval --new <name>` makes one")
+                return 1
+            for t in ts:
+                state = "ok" if not t["problems"] else "!! " + "; ".join(t["problems"])
+                say(f"  {t['name']:<28} {state}  {t['task'].get('description', '')}")
+            return 0 if all(not t["problems"] for t in ts) else 1
+        cfg = load_config(repo)
+        result = evals.run_suite(repo, cfg.get("_user") or {}, runs=a.runs, only=a.task, variant_names=a.variant,
+                                 keep=a.keep, label=a.label or "", log=say)
+    except evals.EvalError as e:
+        say(f"\nCannot run the evals: {e}")
+        return 1
+    baseline = None
+    if a.baseline:
+        path = evals.latest_result(repo, exclude=result["path"]) if a.baseline == "latest" else Path(a.baseline)
+        if path and Path(path).exists():
+            baseline = json.loads(Path(path).read_text(encoding="utf-8")).get("summary")
+            say(f"baseline: {_rel(Path(path).resolve(), repo)}")
+        else:
+            say("baseline: none found (this run becomes the first)")
+    say()
+    for line in evals.report_lines(result["summary"], baseline):
+        say(line)
+    say()
+    say(f"results: {_rel(Path(result['path']), repo)}")
+    failed = False
+    if baseline:
+        for v, s in result["summary"].items():
+            if v not in baseline:
+                continue
+            c = evals.compare(baseline[v], s)
+            drop = -c["difference"]
+            if (a.gate and c["significant"] and drop > 0) or (a.max_drop is not None and 100 * drop > a.max_drop):
+                say(f"GATE: {v} dropped {round(100 * drop)} points against the baseline — do not merge this change "
+                    "until you know why")
+                failed = True
+    if a.fail_below is not None:
+        for v, s in result["summary"].items():
+            if 100 * s["pass_rate"] < a.fail_below:
+                say(f"GATE: {v} passes {round(100 * s['pass_rate'])}% of trials, below {a.fail_below:g}%")
+                failed = True
+    return 2 if failed else 0
+
+
+def cmd_metrics(a) -> int:
+    from . import metrics
+
+    repo = find_repo(a.repo)
+    rows = metrics.collect(repo)
+    if a.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    if a.write:
+        out = Layout(repo).root / "metrics.md"
+        out.write_text(metrics.document(rows), encoding="utf-8")
+        say(f"wrote {_rel(out, repo)} ({len(rows)} feature(s))")
+        return 0
+    say(metrics.summary(rows))
+    say()
+    say(metrics.table(rows))
+    return 0
 
 
 def cmd_config(a) -> int:
@@ -625,6 +753,7 @@ def main(argv=None) -> int:
     p.add_argument("--force", action="store_true", help="reinstall the semipilot-* skill folders even when they are current (your config and instructions are never overwritten)")
     p.add_argument("--private", action="store_true", help="trial mode: never commit semipilot's files (listed in .git/info/exclude) and keep .github/ local (git.local_paths)")
     p.add_argument("--here", action="store_true", help="set up the current directory as the project (for a project that lives in a subfolder of a bigger repository); later commands find it from anywhere inside")
+    p.add_argument("--no-hooks", action="store_true", help="Claude Code: do not install the guard hooks (`semipilot hooks` adds them later)")
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("doctor", help="check the harness CLI, config, skills, instructions and checks")
@@ -714,6 +843,40 @@ def main(argv=None) -> int:
                                    "subcommand runs scripts/kb/kb.py (see `semipilot kb --help-tool`).")
     p.add_argument("kb_args", nargs=argparse.REMAINDER)
     p.set_defaults(fn=cmd_kb)
+
+    p = sub.add_parser("hooks", help="Claude Code hooks that hold the `protect:` rules in your own sessions",
+                       description="Writes .claude/hooks/semipilot_guard.py and its rules, and merges a PreToolUse "
+                                   "hook, a PostToolUse hook (hooks.after_edit) and matching deny rules into "
+                                   ".claude/settings.json (settings.local.json in private mode). Rerun after changing "
+                                   "`protect` or `hooks` in .semipilot/config.yaml.")
+    p.add_argument("--remove", action="store_true", help="take semipilot's hooks and deny rules out again")
+    p.add_argument("--check", action="store_true", help="exit 1 unless the hooks are installed and current")
+    p.set_defaults(fn=cmd_hooks)
+
+    p = sub.add_parser("eval", help="harness evals: past tasks run through the loop in fresh copies — pass rate and cost",
+                       description="Runs every task in harness-evals/ (or --task) --runs times per variant, each in a "
+                                   "fresh copy with `semipilot run --no-questions`, then the task's acceptance "
+                                   "commands. Run it after changing instructions, skills, hooks, roles or models "
+                                   "(docs/evals.md). Each trial is a full loop run: it costs what a run costs.")
+    p.add_argument("--task", action="append", help="only this task (repeatable)")
+    p.add_argument("--runs", type=int, help="runs per task (default: evals.yaml `runs`, else 3)")
+    p.add_argument("--variant", action="append", help="compare variants: `base` and folders under harness-evals/variants/ (repeatable; the first is the reference)")
+    p.add_argument("--baseline", help="compare with an earlier results file, or `latest`")
+    p.add_argument("--gate", action="store_true", help="exit 2 when a pass rate is lower than the baseline's by more than noise")
+    p.add_argument("--max-drop", type=float, help="exit 2 when a pass rate drops more than this many points against the baseline")
+    p.add_argument("--fail-below", type=float, help="exit 2 when a pass rate is below this percentage")
+    p.add_argument("--label", help="a name for this eval run (in the results file name)")
+    p.add_argument("--keep", action="store_true", help="keep each trial's working copy (paths in the results)")
+    p.add_argument("--list", action="store_true", help="list the tasks and what keeps any of them from running")
+    p.add_argument("--new", metavar="NAME", help="make a task skeleton in harness-evals/<name>/")
+    p.set_defaults(fn=cmd_eval)
+
+    p = sub.add_parser("metrics", help="one line per feature: first pass, rework, drift from the plan, plan → MR time",
+                       description="Built from the features' checkpoints on the current branch (run it on the base "
+                                   "branch to see every merged feature). Columns: docs/metrics.md.")
+    p.add_argument("--write", action="store_true", help="write the table to .semipilot/metrics.md")
+    p.add_argument("--json", action="store_true", help="print the rows as JSON")
+    p.set_defaults(fn=cmd_metrics)
 
     p = sub.add_parser("config", help="print the effective configuration")
     p.set_defaults(fn=cmd_config)

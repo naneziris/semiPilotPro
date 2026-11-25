@@ -274,6 +274,64 @@ guardrails:
   stuck_detection: true
   protected_branches: ["main", "master", "develop"]
 
+# The rules that must hold, whichever agent is working (docs/protect.md). Lists replace the defaults when you set
+# them (copy what you want to keep). Each entry is a string or {<field>: ..., why: "..."}; the why is what the
+# block message says.
+#   paths          files no agent may read or change. Claude Code: Read/Edit deny rules on every loop call. Copilot
+#                  CLI has no per-path read rule, so there only changes are caught. On both, a loop call that changed
+#                  one stops the run before anything is committed.
+#   commands       commands no agent may run, added to the harness deny-lists (`npx`, `pnpm dlx`, … are covered by
+#                  the hooks; the deny-list matches the command as written). Words, then flags: a rule's flags may
+#                  appear anywhere in the command.
+#   diff_patterns  regexes that must never appear in an added line. Checked after every agent call of the loop and
+#                  of `semipilot chore`; a match stops the run (the chore fails) and nothing is committed. Optional
+#                  `paths` / `exclude` (globs) limit where a pattern applies.
+# These are speed bumps for an agent, not a vault: the real protection is that the machine running the loop holds
+# no production credentials (docs/protect.md).
+protect:
+  paths:
+    - ".env"
+    - ".env.*"
+    - "*.pem"
+    - "*.key"
+    - "*.p12"
+    - "*.pfx"
+    - "id_rsa*"
+    - "id_ed25519*"
+    - "secrets/"
+    - ".secrets/"
+  commands:
+    - {cmd: "gh", why: "the forge CLI can merge, push and change settings; semipilot opens requests itself (`semipilot mr`)"}
+    - {cmd: "glab", why: "the forge CLI can merge, push and change settings; semipilot opens requests itself (`semipilot mr`)"}
+    - {cmd: "vercel", why: "deploys and environment variables belong to a person; previews come from the Git integration"}
+    - {cmd: "netlify deploy", why: "deploys belong to a person"}
+    - {cmd: "fly deploy", why: "deploys belong to a person"}
+    - {cmd: "flyctl deploy", why: "deploys belong to a person"}
+    - {cmd: "firebase deploy", why: "deploys belong to a person"}
+    - {cmd: "supabase db push", why: "it changes the linked (remote) database"}
+    - {cmd: "supabase db reset --linked", why: "it resets the linked (remote) database"}
+    - {cmd: "supabase migration up --linked", why: "it migrates the linked (remote) database"}
+    - {cmd: "supabase link", why: "it points the CLI at a remote project"}
+    - {cmd: "supabase functions deploy", why: "deploys belong to a person"}
+    - {cmd: "supabase secrets", why: "it reads or changes remote secrets"}
+  diff_patterns:
+    - {name: "a private key", regex: "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"}
+    - {name: "an AWS access key", regex: "\\b(AKIA|ASIA)[0-9A-Z]{16}\\b"}
+    - {name: "a GitHub token", regex: "\\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\\b"}
+    - {name: "a GitLab token", regex: "\\bglpat-[A-Za-z0-9_-]{20,}\\b"}
+    - {name: "an Anthropic API key", regex: "\\bsk-ant-[A-Za-z0-9_-]{20,}"}
+    - {name: "an OpenAI API key", regex: "\\bsk-(?!ant-)(proj-|svcacct-)?[A-Za-z0-9_-]{32,}"}
+    - {name: "a Slack token", regex: "\\bxox[abposr]-[A-Za-z0-9-]{10,}"}
+    - {name: "a Stripe live key", regex: "\\b[rs]k_live_[A-Za-z0-9]{20,}"}
+    - {name: "a Google API key", regex: "\\bAIza[0-9A-Za-z_-]{35}\\b"}
+
+# Claude Code hooks for interactive sessions (`semipilot hooks`; `semipilot init --harness claude` installs them).
+# They block what `protect` forbids before the tool runs, and run these commands after every edit ({file} = the
+# edited file, relative to the project). Keep them fast — the full checks run in the loop and in CI.
+#   e.g. after_edit: ["npx prettier --write {file}", "npx eslint {file}"]
+hooks:
+  after_edit: []
+
 tests:
   patterns:
     - "tests/**/*.py"
@@ -321,6 +379,7 @@ instructions_file: auto
 checks: []
 check_output_tail_lines: 200
 check_output_max_bytes: 16000     # cap on the failing check output pasted into the next prompt (the end is kept)
+check_output_keep_lines: 40       # end of every check's output kept in the checkpoint (for the merge request)
 
 preflight:
   health_prompt: "Reply with exactly the word OK and nothing else."
@@ -359,6 +418,9 @@ forge:
   draft: true
   open_mr: manual                # manual = only `semipilot mr`; auto = also right after a run that completed
   commands: {}                   # override a command line: issue_view, mr_create (lists; see docs/configuration.md)
+  # The description carries the end of each check's output from the final full-suite run, so "done" comes with
+  # its proof. Lines per check (0 = names and pass/fail only).
+  check_output_lines: 25
 
 # Chores: one small fix per run, unattended, on its own branch — `semipilot chore [name]`, usually from a scheduler.
 # No planner, no critics: the gate is mechanical. The fix must keep every existing test untouched, stay under the

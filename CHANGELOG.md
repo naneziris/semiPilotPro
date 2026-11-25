@@ -2,7 +2,68 @@
 
 All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
-[docs/upgrading.md](docs/upgrading.md)). Branches: `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+[docs/upgrading.md](docs/upgrading.md)). Branches: `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.4.0] — 2026-11-25
+
+Rules that hold, proof that it is done, and a way to measure the setup itself. 0.3 decided where the human looks;
+0.4 makes the few rules that must never break into mechanisms instead of instructions, puts the check output into
+every merge request, and adds harness evals so a change to the setup can be shown to help before it merges.
+Background: [docs/design/v7-playbook-assessment.md](docs/design/v7-playbook-assessment.md).
+
+### Added
+- **`protect:`** — one place for the rules that must hold whichever agent works ([docs/protect.md](docs/protect.md)):
+  `paths` no agent may read or change (default: `.env*`, keys, `secrets/`), `commands` no agent may run (default:
+  forge CLIs, deploy CLIs, remote Supabase commands) and `diff_patterns` that must never be added (default:
+  private keys and common API-key formats; each pattern may be limited with `paths` / `exclude`).
+  - **Deny rules on every loop call**, generated from it: Claude Code `Read`/`Edit`/`Bash` rules, Copilot CLI
+    `shell(...)` rules.
+  - **The change scan** after every agent call of the loop (test-writer, implementer, test-fixer) and of
+    `semipilot chore`: a changed protected file or a matching added line stops the run with the new stop reason
+    **`protected_change`** before anything is committed (a chore fails). The attempt is discarded and does not count;
+    `resume` continues.
+  - **Every block says why and the way forward**, and never shows the matched value (only where it is and its first
+    four characters).
+- **`semipilot hooks`** — Claude Code hooks for your own sessions: `.claude/hooks/semipilot_guard.py` (standard
+  library only, a copy of `guard.py`), its rules, and entries merged into `.claude/settings.json`
+  (`settings.local.json` in private mode): a `PreToolUse` block for protected paths and commands (also behind
+  `npx`, `sudo`, `&&` …), for reading them through the shell and for `git push` to `guardrails.protected_branches`;
+  a `PostToolUse` hook running `hooks.after_edit` (formatter / linter, `{file}`); and matching `permissions.deny`
+  rules. `--check`, `--remove`. `semipilot init --harness claude` installs them (`--no-hooks` skips).
+- **Check output in the merge request** — every check's command and the end of its output (passed or failed) is
+  kept in the checkpoint, redacted by `protect.diff_patterns`, and `semipilot mr` pastes it into the description
+  from the final full suite (`forge.check_output_lines`, default 25). A branch with no recorded output says it is
+  not verified.
+- **`semipilot metrics`** — one line per feature from the checkpoints: first pass, rework, drift from the plan,
+  plan → MR time, rejections by critics / by you / blocked tasks, reviewer verdict, cost. `--write` regenerates
+  `.semipilot/metrics.md`; `--json`. ([docs/metrics.md](docs/metrics.md))
+- **`semipilot eval`** — harness evals ([docs/evals.md](docs/evals.md)): past tasks in `harness-evals/<task>/`
+  (code before the work, approved requirements, acceptance commands, hidden tests) run N times per variant, each in
+  a fresh copy with `semipilot run --no-questions`. Pass rate per task and overall, cost and minutes per trial, a
+  noise margin for every comparison; variants (`harness-evals/variants/<name>/`: config overlay and files) compare
+  setups, e.g. with and without the knowledge layer. `--baseline latest --gate`, `--max-drop`, `--fail-below` exit 2;
+  `--new`, `--list`, `--keep`.
+- Refused tool calls (Claude Code's `permission_denials`) are counted per role in the checkpoint (`denials`) and the
+  report's warnings.
+- `doctor` shows the `protect` rule counts (and refuses an invalid regex) and whether the hooks are current.
+
+### Changed
+- Every loop call's deny-list now also carries the `protect` rules. Inside the loop, the agents can no longer run
+  `gh`, `glab`, `vercel`, `netlify deploy`, `fly deploy`, `firebase deploy` or the remote Supabase commands; nor
+  read or edit `.env*`, key files or `secrets/` on Claude Code.
+- Check results in `implementation-progress.json` carry `cmd`, `at` and `output` (the end of the output).
+- The checkpoint has four more fields (`plan_accepted_at`, `replans`, `denials`, `protect`); older checkpoints load.
+- Skills 0.4.0: `semipilot-run` knows the `protected_change` stop and the check output in the request.
+
+### Deliberately not changed
+- **No new artifact names, no committed `plan.md`, no "git state is the pipeline state".** The playbook's
+  `intent.md`/`spec.md`/`plan.md`/`review.md` map onto `requirements.md`, `implementation-plan.md` and `report.md`;
+  `plan.json` stays outside the repository so the implementer cannot read it; the checkpoint keeps what git cannot
+  (budgets, cost, the approved plan's hash).
+- **No `verifier` agent.** The orchestrator runs the checks itself after every task and again as a full suite;
+  an agent saying it ran them would be weaker evidence, not stronger.
+- **Refiner and spec-critic stay two skills**, and plan approval stays tied to the risk tier.
+- **No parallel runs or worktrees.** Unchanged from 0.3: review bandwidth is the limit.
 
 ## [0.3.0] — 2026-11-12
 

@@ -46,6 +46,12 @@ The **deny list** applies to every call and wins over every allow rule: `git pus
 `npm publish`, `pip install`, `npm install`, `docker`, `kubectl`, `terraform`, `curl`, `wget`, and web access
 (Copilot `url`/`memory`, Claude `WebFetch`/`WebSearch`). The orchestrator owns git; agents never need these.
 
+On top of that list, every call denies what `protect:` names ([protect.md](protect.md)): on Claude Code `Read` /
+`Edit` of the protected paths (`.env*`, keys, `secrets/`) and `Bash` for the protected commands (forge CLIs, deploy
+CLIs, remote database commands); on Copilot CLI `shell(...)` for the commands (it has no per-path read rule, so
+there the change scan after each call catches changes to protected files). Tool calls that Claude Code refused
+are counted per role in the report's warnings.
+
 Flags that would undo the rules are refused when the command line is built: `--allow-all-tools`, `--allow-all`,
 `--yolo`, `--allow-all-paths` (Copilot), `--dangerously-skip-permissions` and `permission_mode: bypassPermissions`
 (Claude Code) — as are all session flags (`--resume`, `--continue`, `--session-id`, `-r`, `-c`, `--fork-session`).
