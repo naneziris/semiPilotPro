@@ -1,13 +1,14 @@
 # semipilot-spec-critic
 
-Gate 1 of semiPilot: a rigorous review of a `requirements.md` before anyone builds it. Seven checks — observable
-tagged criteria, coverage, feasibility against the data model and architecture, a real impact analysis, edge
-cases, open questions with defaults, size — and one verdict: `APPROVED` or `REJECTED` with the single most
-important fix first. On the user's explicit `approve`, it records `status: approved`, which is what lets the
-unattended loop run.
+Gate 1 of semiPilot for OpenSpec: a rigorous, separate review of an OpenSpec change (`openspec/changes/<id>/`)
+before anyone builds it. Eight checks — observable scenarios with a `[check: <test>]` tag, coverage, consistency with
+the knowledge layer and architecture, a real Impact section, edge cases, no blocking design questions, size, risk
+tier — and one verdict: `APPROVED` or `REJECTED` with the single most important fix first. On the user's explicit
+`approve` it runs `semipilot spec approve <id>`, which writes `semipilot/approval.json` pinned to a content hash of
+the change. `semipilot run` refuses a change without it, or one edited since.
 
-Part of the [semiPilot](https://github.com/naneziris/semiPilotPro) suite; works on any `requirements.md` that
-follows the `semipilot-refine` structure.
+Part of the [semiPilot](https://github.com/naneziris/semiPilotPro) suite; works on any change that uses the
+`semipilot` OpenSpec schema (`semipilot init` installs it).
 
 ## Use
 
@@ -17,24 +18,10 @@ follows the `semipilot-refine` structure.
 approve
 ```
 
-No slug → it reviews the most recently modified draft and says which one.
+No id → it reviews the most recently modified unapproved semipilot change and says which one.
 
 ## Files
 
-| File | Purpose |
-|---|---|
-| `SKILL.md` | Process, output format, approval rule |
-| `references/gate1-checklist.md` | The seven checks with reject conditions — and what is *not* a reason to reject |
-| `examples/rejected.md`, `examples/approved.md` | Verdicts as the agent should write them, including the approval diff |
-
-## Compatibility
-
-Open Agent Skills format. Targets GitHub Copilot (VS Code chat, Copilot CLI) and Claude Code; any harness that
-reads Agent Skills can load it.
-
-## Safety
-
-Read-only except for one line (`status:`) in the reviewed file, and only after the user's explicit yes. Runs the
-read-only knowledge-layer validator/resolver when present. No network access.
-
-License: MIT.
+- `references/gate1-checklist.md` — the eight checks, with what to reject on.
+- `references/legacy-requirements.md` — the deprecated v7 `requirements.md` flow (0.5 only).
+- `examples/` — an approved and a rejected verdict.

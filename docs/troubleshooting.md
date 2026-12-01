@@ -22,7 +22,15 @@ VS Code: `chat.useAgentSkills` must be on (default). Restart the chat session af
 
 | Message | Fix |
 |---|---|
-| `requirements.md not found` | `/semipilot-refine <idea>` in chat |
+| `no OpenSpec change '<id>'` | `/openspec-propose <idea>` in chat; `semipilot status` lists the changes |
+| `not approved: …/semipilot/approval.json is missing` | `/semipilot-spec-critic <id>`, reply `approve` |
+| `changed after approval: <files>` | A file of the change was edited after the approval (on this branch, or on the run branch for `resume`). Re-run the critic and `approve` |
+| `scenarios without a machine-checkable [check: ...] tag` / `check ref(s) used by more than one scenario` | Tag each scenario heading with its own `[check: <test name>]`, then re-approve |
+| `` `openspec validate <id>` failed `` | Fix what OpenSpec reports, re-approve. On a machine where the CLI cannot be installed: `openspec.validate: false` |
+| `the OpenSpec CLI (openspec) is not installed` | `npm i -g @fission-ai/openspec`, or the standalone binary in `openspec.command` |
+| `uses the OpenSpec schema 'spec-driven', not 'semipilot'` | A plain OpenSpec change: build it with `/openspec-apply-change`, or opt it in (`schema: semipilot` in its `.openspec.yaml`, tags, approval) |
+| `tasks.md item 1.3 is not covered by any task` (in the planner's retries) | Normal: the plan was sent back. If every round fails, the item may be undeliverable as written — fix tasks.md and re-approve |
+| `requirements.md not found` | v7 flow: `/semipilot-refine <idea>`; or set up OpenSpec (`openspec init`, `semipilot init`) |
 | `… is not approved on branch X` | `/semipilot-spec-critic`, reply `approve`. If it says *It IS approved on branch Y*, you are on a branch without the approved spec: check out your base branch, or bring the file over as the message shows |
 | `acceptance criteria without a machine-checkable [check: …] tag` | Tag each criterion (the refiner's acceptance-criteria guide) |
 | `working tree is dirty` | Commit or stash. The check is repository-wide on purpose: rollbacks use `git reset --hard`. Changes you want to keep uncommitted (agent files, local scripts): list them under `git.local_paths` — they are then ignored, never committed and kept through resets |

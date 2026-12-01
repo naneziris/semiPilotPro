@@ -219,6 +219,23 @@ entry is a string or `{<field>, why}`. See [protect.md](protect.md).
 | `validate_cmd` | `auto` | `kb.py validate`, or the Node script for older installs |
 | `resolve_cmd` | `auto` | must contain `{tags}` |
 
+### `openspec`
+OpenSpec changes (0.5) — [openspec.md](openspec.md).
+
+| Key | Default | |
+|---|---|---|
+| `command` | `openspec` | the CLI, or the standalone binary's path |
+| `validate` | `true` | preflight and `semipilot spec approve` run `openspec validate <id>`; `false` only where the CLI cannot be installed |
+| `strict` | `false` | `openspec validate --strict` (warnings fail too) |
+| `require_tasks_coverage` | `true` | every open `tasks.md` item must be covered by a plan task's `covers` |
+| `eval_on_archive` | `true` | `semipilot archive` makes an eval task from the archived change |
+
+### `evals`
+| Key | Default | |
+|---|---|---|
+| `hidden_test.model` | null | the model of the agent that writes a hidden acceptance test for `eval --from-change` (null: `models.reviewer`) — prefer one other than the implementer's |
+| `hidden_test.harness` | null | another harness for that agent (null: the project's) |
+
 ### `instructions_file`
 `auto`: `AGENTS.md`, else `.github/copilot-instructions.md`, else `CLAUDE.md`. Named in every loop prompt and checked
 by `doctor` and the plan critic.
@@ -229,7 +246,7 @@ by `doctor` and the plan critic.
 | `health_prompt` | "Reply with exactly the word OK…" | the one call `doctor --live` makes (preflight makes none) |
 | `auth_check_cmd` | null | e.g. `gh auth status` |
 | `token_expiry_env` | `SEMIPILOT_TOKEN_EXPIRES_AT` | ISO timestamp; preflight refuses when it expires before the wall-clock budget ends (`COPILOT_TOKEN_EXPIRES_AT` still read) |
-| `criterion_tag_regex` | `\[check:\s*(?P<ref>[^\]]+)\]` | the acceptance-criterion tag |
+| `criterion_tag_regex` | `\[check:\s*(?P<ref>[^\]]+)\]` | the check tag — on an OpenSpec scenario heading, or a v7 acceptance criterion |
 
 ### `git`
 | Key | Default | Placeholders |

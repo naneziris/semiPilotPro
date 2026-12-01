@@ -3,10 +3,10 @@ name: semipilot-scribe
 description: "After a semiPilot feature is reviewed, brings the knowledge layer back in sync with the code — updates the module cards, area instructions, ADRs, dependency list and changelog listed under 'Knowledge Updates Required' in implementation-plan.md, then validates and re-indexes. Use when the user says 'run the scribe', 'update the cards/docs after this feature', 'sync knowledge for <feature>', or a semiPilot report says to run the scribe. Never edits code."
 license: MIT
 compatibility: "Needs python3 for scripts/kb/kb.py (or Node for knowledge layers installed before v0.2)."
-argument-hint: "<feature-slug>"
+argument-hint: "<change-id>"
 metadata:
   author: Nikos Aneziris
-  version: "0.4.0"
+  version: "0.5.0"
   suite: semipilot
 ---
 
@@ -21,8 +21,11 @@ v0.2 use `node scripts/kb/kb-<command>.mjs`).
 
 ## Inputs
 
-- The feature (`$ARGUMENTS`, or the most recent run in `.semipilot/last-run`).
-- `.semipilot/features/<feature>/implementation-plan.md` → **Knowledge Updates Required**: your work list.
+- The change id (`$ARGUMENTS`, or the most recent run in `.semipilot/last-run`).
+- `openspec/changes/<id>/semipilot/implementation-plan.md` → **Knowledge Updates Required**: your work list
+  (v7 features: `.semipilot/features/<slug>/implementation-plan.md`).
+- The change's spec deltas (`openspec/changes/<id>/specs/`) — behaviour lives there and reaches `openspec/specs/`
+  on archive; you update **structure** (cards). A fact lives in exactly one of them: never copy a scenario into a card.
 - The diff of the run branch against its base (`git diff <base>...HEAD`; the base commit is `base_commit` in
   `implementation-progress.json`).
 - The current cards, instruction files, `docs/decisions.md`, `docs/dependencies.md`, `docs/CHANGELOG.md`.

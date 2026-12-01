@@ -1,22 +1,25 @@
 ---
 name: semipilot-run
-description: "Operates semiPilot's unattended build loop (PilotInLoop) through the semipilot CLI — preflight and the planner's questions, starting a run, the plan-approval and per-task gates of medium/high-risk features, status, reading the review packet and report, rollback, resume, opening the merge request, issue intake and chores. Use when the user wants to build, run, preflight, approve, resume, roll back or review an approved semiPilot feature, asks 'what did the loop do', 'why did the run stop', 'what should I read first', 'open the MR', or 'semipilot status'."
+description: "Operates semiPilot's unattended build loop (PilotInLoop) for approved OpenSpec changes through the semipilot CLI — preflight and the planner's questions, starting a run (instead of /openspec-apply-change), the plan-approval and per-task gates of medium/high-risk changes, status, reading the review packet and report, rollback, resume, opening the merge request, archiving after the merge, issue intake and chores. Use when the user wants to build, run, preflight, approve, resume, roll back, review or archive an approved OpenSpec change with semiPilot, asks 'what did the loop do', 'why did the run stop', 'what should I read first', 'open the MR', or 'semipilot status'."
 license: MIT
 compatibility: "Needs the semipilot CLI (pipx install, or the download with bin/ on PATH), git, and the GitHub Copilot CLI or Claude Code logged in."
-argument-hint: "preflight|run|status|review|approve|replan|resume|rollback|mr <feature> [task]"
+argument-hint: "preflight|run|status|review|approve|replan|resume|rollback|mr|archive <change-id> [task]"
 metadata:
   author: Nikos Aneziris
-  version: "0.4.0"
+  version: "0.5.0"
   suite: semipilot
 ---
 
 # semiPilot — operate the loop
 
-The loop (PilotInLoop) turns an **approved** `requirements.md` into a branch of tested commits without a human in
-the middle: plan → two critic gates → locked tests first (which must fail before the code exists) → one fresh agent
-process per task → your checks after every attempt → a read-only reviewer → report. How much of that is unattended
-depends on the feature's **risk tier** (`risk:` in its requirements): `low` runs straight through, `medium` stops
-once for the human to approve the plan, `high` also stops after every task. You help the user drive it from chat.
+OpenSpec decides what "done" means; semiPilot proves it was reached. The loop (PilotInLoop) turns an **approved**
+OpenSpec change (`openspec/changes/<id>/`, schema `semipilot`, `semipilot/approval.json` present) into a branch of
+tested commits without a human in the middle: plan (from the specs, design.md and tasks.md) → two critic gates →
+locked tests first, one per scenario's `[check: <ref>]` (they must fail before the code exists) → one fresh agent
+process per task → your checks after every attempt → the task's tasks.md boxes ticked in its commit → a read-only
+reviewer → report. It replaces `/openspec-apply-change` for this change. How much is unattended depends on the
+change's **risk tier** (`## Risk` in proposal.md): `low` runs straight through, `medium` stops once for the human
+to approve the plan, `high` also stops after every task. You help the user drive it from chat.
 The CLI does the work; you run its commands, read its files, and explain what happened.
 
 Your most useful job is at the end: the human's review is the one step that does not scale, so make it short and
@@ -38,7 +41,9 @@ Check the CLI first: `semipilot --version`. Missing → tell the user how to ins
 | `semipilot replan <feature> -m "<their words>" --no-run` | The user wants the plan changed; pass what they said, unedited | seconds |
 | `semipilot mr <feature> --dry-run` | Show what the merge request would be | seconds |
 | `semipilot mr <feature>` | Push the run branch and open a draft request — **only when the user asks for exactly that** | seconds |
-| `semipilot intake <issue>` | The user wants to start from a GitHub/GitLab issue; then `/semipilot-refine <slug>` | seconds |
+| `semipilot intake <issue>` | The user wants to start from a GitHub/GitLab issue; then `/openspec-propose` with that change id | seconds |
+| `semipilot spec status <id>` | Does the approval still hold (or was the change edited since)? | seconds |
+| `semipilot archive <id>` | **After the merge**, on the base branch, when the user asks: `openspec archive` + an eval task (one agent call for the hidden test; `--no-hidden-test` skips it) | seconds–minutes |
 | `semipilot chore --list` / `--dry-run` / `--history` | What the chores would fix, and what they did | seconds |
 
 ## Commands you hand to the user instead of running
@@ -64,7 +69,7 @@ checkpoint already exist, and `resume` switches to the branch itself. `run` says
 
 | Step | Where | Who |
 |---|---|---|
-| `/semipilot-refine`, `/semipilot-spec-critic` → `approve` | agent chat | user + you |
+| `/openspec-propose`, `/semipilot-spec-critic <id>` → `approve` | agent chat | user + you |
 | `semipilot preflight <feature>`, answering `open-questions.md` | chat or terminal | you may run it; the user answers |
 | `semipilot run` / `semipilot resume` | **the user's own terminal tab** | user |
 | reading `implementation-plan.md` at a plan-approval stop; `approve` / `replan` | chat + terminal | the user decides; you explain the plan |
@@ -72,13 +77,15 @@ checkpoint already exist, and `resume` switches to the branch itself. `run` says
 | `semipilot status` / `review` / `rollback` | chat or terminal | you may run them |
 | `semipilot mr <feature>` | chat or terminal, after the review | the user asks; you may run it |
 | `/semipilot-scribe <feature>` | agent chat, after the user reviewed the diff | user + you |
+| `semipilot archive <id>` | terminal or chat, after the merge, on the base branch | the user asks; you may run it |
 
 ## Flow
 
 1. **Preflight.** Run `semipilot preflight <feature>`. It refuses with a clear reason when something is wrong
-   (unapproved spec, untagged criteria, dirty tree, an earlier run of the feature, knowledge layer unhealthy, agent
-   CLI not installed) — relay the reason and the fix it prints; do not improvise another one.
-2. **Questions.** When it writes `.semipilot/features/<feature>/open-questions.md`, help the user answer each
+   (not approved, edited after approval, untagged scenarios, `openspec validate` failing, a plain-schema change, dirty
+   tree, an earlier run, knowledge layer unhealthy, agent CLI not installed) — relay the reason and the fix it prints;
+   do not improvise another one. A change edited after approval goes back to `/semipilot-spec-critic <id>`.
+2. **Questions.** When it writes `openspec/changes/<id>/semipilot/open-questions.md`, help the user answer each
    `Answer:` line. Never answer for them; you may explain each question and its recommended default. Re-run
    preflight until it prints *Ready*.
 3. **Run.** Hand over the run command (above) and stop. The user comes back when it has stopped; every stop prints
@@ -91,7 +98,7 @@ checkpoint already exist, and `resume` switches to the branch itself. `run` says
    `resume`: the planner gets their words above the critics', and the new plan stops for approval again.
 5. **Task review** (`task_review`, high risk). The stop names the commit. Show `git show <sha>` and the task's
    locked test; explain what changed and what the test proves. Accept → the user runs `semipilot resume <feature>`.
-   Reject → `semipilot rollback <feature> <task>` (ask first), fix the requirements, then `resume`.
+   Reject → `semipilot rollback <feature> <task>` (ask first; it also unticks that task's tasks.md boxes), then `resume`.
 6. **Review.** After the run: `semipilot review <feature>`, then walk the user through the report in the order of
    [references/reading-the-report.md](references/reading-the-report.md): the review packet's *Read first* list, the
    evidence table, then assumptions, blocked tasks, and the commits in the packet's reading order.
@@ -99,6 +106,10 @@ checkpoint already exist, and `resume` switches to the branch itself. `run` says
    next action: fix the spec and `resume`, `rollback` a task built on a wrong assumption, answer a `BLOCKED:`
    question, or — when the user has read the diff and is happy — run the `semipilot-scribe` skill if the repository
    has a knowledge layer, and then `semipilot mr <feature>` when they ask for the request to be opened.
+8. **Archive.** After the request is merged, on the base branch: `semipilot archive <id>` — it refuses a change
+   without a completed run, runs `openspec archive` (the deltas become part of `openspec/specs/`), and makes an eval
+   task from the change. Tell the user to commit what it lists. Never use plain `openspec archive` for a semipilot
+   change unless the user asks for `--plain`.
 
 ## Hard constraints
 
@@ -112,7 +123,8 @@ checkpoint already exist, and `resume` switches to the branch itself. `run` says
   seems fine to me" is not their approval.
 - The reviewer agent's verdict is advice. Report it as what an agent thinks, show where it points, and never use
   it as a reason the user need not read the diff.
-- Never edit locked tests, `requirements.md` (except when the user asks you to fix it after a rollback), cards or
-  instructions files while operating the loop.
+- Never edit locked tests, the change's files (any edit needs a new approval — send the user to OpenSpec and the
+  critic), `openspec/specs/`, cards or instructions files while operating the loop. Never tick tasks.md boxes yourself.
+- Never run `/openspec-apply-change` for a semipilot change: it skips every guarantee.
 - `rollback` adds revert commits to the run branch and resets those tasks to pending: confirm with the user first.
 - Report what the files say. If the report and the diff disagree, say so — do not smooth it over.

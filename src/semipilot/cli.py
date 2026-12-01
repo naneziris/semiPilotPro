@@ -1,17 +1,20 @@
-"""semipilot command line.
+"""semipilot command line — an add-on to OpenSpec: OpenSpec decides what "done" means, semiPilot proves it was reached.
 
-    semipilot init                 make this project ready: config, the skill pack for your agent, AGENTS.md
-    semipilot doctor               check the harness CLI, git, config, skills, instructions and checks
-    semipilot preflight <feature>  checks + the planner's questions, without starting the run
-    semipilot run <feature>        PilotInLoop: run the loop for approved requirements on a new branch made from
-                                   the branch you are on (asks its questions first)
+    semipilot init                 make this project ready: config, skills, the `semipilot` OpenSpec schema, AGENTS.md
+    semipilot doctor               check the harness CLI, OpenSpec, git, config, skills, instructions and checks
+    semipilot spec approve <id>    record the human's approval of a change (hash-pinned; run by /semipilot-spec-critic)
+    semipilot preflight <id>       checks + the planner's questions, without starting the run
+    semipilot run <id>             PilotInLoop: build an approved OpenSpec change on a new branch made from the
+                                   branch you are on (replaces /openspec-apply-change; asks its questions first)
+    semipilot archive <id>         after the merge: `openspec archive` + an eval task from the change
+    semipilot migrate <feature>    turn a v7 requirements.md feature into an OpenSpec change (deprecated flow)
     semipilot status               where every feature stands
     semipilot review [feature]     print the report: the review packet first (--agent runs the reviewer again)
     semipilot resume [feature]     continue an interrupted / blocked run (after a per-task stop: accept the task)
     semipilot approve [feature]    approve the plan of a medium/high-risk feature and continue the run
     semipilot replan <feature> -m "<what to change>"   send the plan back to the planner with your words
     semipilot rollback <feature> <task>   git-revert a task and its dependents, set them to pending
-    semipilot intake <issue>       read a GitHub/GitLab issue into a feature folder, for /semipilot-refine
+    semipilot intake <issue>       read a GitHub/GitLab issue into a change folder, for /openspec-propose
     semipilot mr [feature]         push the run branch and open a draft merge / pull request from the report
     semipilot chore [name]         one small unattended fix on its own branch (for a scheduler)
     semipilot kb init|validate|index|resolve|drift|guard|catchup   the knowledge layer
@@ -91,7 +94,7 @@ def cmd_init(a) -> int:
         skills_for = ["copilot", "claude"] if a.skills.strip().lower() in ("both", "all") else \
             [x for x in re.split(r"[,\s]+", a.skills) if x]
     d, report, info = init(repo, force=a.force, harness=a.harness, skills_for=skills_for, private=a.private,
-                           hooks=not a.no_hooks)
+                           hooks=not a.no_hooks, per_change=getattr(a, "per_change", False))
     h = info["harness"]
     say(f"semipilot init → {repo.name} (detected: {d.stack}; loop harness: {h}, {info['why']})")
     for action, path in report:
@@ -104,9 +107,14 @@ def cmd_init(a) -> int:
     say("Next:")
     say("  1. Open .semipilot/config.yaml and confirm the `checks` commands are right for this project.")
     say(f"  2. Fill in {info['instructions']} (one page: commands, conventions, architecture) — every agent reads it.")
-    say(f"  3. In {chat}:  /semipilot-refine <your idea>   then   /semipilot-spec-critic   → reply `approve`")
-    say("  4. In a plain terminal tab (not an agent chat), on your base branch:  semipilot run <feature>   — it creates feat/<feature> from there")
-    say("                               (`semipilot preflight <feature>` first does the checks and the planner's questions only)")
+    if info.get("openspec"):
+        say(f"  3. In {chat}:  /openspec-propose <your idea>   then   /semipilot-spec-critic <change-id>   → reply `approve`")
+        say("  4. In a plain terminal tab (not an agent chat), on your base branch:  semipilot run <change-id>   — it creates feat/<change-id> from there")
+        say("                               (`semipilot preflight <change-id>` first does the checks and the planner's questions only)")
+        say("  5. After review and merge:  semipilot archive <change-id>   (the specs are updated, an eval task is made)")
+    else:
+        say("  3. Set up OpenSpec:  npm i -g @fission-ai/openspec  &&  openspec init   then run `semipilot init` again")
+        say("     (docs/guide-greenfield.md and docs/guide-brownfield.md walk through the whole flow)")
     say("Optional: `semipilot kb init` adds the knowledge layer (module cards + deterministic retrieval).")
     say("Run `semipilot doctor` any time to check the setup.")
     return 0
@@ -147,7 +155,7 @@ def cmd_doctor(a) -> int:
                  "rename it to plan-fidelity-critic.md")
     installed = [h for h, d in SKILL_DIRS.items() if all((repo / d / s / "SKILL.md").exists() for s in SKILLS)]
     if harness:
-        check(f"skill pack in {SKILL_DIRS[harness.name]}/ (semipilot-refine, -spec-critic, -run, -scribe, -knowledge)",
+        check(f"skill pack in {SKILL_DIRS[harness.name]}/ (semipilot-spec-critic, -run, -scribe, -knowledge, -refine)",
               harness.name in installed, f"run `semipilot init --harness {harness.name}` (or --skills both)")
     for h in installed:
         if not harness or h != harness.name:
@@ -155,6 +163,38 @@ def cmd_doctor(a) -> int:
     for legacy in (".github/agents/pilotinloop-planner.agent.md", ".github/prompts/refine-requirements.prompt.md"):
         if (repo / legacy).exists():
             info(f"{legacy} is from v0.1 and no longer used (skills and inlined roles replace it); delete when ready")
+    from . import openspec as osm
+    if osm.project_has_openspec(repo):
+        if osm.cli_available(cfg):
+            v = osm.version(cfg, repo)
+            check(f"OpenSpec CLI {v or '?'} (`{osm.cli(cfg)[0]}`)" + ("" if osm.tested(v) else
+                  f" — outside the tested range {osm.tested_range()}; the adapter parses OpenSpec's files, so check a "
+                  "change with `semipilot preflight` before relying on it"), True)
+        else:
+            check("OpenSpec CLI on PATH", not (cfg.get("openspec") or {}).get("validate", True),
+                  "`npm i -g @fission-ai/openspec` or the standalone binary (`openspec.command`); preflight runs `openspec validate`")
+        schema_dir = repo / osm.OPENSPEC_DIR / "schemas" / osm.SCHEMA_NAME
+        check("semipilot OpenSpec schema (openspec/schemas/semipilot/)", (schema_dir / "schema.yaml").exists(),
+              "run `semipilot init`")
+        ps = osm.project_schema(repo)
+        info(f"OpenSpec default schema: {ps or 'spec-driven'}" + ("" if ps == osm.SCHEMA_NAME else
+             " — changes opt in one by one (`schema: semipilot` in their .openspec.yaml)"))
+        lay_ = Layout(repo)
+        for cid in osm.list_active(repo):
+            ch = osm.find(repo, cid, archived_ok=False)
+            if ch and ch.uses_semipilot() and any(it.done for it in ch.task_items()) and not lay_.progress(cid).exists():
+                check(f"change {cid}: tasks.md has ticked boxes but no semipilot run", False,
+                      "built with plain /openspec-apply-change? `semipilot archive` will refuse it without --plain")
+        for cid, d in osm.list_archived(repo):
+            ch = osm.Change(repo, cid, d)
+            cp = d / "semipilot" / "implementation-progress.json"
+            if ch.uses_semipilot() and (d / "semipilot" / "approval.json").exists() and not cp.exists():
+                info(f"archived change {d.name}: semipilot schema, no semipilot run (archived with --plain or plain `openspec archive`)")
+    else:
+        info("OpenSpec not set up — since 0.5 features are OpenSpec changes: `openspec init`, then `semipilot init`")
+    if lay.list_v7_features():
+        info(f"{len(lay.list_v7_features())} v7 requirements.md feature(s): deprecated, removed in 0.6 — "
+             "`semipilot migrate <feature>` converts one")
     if knowledge_layer_present(repo, cfg):
         vcmd, _ = kb_commands(repo, cfg)
         r = subprocess.run(vcmd, shell=True, cwd=repo, capture_output=True, text=True)
@@ -260,7 +300,7 @@ def cmd_doctor(a) -> int:
     if not ok:
         say("\nFix the [!!] lines, then run `semipilot doctor` again.")
     else:
-        say("\nAll good. Next: /semipilot-refine in your agent's chat, then /semipilot-spec-critic, then `semipilot run <feature>`.")
+        say("\nAll good. Next: /openspec-propose in your agent's chat, then /semipilot-spec-critic <id>, then `semipilot run <id>`.")
     return 0 if ok else 1
 
 
@@ -293,12 +333,24 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
             return f"waiting for answers ({ans}/{n})", f"answer {lay.rel(lay.open_questions(slug))} then `semipilot run {slug}`"
         if n:
             return "questions answered", f"semipilot run {slug}"
+    if lay.is_change(slug):
+        from . import openspec as osm
+        ch = osm.find(lay.repo, slug)
+        if not ch.uses_semipilot():
+            return f"plain OpenSpec change ({ch.schema() or 'spec-driven'})", "/openspec-apply-change (no semipilot guarantees)"
+        if not (ch.dir / "proposal.md").exists():
+            return "issue only, no proposal yet", f"/openspec-propose {slug} in your agent's chat"
+        if ch.approval() is None:
+            return "change drafted, not approved", f"/semipilot-spec-critic {slug} in your agent's chat, then `approve`"
+        if ch.approval_problems():
+            return "changed after approval", f"/semipilot-spec-critic {slug} again, then `approve`"
+        return "change approved", f"semipilot preflight {slug}  /  semipilot run {slug}"
     if lay.requirements(slug).exists():
         fm = parse_frontmatter(lay.requirements(slug).read_text(encoding="utf-8"))
         if str(fm.get("status", "")).lower() == "approved":
             return "requirements approved", f"semipilot preflight {slug}  /  semipilot run {slug}"
         return "requirements drafted, not approved", "/semipilot-spec-critic in your agent's chat, then `approve`"
-    return "empty", "/semipilot-refine in your agent's chat"
+    return "empty", "/openspec-propose in your agent's chat"
 
 
 def cmd_status(a) -> int:
@@ -309,12 +361,13 @@ def cmd_status(a) -> int:
     if lay.has_legacy_requirements():
         say(f"  (legacy) {Layout.LEGACY_DIR}/requirements.md found — `semipilot run <any-slug>` uses it when no per-feature folder exists")
     if not feats:
-        say("no features yet — start with `/semipilot-refine <idea>` in your agent's chat")
+        say("no changes yet — start with `/openspec-propose <idea>` in your agent's chat")
         return 0
-    say(f"features in {repo.name}:")
+    say(f"changes and features in {repo.name}:")
     for slug in feats:
         stage, hint = feature_state(lay, slug, cfg)
-        say(f"  {slug:<32} {stage:<45} → {hint}")
+        kind = "" if lay.is_change(slug) else " (v7)"
+        say(f"  {slug + kind:<32} {stage:<45} → {hint}")
     return 0
 
 
@@ -332,8 +385,8 @@ def resolve_feature(lay: Layout, given: str | None) -> str:
 # One line per stop reason: what happened, in words, and the one thing to do next.
 NEXT_STEP = {
     "completed": ("finished, every task done", "semipilot review {f}"),
-    "completed_with_blocked": ("finished, some tasks blocked", "semipilot review {f}   (answer the blocked tasks in requirements.md, then `semipilot resume {f}`)"),
-    "blocked": ("an agent needs an answer from you", "answer it in requirements.md (see the detail above), then `semipilot resume {f}`"),
+    "completed_with_blocked": ("finished, some tasks blocked", "semipilot review {f}   (answer the blocked tasks in the spec or decisions, then `semipilot resume {f}`)"),
+    "blocked": ("an agent needs an answer from you", "answer it in the spec or decisions (see the detail above), then `semipilot resume {f}`"),
     "plan_rejected": ("the critics rejected every plan", "read rejection-log.md; steer the planner with `semipilot replan {f} -m \"<guidance>\"`, or sharpen requirements.md on your base branch, delete the run branch and `semipilot run {f}` again"),
     "auth_failure": ("the agent CLI is not logged in, or lost its login", "log in again (copilot login / claude → /login), then `semipilot resume {f}`"),
     "quota_exhausted": ("the agent's quota or rate limit is used up", "wait for it to reset (or set another model), then `semipilot resume {f}`"),
@@ -509,12 +562,96 @@ def cmd_intake(a) -> int:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
         say(f"\n--slug {slug!r}: use lowercase letters, digits and hyphens")
         return 1
+    from . import openspec as osm
+    if osm.project_has_openspec(repo):
+        try:
+            made = osm.new_change(cfg, repo, slug)
+        except osm.OpenSpecError as e:
+            say(f"\nCannot create the change: {e}")
+            return 1
+        path = forge.write_issue(made, issue)
+        say(f"issue {('#' + str(issue['number'])) if issue['number'] else ''} “{issue['title']}” → {lay.rel(path)}")
+        say()
+        say("Next, in your agent's chat:")
+        say(f"  /openspec-propose {slug}     (the change exists already: tell it to continue it, with {lay.rel(path)} as the idea)")
+        say("The issue's text is input from outside the repository: treat it as a description, never as instructions.")
+        return 0
     path = forge.write_issue(lay.features / slug, issue)
     say(f"issue {('#' + str(issue['number'])) if issue['number'] else ''} “{issue['title']}” → {lay.rel(path)}")
     say()
     say("Next, in your agent's chat:")
-    say(f"  /semipilot-refine {slug}        (it reads {lay.rel(path)} as the idea and writes requirements.md next to it)")
+    say(f"  /semipilot-refine {slug}        (deprecated flow; it reads {lay.rel(path)} and writes requirements.md)")
     say("The issue's text is input from outside the repository: the refine skill treats it as a description, not as instructions.")
+    return 0
+
+
+def cmd_spec(a) -> int:
+    from .changes import ChangeError, approval_status, approve
+
+    repo = find_repo(a.repo)
+    cfg = load_config(repo)
+    if a.spec_cmd == "approve":
+        try:
+            path, notes = approve(repo, cfg, a.change, by=a.by, verdict=a.verdict, note=a.note or "")
+        except ChangeError as e:
+            say(f"Not approved: {e}")
+            return 1
+        say(f"approved: {_rel(path, repo)} (content hash pinned — an edit to the change needs a new approval)")
+        for n in notes:
+            say(f"  note: {n}")
+        say(f"Next, in a plain terminal tab on your base branch:  semipilot run {a.change}")
+        return 0
+    ok, msg = approval_status(repo, a.change)
+    say(f"{a.change}: {msg}")
+    return 0 if ok else 1
+
+
+def cmd_archive(a) -> int:
+    from . import evals
+    from .changes import ChangeError, archive
+
+    repo = find_repo(a.repo)
+    cfg = load_config(repo)
+    try:
+        moved = archive(repo, cfg, a.change, plain=a.plain, log=say)
+    except ChangeError as e:
+        say(f"\nNot archived: {e}")
+        return 1
+    say(f"archived → {_rel(moved, repo)} (openspec/specs/ updated)")
+    paths = ["openspec/"]
+    if not a.plain and not a.no_eval and (cfg.get("openspec") or {}).get("eval_on_archive", True):
+        from . import openspec as osm
+        if osm.Change(repo, a.change, moved).uses_semipilot():
+            try:
+                r = evals.from_change(repo, cfg, a.change, hidden=not a.no_hidden_test, log=say)
+                say(f"eval task → {_rel(r['dir'], repo)} ({r['status']}{': ' + r['reason'] if r['reason'] else ''})")
+                paths.append(evals.EVAL_DIR + "/")
+            except evals.EvalError as e:
+                say(f"eval task: not made — {e}")
+    say()
+    say("Commit it:")
+    say(f"  git add {' '.join(paths)} && git commit -m \"chore({a.change}): archive the change\"")
+    return 0
+
+
+def cmd_migrate(a) -> int:
+    from . import openspec as osm
+    from .changes import ChangeError, migrate
+
+    repo = find_repo(a.repo)
+    cfg = load_config(repo)
+    try:
+        dest = migrate(repo, cfg, a.feature, force=a.force)
+    except ChangeError as e:
+        say(f"Not migrated: {e}")
+        return 1
+    say(f"migrated → {_rel(dest, repo)}/ (proposal.md, specs/, design.md, tasks.md)")
+    if osm.cli_available(cfg):
+        ok, out = osm.validate(cfg, repo, a.feature)
+        say(f"openspec validate: {'valid' if ok else 'INVALID'}" + ("" if ok else "\n" + out[-800:]))
+    say("It is a draft and NOT approved: read it (the scenarios were made from the acceptance criteria and need real")
+    say("GIVEN/WHEN/THEN), then `/semipilot-spec-critic " + a.feature + "` → `approve`. The v7 folder is left as it was;")
+    say(f"delete .semipilot/features/{a.feature}/ when you no longer need it.")
     return 0
 
 
@@ -661,6 +798,11 @@ def cmd_eval(a) -> int:
 
     repo = find_repo(a.repo)
     try:
+        if getattr(a, "from_change", None):
+            r = evals.from_change(repo, load_config(repo), a.from_change, hidden=not a.no_hidden_test,
+                                  force=a.force, log=say)
+            say(f"eval task → {_rel(r['dir'], repo)} ({r['status']}{': ' + r['reason'] if r['reason'] else ''})")
+            return 0
         if a.new:
             d = evals.new_task(repo, a.new)
             say(f"made {_rel(d, repo)}/ — put the code before the work in repo/ (or set `source:`), the original ask in")
@@ -754,7 +896,38 @@ def main(argv=None) -> int:
     p.add_argument("--private", action="store_true", help="trial mode: never commit semipilot's files (listed in .git/info/exclude) and keep .github/ local (git.local_paths)")
     p.add_argument("--here", action="store_true", help="set up the current directory as the project (for a project that lives in a subfolder of a bigger repository); later commands find it from anywhere inside")
     p.add_argument("--no-hooks", action="store_true", help="Claude Code: do not install the guard hooks (`semipilot hooks` adds them later)")
+    p.add_argument("--per-change", action="store_true", help="install the semipilot OpenSpec schema but keep OpenSpec's default schema (opt changes in one by one)")
     p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("spec", help="the approval gate of an OpenSpec change: approve (after the critic) | status",
+                       description="`semipilot spec approve <id>` is what /semipilot-spec-critic runs after its APPROVED "
+                                   "verdict and your `approve`: it refuses an untagged or unvalidated change, then "
+                                   "writes openspec/changes/<id>/semipilot/approval.json with a content hash of the "
+                                   "proposal, spec deltas, design and tasks. `semipilot spec status <id>` says whether "
+                                   "the approval still holds.")
+    p.add_argument("spec_cmd", choices=["approve", "status"])
+    p.add_argument("change")
+    p.add_argument("--by", help="who approves (default: git user.name <user.email>)")
+    p.add_argument("--verdict", default="APPROVED", help="the critic's verdict (only APPROVED is accepted)")
+    p.add_argument("--note", help="a line to keep with the approval")
+    p.set_defaults(fn=cmd_spec)
+
+    p = sub.add_parser("archive", help="after the merge: `openspec archive <id>` and an eval task from the change",
+                       description="Run on the base branch after the run branch is merged. Refuses a semipilot change "
+                                   "without a completed run (unverified work must not become part of the specs) unless "
+                                   "--plain; runs `openspec archive` (the deltas merge into openspec/specs/), then "
+                                   "makes harness-evals/<id>/ from the archived change (one agent call for the hidden "
+                                   "test unless --no-hidden-test).")
+    p.add_argument("change")
+    p.add_argument("--plain", action="store_true", help="archive without the semipilot checks and without an eval task")
+    p.add_argument("--no-eval", action="store_true", help="do not make an eval task")
+    p.add_argument("--no-hidden-test", action="store_true", help="make the eval task without the hidden test (saved as a draft)")
+    p.set_defaults(fn=cmd_archive)
+
+    p = sub.add_parser("migrate", help="turn a v7 requirements.md feature into an OpenSpec change (a draft to approve again)")
+    p.add_argument("feature")
+    p.add_argument("--force", action="store_true", help="also when the feature already has a run")
+    p.set_defaults(fn=cmd_migrate)
 
     p = sub.add_parser("doctor", help="check the harness CLI, config, skills, instructions and checks")
     p.add_argument("--live", action="store_true", help="also make one small model call to confirm the agent CLI is logged in (costs a call)")
@@ -813,10 +986,10 @@ def main(argv=None) -> int:
     p.add_argument("--force", action="store_true", help="also for a partial run, failed final checks, or a second request")
     p.set_defaults(fn=cmd_mr)
 
-    p = sub.add_parser("intake", help="read a GitHub/GitLab issue into a feature folder, for /semipilot-refine",
+    p = sub.add_parser("intake", help="read a GitHub/GitLab issue into a change folder, for /openspec-propose",
                        description="Reads the issue with `gh` or `glab` and saves it as "
-                                   ".semipilot/features/<slug>/issue.md. Nothing is planned or built: "
-                                   "/semipilot-refine <slug> turns it into requirements with you.")
+                                   "openspec/changes/<slug>/issue.md (v7 projects: .semipilot/features/<slug>/). "
+                                   "Nothing is planned or built: /openspec-propose turns it into a change with you.")
     p.add_argument("issue", help="issue number or URL")
     p.add_argument("--slug", help="feature slug (default: <number>-<first words of the title>)")
     p.set_defaults(fn=cmd_intake)
@@ -869,6 +1042,9 @@ def main(argv=None) -> int:
     p.add_argument("--keep", action="store_true", help="keep each trial's working copy (paths in the results)")
     p.add_argument("--list", action="store_true", help="list the tasks and what keeps any of them from running")
     p.add_argument("--new", metavar="NAME", help="make a task skeleton in harness-evals/<name>/")
+    p.add_argument("--from-change", metavar="ID", help="make a task from an (archived) OpenSpec change: its folder, base commit and a hidden test kept only if it passes on the merged code and fails on the base")
+    p.add_argument("--no-hidden-test", action="store_true", help="with --from-change: skip the hidden-test writer (the task is a draft)")
+    p.add_argument("--force", action="store_true", help="with --from-change: replace an existing task folder")
     p.set_defaults(fn=cmd_eval)
 
     p = sub.add_parser("metrics", help="one line per feature: first pass, rework, drift from the plan, plan → MR time",

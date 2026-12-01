@@ -9,6 +9,11 @@ src/semipilot/
   review.py         the reviewer call, its verdict normalised, the report's review packet, the MR description
   usage.py          what a call cost: parsers for each CLI's usage output, the per-role ledger
   forge.py          `intake` and `mr`: provider detection, gh/glab command lines, push + open request
+  openspec.py       the OpenSpec adapter: find a change (active or archived), read proposal / deltas / tasks, render
+                    it as the loop's in-memory spec, tick tasks.md, the content hash and approval, the CLI wrapper
+  changes.py        `spec approve`, `archive`, `migrate` — the change lifecycle around the loop
+  openspec_schema/  the `semipilot` OpenSpec schema installed by `init` (fork of spec-driven)
+  evals.py          `eval`: trials, variants, the comparison; `--from-change` with the hidden-test gate
   chore.py          `chore`: pick a finding, one agent call, the mechanical gate, memory outside the repo
   runner.py         one call = one process: timeout, logging, classification, backoff, circuit breaker, usage ledger
   harness.py        adapters: role + permission profile + prompt → argv/stdin; output → answer + metadata + usage

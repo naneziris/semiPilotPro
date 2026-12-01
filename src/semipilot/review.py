@@ -148,7 +148,9 @@ def criterion_evidence(loop) -> list[dict]:
                 pass
         owners = [t["id"] for t in plan_tasks if ref in t.get("acceptance_checks", [])]
         entry = next((e for e in p.tasks if e["id"] in owners), None)
-        out.append({"ref": ref, "text": c["text"], "tests": files, "is_check": ref in check_names, "task": owners,
+        scen = loop.change.scenario_for(ref, loop.tag_regex()) if getattr(loop, "change", None) else None
+        out.append({"ref": ref, "text": scen.label if scen else c["text"], "scenario": scen.label if scen else None,
+                    "spec": scen.spec if scen else None, "tests": files, "is_check": ref in check_names, "task": owners,
                     "status": entry["status"] if entry else "not planned", "commit": (entry or {}).get("commit"),
                     "red": [(p.red_check or {}).get(o) for o in owners]})
     return out
@@ -167,7 +169,8 @@ def change_map(loop, limit: int = 12) -> tuple[list[dict], int]:
     rows = []
     for line in loop.git.run("diff", "--numstat", "--relative", p.base_commit, head, check=False).splitlines():
         parts = line.split("\t")
-        if len(parts) < 3 or loop.is_managed(parts[2]) or loop.git.is_local(parts[2]):
+        if len(parts) < 3 or loop.is_managed(parts[2]) or loop.git.is_local(parts[2]) \
+                or parts[2] in (loop.bookkeeping() if hasattr(loop, "bookkeeping") else []):
             continue
         add = int(parts[0]) if parts[0].isdigit() else 0
         rem = int(parts[1]) if parts[1].isdigit() else 0
@@ -235,8 +238,12 @@ def packet(loop) -> list[str]:
     L += [f"{i}. {x}" for i, x in enumerate(dict.fromkeys(first), 1)] or ["_Nothing flagged._"]
 
     ev = criterion_evidence(loop)
-    L += ["", "### Evidence per acceptance criterion", "",
-          "| Criterion | Check | Test file | Task | Status | Red first |", "|---|---|---|---|---|---|"]
+    by_scenario = bool(getattr(loop, "change", None))
+    L += ["", "### Evidence per scenario" if by_scenario else "### Evidence per acceptance criterion", ""]
+    if by_scenario:
+        L += [f"Scenario → test → task → commit, from the spec deltas of `{loop.change.rel()}/specs/`.", ""]
+    L += [f"| {'Scenario' if by_scenario else 'Criterion'} | Check | Test file | Task | Status | Red first |",
+          "|---|---|---|---|---|---|"]
     for e in ev:
         if e["tests"]:
             tests = ", ".join(f"`{t}`" for t in e["tests"])
@@ -247,7 +254,7 @@ def packet(loop) -> list[str]:
         L.append(f"| {_one_line(e['text'], 90).replace('|', '/')} | `{e['ref']}` | {tests} | {', '.join(e['task']) or '—'}"
                  f" | {e['status']}{commit} | {red} |")
     if not ev:
-        L.append("| _no tagged criteria_ | | | | | |")
+        L.append(f"| _no tagged {'scenarios' if by_scenario else 'criteria'}_ | | | | | |")
 
     rows, total = change_map(loop)
     L += ["", "### Where the change is", ""]
@@ -335,6 +342,14 @@ def mr_body(loop, issue: Optional[str] = None) -> str:
     left = [t for t in p.tasks if t["status"] != "done"]
     if left:
         L += ["", "Not included:"] + [f"- {t['title']} ({t['status']})" for t in left]
+    change = getattr(loop, "change", None)
+    if change:
+        L += ["", "### Spec changes", ""]
+        words = {"ADDED": "added", "MODIFIED": "modified", "REMOVED": "removed", "RENAMED": "renamed"}
+        sc = change.spec_changes()
+        L += [f"- {words.get(op, op.lower())}: `{spec}` — {req}" for op, spec, req in sc] or ["- (no requirement deltas)"]
+        L += [f"", f"OpenSpec change: `{change.rel()}/` — the deltas merge into `openspec/specs/` when the change is "
+              f"archived after the merge (`semipilot archive {change.id}`)."]
     L += ["", "### For the reviewer", ""]
     risk = p.risk or {}
     if risk.get("effective"):
@@ -352,7 +367,8 @@ def mr_body(loop, issue: Optional[str] = None) -> str:
         L.append(f"- Read first: {x}")
     L += ["", "### Verification", ""]
     for e in criterion_evidence(loop):
-        L.append(f"- [{'x' if e['status'] == 'done' else ' '}] {_one_line(e['text'], 160)} — `{e['ref']}`")
+        L.append(f"- [{'x' if e['status'] == 'done' else ' '}] {_one_line(e['text'], 160)} — `{e['ref']}`"
+                 + (f" ({', '.join(e['task'])} `{e['commit'][:8]}`)" if e.get("commit") and e.get("scenario") else ""))
     L += check_evidence(loop)
     if issue:
         L += ["", f"Closes {issue}"]

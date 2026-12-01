@@ -1,21 +1,27 @@
 # Getting started
 
-From nothing to a reviewed feature branch. Allow 15 minutes for setup, then the per-feature flow.
+From nothing to a reviewed, archived OpenSpec change. Allow 15 minutes for setup, then the per-change flow.
+
+First time through? The two guides walk the whole flow step by step: **[greenfield](guide-greenfield.md)** (a new
+project) and **[brownfield](guide-brownfield.md)** (an existing one). This page is the reference version.
 
 ## Prerequisites
 
 - **git** and **Python 3.9+**
+- **OpenSpec** — `npm i -g @fission-ai/openspec` (Node 20+), or on a machine without Node or pip the standalone
+  binary (`openspec install`, from a machine that has it, or the release download); then point
+  `openspec.command` at it ([openspec.md](openspec.md))
 - **One agent CLI for the loop**, logged in:
   - GitHub Copilot CLI — `copilot`, then `copilot login` ([install](https://docs.github.com/copilot/how-tos/use-copilot-agents/use-copilot-cli)), or
   - Claude Code — `claude`, then `/login` once ([install](https://code.claude.com/docs))
-- **A chat for the two interactive steps**: VS Code Copilot chat, Copilot CLI, or Claude Code — any of them can use
+- **A chat for the interactive steps** (propose, Gate 1, scribe): VS Code Copilot chat, Copilot CLI, or Claude Code — any of them can use
   the skill pack.
 - A project with an automated test suite. The loop is only as good as your checks.
 
 ## Install
 
 ```bash
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v7
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v8
 semipilot --version
 ```
 
@@ -23,12 +29,12 @@ semipilot --version
 
 The tool is pure Python and bundles its one runtime dependency, so a plain copy of the files runs as-is:
 
-1. Download the `v7` branch as a ZIP (GitHub → Code → Download ZIP, or
-   `https://github.com/naneziris/semiPilotPro/archive/refs/heads/v7.zip`) and unzip it anywhere. Keep the folder
+1. Download the `v8` branch as a ZIP (GitHub → Code → Download ZIP, or
+   `https://github.com/naneziris/semiPilotPro/archive/refs/heads/v8.zip`) and unzip it anywhere. Keep the folder
    whole: `bin/`, `src/` and `skills/` belong together.
 2. Run `bin/semipilot` (macOS/Linux) or `bin\semipilot.cmd` (Windows). Put `bin/` on your PATH if you can. If you
-   cannot change PATH, call the launcher by its full path (`~/tools/semiPilotPro-v7/bin/semipilot doctor`) or add a
-   shell alias (`alias semipilot=~/tools/semiPilotPro-v7/bin/semipilot`).
+   cannot change PATH, call the launcher by its full path (`~/tools/semiPilotPro-v8/bin/semipilot doctor`) or add a
+   shell alias (`alias semipilot=~/tools/semiPilotPro-v8/bin/semipilot`).
 
 Nothing is installed and nothing is written outside the folder; deleting the folder uninstalls it. Without the
 `jsonschema` package the plan is validated by shape only; pip/pipx installs get the full JSON-schema check.
@@ -37,8 +43,12 @@ Nothing is installed and nothing is written outside the folder; deleting the fol
 
 ```bash
 cd your-repo
+openspec init --scope project          # once: OpenSpec's folders and its chat skills, in the project (pick Claude Code / GitHub Copilot)
 semipilot init --harness claude        # or --harness copilot
 ```
+
+OpenSpec is a prerequisite: `semipilot init` does not run `openspec init` for you. Without OpenSpec it sets up the
+deprecated requirements.md flow and tells you so.
 
 `--harness` picks the agent CLI that runs the unattended loop. Without it, `init` keeps the harness already in
 `.semipilot/config.yaml`, else picks the only agent CLI on your PATH, else `copilot`.
@@ -51,6 +61,8 @@ semipilot init --harness claude        # or --harness copilot
 | `.semipilot/.gitignore` | Keeps per-call logs out of git |
 | `.claude/skills/semipilot-*/` or `.agents/skills/semipilot-*/` | The [skill pack](skills.md), where your chat finds it |
 | `AGENTS.md` | One page of instructions every agent reads first — only created if you have no instructions file yet |
+| `openspec/schemas/semipilot/` | The `semipilot` OpenSpec schema: check tags on scenarios, `## Risk`, sizing, the approval artifact ([openspec.md](openspec.md)) |
+| `openspec/config.yaml` | Only its `schema:` line, set to `semipilot` (keep OpenSpec's default with `--per-change` and opt changes in one by one) |
 | `.claude/hooks/semipilot_guard.py`, `.claude/settings.json` | Claude Code only: hooks that keep your own sessions away from secrets files, deploy commands and pushes to `main` ([protect.md](protect.md); `--no-hooks` skips them) |
 
 Use `--skills both` when your team uses both chats (Copilot users and Claude Code users on one repository).
@@ -90,110 +102,78 @@ vocabulary, the instructions and the module cards, stopping for your approval at
 a real codebase). With a knowledge layer, every agent retrieves exactly the cards for a feature's tags instead of
 searching the code. See [knowledge-layer.md](knowledge-layer.md).
 
-## Build a feature
+## Build a change
 
-### 1. Refine
+| # | Step | Command | Where |
+|---|---|---|---|
+| 1 | Propose | `/openspec-propose let shop admins export the orders list as CSV` | agent chat |
+| 2 | Gate 1 | `/semipilot-spec-critic export-orders-csv` → reply `approve` | agent chat |
+| 3 | Preflight + questions | `git checkout main && semipilot preflight export-orders-csv`; answer `open-questions.md` | chat or terminal |
+| 4 | Run | `semipilot run export-orders-csv` (stops for you at `medium`/`high`) | **your own terminal tab** |
+| 5 | Review | `semipilot review export-orders-csv`, read the diff | terminal |
+| 6 | Knowledge | `/semipilot-scribe export-orders-csv` (with a knowledge layer) | agent chat |
+| 7 | Ship | `semipilot mr export-orders-csv` | terminal |
+| 8 | Archive | after the merge, on `main`: `semipilot archive export-orders-csv` | terminal |
 
-In your agent's chat:
+**1. Propose.** With the `semipilot` schema, OpenSpec writes `openspec/changes/export-orders-csv/`: `proposal.md`
+(Why, What Changes, Capabilities, Impact, `## Risk`), spec deltas whose every scenario ends in
+`[check: <test name>]`, `design.md` and `tasks.md`. Read them: this is where a misread idea is cheapest to fix.
 
-```
-/semipilot-refine let shop admins export the orders list as CSV
-```
+**2. Gate 1.** `REJECTED` → revise the change with OpenSpec and run the critic again. `APPROVED` → reply `approve`;
+the critic runs `semipilot spec approve export-orders-csv`, which writes `semipilot/approval.json` pinned to a hash
+of the change. Any later edit needs a new approval.
 
-The refiner proposes a slug (`export-orders-csv`), confirms tags with you if there is a knowledge layer, asks at most
-five questions, does an impact analysis, and writes `.semipilot/features/export-orders-csv/requirements.md`:
-problem, scope, impact, acceptance criteria each ending in `[check: <test name>]`, assumptions, open questions.
+**3. Preflight.** It checks the change (`openspec validate`, a tag on every scenario, the approval hash, the risk
+tier), the working tree, the knowledge layer and the agent CLI. Then the planner lists what it would otherwise have
+to guess in `semipilot/open-questions.md`. Fill in every `Answer:` line and run preflight again until it says
+**Ready**. (`semipilot run` does the same preflight first.)
 
-### 2. Gate 1
+**4. Run.** The loop creates `feat/export-orders-csv` from the branch you are on and works unattended: plan → two
+critics → locked tests (one per scenario, red first) → one task at a time → your checks → a commit per task, with its
+`tasks.md` boxes ticked → a final full-suite run → the reviewer → the report. **Run it in a plain terminal tab you
+opened yourself**, not from inside an agent chat. Interrupted? `semipilot resume export-orders-csv` — never `run`
+again.
 
-```
-/semipilot-spec-critic export-orders-csv
-```
-
-`REJECTED` → run `/semipilot-refine` again with the required fix. `APPROVED` → read the criteria once more and reply
-`approve`; the critic records `status: approved`. This is the last cheap moment to fix a misread idea.
-
-### 3. Preflight and the planner's questions
-
-```bash
-git checkout main
-semipilot preflight export-orders-csv
-```
-
-It checks the spec (approved, every criterion tagged), the working tree (clean, branch name free), the knowledge
-layer, and that the agent CLI is installed. Then the planner lists what it would otherwise have to guess in
-`open-questions.md`. Fill in every `Answer:` line — copying the recommended default is fine — and run preflight again
-until it says **Ready**. Five minutes here is the best-leveraged time of the whole run.
-
-(`semipilot run` does the same preflight first, so for a small, clear feature you can skip this step.)
-
-### 4. Run
-
-```bash
-semipilot run export-orders-csv            # macOS, keep it awake: caffeinate -i semipilot run export-orders-csv
-```
-
-The loop creates `feat/export-orders-csv` from the branch you are on and works unattended for minutes to hours:
-plan → plan-fidelity critic and plan critic → locked tests → one task at a time → your checks → a commit per task → a final
-full-suite run → the report. You do not need to watch it. It never pushes.
-
-**Run it in a plain terminal tab you opened yourself** — not from inside Copilot CLI, Claude Code or VS Code chat.
-The loop starts its own agent processes and runs for a long time; an agent's shell tool times it out, moves it to a
-"background terminal" where it stalls, or retries it and spends your tokens diagnosing it. Running it inside an agent
-session also does not show the run's cost: the loop's calls are separate processes. The cost is in the report
-(Claude Code harness) and in your Copilot usage page (Copilot harness).
-
-**If it stops or is interrupted** — closed laptop, killed terminal, outage — nothing is lost. Every stop prints
-`Stopped: <what happened>` and `Next: <the command to run>`. For an interruption that is always:
-
-```bash
-semipilot resume export-orders-csv         # from any branch: it switches to the run branch itself
-```
-
-Do not `run` again: the run branch and its checkpoint already exist, and `run` will tell you to `resume`.
-
-### 5. Review
-
-```bash
-semipilot review export-orders-csv
-```
-
-Read the report in order. It opens with the **review packet**: the risk tier, the reviewer agent's verdict, a
-*Read first* list, the evidence per acceptance criterion (criterion → test → task → commit, and whether the test
-failed before the code existed), where the change is, and a reading order commit by commit. Then **assumptions**
-(`decisions.md`), blocked tasks, completed tasks, check results, warnings. The reviewer agent points; it does not
-decide — read the commits. Then act:
+**5. Review.** The report opens with the review packet: risk tier, the reviewer agent's verdict, *Read first*, the
+evidence per scenario (scenario → test → task → commit, red before green), where the change is, a reading order.
 
 | Situation | Do |
 |---|---|
-| A wrong assumption in T3 | `semipilot rollback export-orders-csv T3` (reverts T3 and everything built on it), fix `requirements.md`, `semipilot resume export-orders-csv` |
-| A task is blocked with a question | Answer it in `requirements.md`, `semipilot resume …` |
-| Interrupted (outage, budget, quota) or stopped with `BLOCKED:` | Fix the cause or answer in `requirements.md`, `semipilot resume …` — it continues at the stage that stopped |
-| The run stopped with `plan_approval` (medium/high risk) | Read `implementation-plan.md`; `semipilot approve export-orders-csv`, or `semipilot replan export-orders-csv -m "<what to change>"` |
-| The run stopped with `task_review` (high risk) | `git show <sha>` from the message; `semipilot resume …` to accept, `semipilot rollback … <task>` to reject |
-| Happy | Review the diff, run `/semipilot-scribe export-orders-csv` if you have a knowledge layer, then `semipilot mr export-orders-csv` (a draft request built from the packet) — or open the PR yourself |
+| A wrong assumption in T3 | `semipilot rollback export-orders-csv T3` (reverts T3 and what depends on it, unticks their boxes), `semipilot resume …` — an edit to the change itself needs a new approval first |
+| A task is blocked with a question | Answer it in `semipilot/decisions.md` (or fix the change and re-approve), `semipilot resume …` |
+| `plan_approval` (medium/high) | Read `semipilot/implementation-plan.md`; `semipilot approve …` or `semipilot replan … -m "<what to change>"` |
+| `task_review` (high) | `git show <sha>`; `semipilot resume …` to accept, `semipilot rollback … <task>` to reject |
+| Happy | `/semipilot-scribe …` if you have a knowledge layer, then `semipilot mr …` |
 
-The `semipilot-run` skill does this walk-through with you in chat: `/semipilot-run review export-orders-csv`.
+**8. Archive.** After the merge, on the base branch: `semipilot archive export-orders-csv` — refused without a
+completed run; runs `openspec archive` (the deltas merge into `openspec/specs/`); makes an eval task. Commit what it
+lists.
 
-`semipilot status` shows where every feature stands.
+`semipilot status` shows where every change stands; the `semipilot-run` skill walks you through any step in chat.
 
 ## Files semiPilot keeps in your repository
 
 ```
 .semipilot/config.yaml
-.semipilot/features/<feature>/
-    issue.md                   only after `semipilot intake`: the issue's text, as source material
-    requirements.md            yours (written with the refiner, approved by you) — names the risk tier
-    open-questions.md          the planner's questions and your answers
-    implementation-plan.md     the accepted plan: tasks, files, interfaces, Knowledge Updates Required
-    plan.json                  the same, machine-readable (kept outside the repo during the run)
-    decisions.md               every assumption the loop made — read first
-    rejection-log.md           what the critics rejected
-    report.md                  the report, opening with the review packet
-    implementation-progress.json   checkpoint for resume / rollback
-.semipilot/runs/<run-id>/      one log per agent call: prompt, answer, output, classification; calls.jsonl with
-                               role, duration and usage per call (git-ignored)
+.semipilot/runs/<run-id>/          one log per agent call (git-ignored)
+openspec/schemas/semipilot/        the schema (semipilot owns this folder; `semipilot init --force` refreshes it)
+openspec/changes/<id>/             OpenSpec's change folder — proposal.md, specs/, design.md, tasks.md (ticked by the loop)
+    issue.md                       only after `semipilot intake`
+    semipilot/
+        approval.json              the hash-pinned approval
+        open-questions.md          the planner's questions and your answers
+        implementation-plan.md     the accepted plan: tasks, files, covers, interfaces, Knowledge Updates Required
+        plan.json                  the same, machine-readable (kept outside the repo during the run)
+        decisions.md               every assumption the loop made — read first
+        rejection-log.md           what the critics rejected
+        report.md                  the report, opening with the review packet
+        implementation-progress.json   checkpoint for resume / rollback / metrics
+openspec/changes/archive/<date>-<id>/   the same, after `semipilot archive` (semipilot/ included)
+harness-evals/<id>/                the eval task made from an archived change
 ```
+
+The deprecated v7 layout (`.semipilot/features/<slug>/requirements.md` and friends) still works in 0.5;
+`semipilot migrate <slug>` converts a feature.
 
 Next: [concepts.md](concepts.md) for how and why it works this way, [autonomy.md](autonomy.md) for risk tiers and
 the review gate, [chores.md](chores.md) for small unattended fixes, [forge.md](forge.md) for issues and merge requests.

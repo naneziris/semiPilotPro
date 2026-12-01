@@ -388,6 +388,15 @@ preflight:
   quota_check_cmd: null
   criterion_tag_regex: "\\[check:\\s*(?P<ref>[^\\]]+)\\]"
 
+# OpenSpec (0.5): a feature can be an OpenSpec change (`openspec/changes/<id>/`, schema `semipilot`). OpenSpec decides
+# what "done" means; the loop proves it was reached. docs/openspec.md.
+openspec:
+  command: openspec        # the CLI, or the path of the standalone binary (`openspec install`)
+  validate: true           # preflight runs `openspec validate <id>`; false only where the CLI cannot be installed
+  strict: false            # true: `openspec validate --strict` (warnings fail too)
+  require_tasks_coverage: true   # every open tasks.md item must be covered by a plan task (`covers`)
+  eval_on_archive: true    # `semipilot archive` also makes an eval task from the archived change
+
 # Trial semipilot in a team repository without committing it: semipilot's own files (.semipilot/, the skill pack,
 # the knowledge-layer tooling, an AGENTS.md / CLAUDE.md that git does not track) go into .git/info/exclude and are
 # never committed. The run branch then holds only the feature's code commits — a clean PR.
@@ -439,3 +448,10 @@ chores:
   #   match: "^[^:]+:\\d+:\\d+:"                # optional: only lines matching this regex are findings
   #   instruction: "Fix this ESLint finding in the code. No eslint-disable comments."
   #   checks: [lint, tests]                   # optional: which checks gate it (default: all)
+
+# `semipilot eval --from-change` / `semipilot archive`: the independent agent that writes a hidden acceptance test.
+# Prefer a different model (or harness) than the implementer's, so it does not share its blind spots.
+evals:
+  hidden_test:
+    model: null            # null: models.reviewer (then the CLI default)
+    harness: null          # null: the project's harness

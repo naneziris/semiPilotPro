@@ -4,7 +4,7 @@ semiPilot has two halves, and they use agents differently:
 
 | Half | Agent use | Supported |
 |---|---|---|
-| **Interactive** (refine, Gate 1, run/review help, scribe, knowledge) | Skills in a chat | VS Code Copilot chat, Copilot CLI, Claude Code — any mix, per person |
+| **Interactive** (OpenSpec propose, Gate 1, run/review help, scribe, knowledge) | Skills in a chat (OpenSpec's and semiPilot's) | VS Code Copilot chat, Copilot CLI, Claude Code — any mix, per person |
 | **Unattended loop** (plan → critics → tests → implement) | One headless process per call | Copilot CLI **or** Claude Code — one per project (`harness:`) |
 
 A team can chat in different tools and still share one loop runtime. Pick the loop harness per project:

@@ -11,6 +11,10 @@ Writes (never overwrites your config or your instructions; --force refreshes onl
     AGENTS.md                       one-page instructions every agent reads (only if no instructions file exists)
     CLAUDE.md                       `@.github/copilot-instructions.md` — only for Claude Code when that is your only
                                     instructions file (Claude Code reads AGENTS.md or CLAUDE.md, not Copilot's file)
+    openspec/schemas/semipilot/     the `semipilot` OpenSpec schema (0.5), when the project uses OpenSpec; and
+    openspec/config.yaml            `schema: semipilot` as the project default (unless --per-change)
+
+OpenSpec itself is a prerequisite and is not initialised for you: run `openspec init` first.
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from .config import SEMIPILOT_DIR, Layout, instructions_file, kb_flavor, knowled
 from .detect import Detected, detect
 from .harness import ALIASES, HARNESSES
 from .skills_pack import SKILL_DIRS, install_skills, template
+from . import openspec as osm
 
 LEGACY_FILES = {
     ".github/agents/pilotinloop-planner.agent.md": "PilotInLoop roles are inlined into every call since v0.2",
@@ -34,6 +39,45 @@ LEGACY_FILES = {
     ".github/agents/refiner.agent.md": "replaced by the semipilot-refine skill",
     ".github/agents/spec-critic.agent.md": "replaced by the semipilot-spec-critic skill",
 }
+
+
+def schema_source() -> Path:
+    from importlib import resources
+    return Path(str(resources.files("semipilot").joinpath("openspec_schema", osm.SCHEMA_NAME)))
+
+
+def _tree_digest(root: Path) -> dict:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()} if root.is_dir() else {}
+
+
+def install_schema(repo: Path, force: bool, report: list) -> bool:
+    """Copy the packaged `semipilot` schema into openspec/schemas/semipilot/ (semipilot owns that folder: a copy
+    that differs from this version is replaced). Returns True when it was written or updated."""
+    src, dest = schema_source(), Path(repo) / osm.OPENSPEC_DIR / "schemas" / osm.SCHEMA_NAME
+    if dest.exists() and not force and _tree_digest(src) == _tree_digest(dest):
+        report.append(("skip", dest))
+        return False
+    action = "update" if dest.exists() else "write"
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+    report.append((action, dest))
+    return True
+
+
+def set_default_schema(repo: Path) -> bool:
+    """`schema: semipilot` in openspec/config.yaml, changing only that line. Returns True when it changed."""
+    cfg = Path(repo) / osm.OPENSPEC_DIR / "config.yaml"
+    text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    if re.search(r"^schema:\s*['\"]?semipilot['\"]?\s*$", text, re.MULTILINE):
+        return False
+    if re.search(r"^schema:.*$", text, re.MULTILINE):
+        new = re.sub(r"^schema:.*$", f"schema: {osm.SCHEMA_NAME}", text, count=1, flags=re.MULTILINE)
+    else:
+        new = f"schema: {osm.SCHEMA_NAME}\n" + text
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(new, encoding="utf-8")
+    return True
 
 
 def normalize_harness(name: Optional[str]) -> Optional[str]:
@@ -177,7 +221,8 @@ def set_private(cfg_file: Path, local_paths: Optional[list] = None) -> bool:
 
 
 def init(repo: Path, force: bool = False, harness: Optional[str] = None,
-         skills_for: Optional[list] = None, private: bool = False, hooks: bool = True) -> tuple[Detected, list, dict]:
+         skills_for: Optional[list] = None, private: bool = False, hooks: bool = True,
+         per_change: bool = False) -> tuple[Detected, list, dict]:
     """Returns (detected stack, [(action, path)], info) where info has harness, why, skills_for, notes."""
     repo = Path(repo).resolve()
     lay = Layout(repo)
@@ -202,7 +247,30 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
     if private and set_private(lay.config) and report and report[-1] == ("skip", lay.config):
         report[-1] = ("update", lay.config)
     _write(lay.root / ".gitignore", "runs/\nlast-run\n", report)
-    lay.features.mkdir(parents=True, exist_ok=True)
+    if osm.project_has_openspec(repo):
+        install_schema(repo, force, report)
+        cfg_file = repo / osm.OPENSPEC_DIR / "config.yaml"
+        if per_change:
+            notes.append("OpenSpec's default schema is unchanged (--per-change): opt a change in with "
+                         "`openspec new change <id> --schema semipilot`, or `schema: semipilot` in its .openspec.yaml")
+        elif set_default_schema(repo):
+            report.append(("update", cfg_file))
+        else:
+            report.append(("skip", cfg_file))
+        from .config import load_config as _lc
+        ocfg = _lc(repo) if lay.config.exists() else {"openspec": {}}
+        if not osm.cli_available(ocfg):
+            notes.append("the OpenSpec CLI is not on PATH: `npm i -g @fission-ai/openspec` (or the standalone binary, "
+                         "`openspec.command` in .semipilot/config.yaml); preflight runs `openspec validate`")
+        else:
+            v = osm.version(ocfg, repo)
+            if v and not osm.tested(v):
+                notes.append(f"OpenSpec {v} is outside the range this semipilot was tested with ({osm.tested_range()})")
+    else:
+        lay.features.mkdir(parents=True, exist_ok=True)
+        notes.append("OpenSpec is not set up in this project: since 0.5 features are OpenSpec changes. Run "
+                     "`openspec init` (it asks which chats to set up), then `semipilot init` again to install the "
+                     "semipilot schema. Until then the deprecated requirements.md flow still works.")
 
     for c in dict.fromkeys(chats):
         report += install_skills(repo, c, force=force)
@@ -249,7 +317,7 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
         notes.append("skills installed in both .agents/skills and .claude/skills; Copilot CLI reads both folders and "
                      "may list each semipilot skill twice (same content)")
     return d, report, {"harness": h, "why": why, "skills_for": list(dict.fromkeys(chats)), "notes": d.notes + notes,
-                       "instructions": main}
+                       "instructions": main, "openspec": osm.project_has_openspec(repo)}
 
 
 def skills_dirs_for(chats: list) -> list:

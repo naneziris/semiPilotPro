@@ -34,6 +34,7 @@ Task sizing rules (violations are rejected automatically):
 - List `expected_files` exhaustively, including new files. A task may not touch another task's files.
 - Order tasks so that dependencies come first.
 - Do not plan tasks for documentation, changelogs or knowledge-layer files. {knowledge_updates_rule}
+{openspec_rule}
 
 If an ambiguity cannot be resolved from the spec, the answers and the code, output a single line
 `BLOCKED: <question>` and nothing else; the orchestrator halts the run for the human.

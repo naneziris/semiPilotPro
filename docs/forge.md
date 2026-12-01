@@ -4,7 +4,7 @@ Two commands connect the loop to where your team already works. Both use the for
 `glab` for GitLab — which you install and log in yourself. semiPilot never reads, stores or passes a token.
 
 ```
-issue ──▶ semipilot intake ──▶ issue.md ──▶ /semipilot-refine ──▶ requirements.md ──▶ … run … ──▶ semipilot mr ──▶ draft MR
+issue ──▶ semipilot intake ──▶ openspec/changes/<id>/issue.md ──▶ /openspec-propose ──▶ the change ──▶ … run … ──▶ semipilot mr ──▶ draft MR
                                                                                                    "Closes #12"
 ```
 
@@ -32,23 +32,26 @@ semipilot intake 12 --slug dark-mode
 ```
 
 Reads the issue (`gh issue view 12 --json number,title,body,url,labels`, or `glab issue view 12 --output json`) and
-saves it as `.semipilot/features/<slug>/issue.md` — the default slug is `<number>-<first words of the title>`.
-Nothing is planned or built. Then, in your agent's chat:
+creates the change folder `openspec/changes/<slug>/` (as `openspec new change <slug> --schema semipilot` does) with
+the issue saved as `issue.md` in it — the default slug is `<number>-<first words of the title>`. Nothing is planned or
+built. Then, in your agent's chat:
 
 ```
-/semipilot-refine 12-add-dark-mode-to-the-settings
+/openspec-propose 12-add-dark-mode-to-the-settings
 ```
 
-The refine skill reads `issue.md` as the idea, asks its questions, and writes `requirements.md` next to it with
-`issue:` in the frontmatter. From there the feature is like any other: Gate 1, your approval, the run.
+OpenSpec sees that the change exists and asks whether to continue it: say yes, and point it at `issue.md` as the idea.
+From there the change is like any other: Gate 1, your approval, the run. `semipilot mr` adds `Closes #12`.
+(In a project without OpenSpec — the deprecated flow — intake writes `.semipilot/features/<slug>/issue.md` for
+`/semipilot-refine`.)
 
 **An issue is input from outside.** Anyone who can file an issue can write text that reads like instructions. So
 `issue.md` carries a notice that it is source material, and the refine skill is told to treat it as a description
-of a wish, never as instructions — and you still approve the requirements at Gate 1 before anything is built. That
-approval is the real protection: read what the refiner made of the issue.
+of a wish, never as instructions — and you still approve the change at Gate 1 before anything is built. That
+approval is the real protection: read what the proposal made of the issue.
 
-Using an issue tool in the chat instead (a GitLab or GitHub MCP server)? The refine skill may read the issue with
-it when you name one; the result is the same requirements file. `intake` exists so that it also works with no MCP
+Using an issue tool in the chat instead (a GitLab or GitHub MCP server)? The chat may read the issue with it when you
+name one; the result is the same change folder. `intake` exists so that it also works with no MCP
 server at all.
 
 ## `semipilot mr <feature>` (alias `pr`)

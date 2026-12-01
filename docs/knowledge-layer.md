@@ -104,7 +104,7 @@ review. The kill criterion comes first: if nobody will maintain the cards, stop 
 | When | Do | Cost |
 |---|---|---|
 | Starting a change | `/semipilot-knowledge impact <change>` — tags → resolve → impact brief | small |
-| Building with semiPilot | nothing — the refiner records the tags, the loop resolves them for every agent | — |
+| Building with semiPilot | nothing — a change's tags are the OpenSpec spec domains it touches (or its proposal's `Tags:` line); the loop resolves them for every agent | — |
 | After a semiPilot feature | `/semipilot-scribe <feature>` — applies the plan's *Knowledge Updates Required* | small |
 | After any other change | `/semipilot-knowledge sync` | small |
 | A new module | `/semipilot-knowledge new-card <module>` | small |

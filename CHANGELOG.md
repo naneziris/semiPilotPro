@@ -2,7 +2,62 @@
 
 All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
-[docs/upgrading.md](docs/upgrading.md)). Branches: `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+[docs/upgrading.md](docs/upgrading.md)). Branches: `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.5.0] — 2026-12-01
+
+semiPilot becomes an add-on to [OpenSpec](https://github.com/Fission-AI/OpenSpec). OpenSpec decides what "done"
+means — proposal, behaviour specs, design, tasks, the lasting specs; semiPilot proves it was reached. It replaces one
+OpenSpec step (apply) with `semipilot run <change-id>` and adds gates around it; the v7 back end is unchanged.
+Background, assessment and the Phase-0 spike: [docs/design/v8-openspec.md](docs/design/v8-openspec.md).
+
+### Added
+- **OpenSpec changes as features** — `openspec/changes/<id>/` is read by a new adapter (`openspec.py`) into the same
+  in-memory spec the loop has always used; every gate and guarantee applies unchanged. semiPilot's files for a change
+  live in its `semipilot/` subfolder and are archived with it ([docs/openspec.md](docs/openspec.md)).
+- **The `semipilot` OpenSpec schema** (`src/semipilot/openspec_schema/`, a fork of OpenSpec 2.2's `spec-driven`,
+  MIT): a `[check: <test>]` tag on every scenario heading, `## Risk` in the proposal (plus optional `Tags:` and
+  `Type:` lines), sizing rules, and an `approval` artifact that OpenSpec's apply requires. `semipilot init` installs
+  it and sets it as the default (`--per-change` keeps OpenSpec's default).
+- **`semipilot spec approve <id>` / `spec status <id>`** — the approval gate: refuses untagged scenarios, duplicate
+  refs, a missing risk tier or a failing `openspec validate`, then writes `semipilot/approval.json` pinned to a
+  content hash of the proposal, deltas, design and tasks (checkboxes excluded). Run by `/semipilot-spec-critic` on
+  your `approve`.
+- **Preflight for changes**: the schema, `openspec validate`, a unique check tag on every scenario, the approval hash
+  (naming the files that changed), the risk tier. `resume`, plan `approve` and `mr` re-check the approval on the run
+  branch, so a change edited during a run needs a new approval.
+- **`tasks.md` progress**: plan tasks carry `covers` (tasks.md item ids). A plan leaving an open item uncovered,
+  covering an unknown item, or planning to change anything under `openspec/` is rejected mechanically. A verified
+  task ticks its items in its own commit; `rollback` unticks them (and resolves `tasks.md` revert conflicts).
+- **Agents cannot change the change**: any edit under `openspec/` by an implementer is a scope violation.
+- **Evidence per scenario** in the review packet; a **Spec changes** section in the MR description.
+- **`semipilot archive <id>`** — after the merge: refuses a semipilot change without a completed run (or on the run
+  branch) unless `--plain`, runs `openspec archive`, makes an eval task from the archived change.
+- **`semipilot eval --from-change <id>`** — an eval task from an archived change: the change as input, the run's base
+  commit as `source.ref`, the answered questions, and a hidden acceptance test written by an independent agent
+  (`evals.hidden_test.model` / `.harness`) and kept only if it passes on the merged code and fails on the base commit
+  (otherwise `status: draft`, listed by `eval --list`).
+- **`semipilot migrate <feature>`** — a v7 `requirements.md` feature → an OpenSpec change (a draft to approve again).
+- `doctor`: OpenSpec CLI and version (warns outside the tested range >=2.0 <3.0), the schema, the default schema,
+  active changes with ticked tasks but no run, archived semipilot changes without a run, v7 features left.
+- Config: `openspec:` (command, validate, strict, require_tasks_coverage, eval_on_archive), `evals.hidden_test`.
+- Docs: step-by-step guides for the first run in a [greenfield](docs/guide-greenfield.md) and a
+  [brownfield](docs/guide-brownfield.md) project; [docs/openspec.md](docs/openspec.md).
+
+### Changed
+- `semipilot intake` in an OpenSpec project creates `openspec/changes/<slug>/` (a real change folder, so
+  `/openspec-propose` can continue it) with `issue.md`.
+- `/semipilot-spec-critic` reviews change folders and records approval through `semipilot spec approve`; it never
+  edits the change. `/semipilot-run` and `/semipilot-scribe` take change ids. The `AGENTS.md` template and the
+  knowledge skill state the division of labour: specs describe behaviour, cards describe structure.
+- Knowledge-layer tags for a change are its spec domains (last path segment), overridden or extended by `Tags:`.
+- `semipilot status` and `metrics` include OpenSpec changes (metrics also archived ones).
+- Eval results record each variant's harness and models and a cost normalised to dollars.
+- Private mode also keeps `openspec/changes/*/semipilot/` and `openspec/schemas/semipilot/` local.
+
+### Deprecated
+- The v7 front end: `/semipilot-refine`, `.semipilot/features/<slug>/requirements.md`. Still run by 0.5 (with a
+  note); removed in 0.6.
 
 ## [0.4.0] — 2026-11-25
 

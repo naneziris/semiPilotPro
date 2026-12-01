@@ -1,55 +1,62 @@
-# Gate 1 checklist
+# Gate 1 checklist (OpenSpec change)
 
-Work through all eight. A spec fails Gate 1 if any item fails; report all failures in one verdict so the refiner
+Work through all eight. A change fails Gate 1 if any item fails; report all failures in one verdict so the author
 fixes them in one round.
 
-## 1. Observable, tagged criteria
-- Every criterion under *Acceptance Criteria* describes an outcome someone could observe (UI text, return value,
-  file content, HTTP status, persisted row) — not a quality ("robust", "clean", "fast").
-- Every criterion ends with exactly one `[check: <ref>]`.
-- Each ref is either a test name / unique substring in the repository's naming style, or `lint` / `typecheck` /
-  `build`, and a test with that name could actually assert the criterion as written.
-- **Reject when:** a criterion is untagged, tagged with something no check could prove, or bundles two behaviours.
+## 1. Observable, tagged scenarios
+- Every `#### Scenario:` under ADDED or MODIFIED requirements describes an outcome someone could observe (UI text,
+  return value, file content, HTTP status, persisted row) with a WHEN (or GIVEN) and a THEN — not a quality
+  ("robust", "clean", "fast").
+- Every scenario heading ends with exactly one `[check: <ref>]`; refs are unique across the change.
+- Each ref is a test name in the repository's naming style (or `lint` / `typecheck` / `build`), and a test with that
+  name could actually assert the scenario as written.
+- Scenarios carry no implementation hints (file, class, function, library names).
+- **Reject when:** a scenario is untagged, tagged with something no check could prove, bundles two behaviours, or
+  two scenarios share a ref. (`semipilot spec approve` and preflight refuse untagged and duplicate refs anyway — catch
+  them here so the author fixes everything at once.)
 
 ## 2. Coverage
-- Every bullet of *In Scope* is covered by at least one criterion.
-- No criterion goes beyond *Problem* / *In Scope* (silent scope creep).
-- **Reject when:** an in-scope item has no criterion, or a criterion adds unrequested behaviour.
+- Every bullet of *What Changes* is covered by at least one requirement with a scenario.
+- No requirement goes beyond *Why* / *What Changes* (silent scope creep).
+- MODIFIED requirements contain the whole updated block (OpenSpec replaces it on archive); REMOVED ones have a Reason
+  and a Migration.
+- **Reject when:** a change item has no scenario, a scenario adds unrequested behaviour, or a MODIFIED block is partial.
 
-## 3. Feasibility vs. data model and architecture
-- No criterion needs data the current schema/types cannot represent.
-- No criterion contradicts a documented invariant, ADR (`docs/decisions.md`), dependency rule
-  (`docs/dependencies.md`) or a contract the spec lists under "must not change".
+## 3. Consistency with the knowledge layer and architecture
+- No scenario needs data the current schema/types cannot represent.
+- No scenario contradicts a card's invariants or public contracts, an ADR (`docs/decisions.md`) or a dependency rule
+  (`docs/dependencies.md`).
+- Behaviour lives in the specs, structure in the cards: a fact stated in both, differently, is a finding.
 - **Reject with a citation:** the card line, ADR number, type or file.
 
-## 4. The impact analysis is real
-- Modules/cards named actually own the behaviour (verify in the cards' `code:` paths or the code).
-- Risk levels are justified; listed tests exist.
-- With a knowledge layer, the confirmed tags resolve to the cards the analysis names.
-- **Reject when:** the analysis names the wrong owner, misses an obvious consumer, or cites tests that do not exist.
+## 4. The Impact section is real
+- Modules named actually own the behaviour (verify in the cards' `code:` paths or the code).
+- With a knowledge layer: the tags (spec domains, or the `Tags:` line) resolve, at least one tag has a card, and the
+  Impact lists the contracts at risk and the invariants that constrain the change.
+- **Reject when:** the analysis names the wrong owner, misses an obvious consumer, or a tag resolves to nothing.
 
 ## 5. Edge cases
 - Empty / null input, authorization, concurrency, and the failure modes of each external dependency the idea
-  implies are either covered by a criterion or explicitly *Out of Scope*.
+  implies are either scenarios or explicitly out of scope in the proposal.
 - **Reject when:** an implied edge case is silently missing — the unattended loop will guess.
 
-## 6. Open questions
-- Each has a recommended default.
-- None of them, answered either way, would silently change a public interface (those must be decided now).
+## 6. Design open questions
+- Any *Open Questions* in design.md are truly deferrable: none would change the specs, the approach or the tasks.
+- Decisions that touch a public interface are made, not open.
 
 ## 7. Size
-- Plausibly ≤ 8 tasks of ≤ 5 files each.
-- **Reject when larger**, with a proposed first slice ("Slice 1: criteria 1–4; move 5–9 to a second requirements file").
+- tasks.md has roughly ≤ 8 tasks, each plausibly ≤ 5 files.
+- **Reject when larger**, with a proposed first slice ("Slice 1: Addition and Multiplication; move Division to a
+  second change").
 
 ## 8. Risk tier
-- The frontmatter has `risk: low | medium | high`, and the *Impact Analysis* gives its reason.
-- The tier is not lower than the highest *Breakage risk* in the impact table.
-- It is not `low` when the change touches authentication or authorization, money, a data migration or deletion, or
-  a public contract another system uses — a green test run does not prove those right.
-- It is not `high` for a change whose mistakes the tests catch and a revert undoes (a human asked to read every
-  commit of a harmless change stops reading).
-- **Reject when:** the tier is missing, or too low for what the analysis itself says. A tier that seems too high is
-  a note for the reviewer, not a rejection.
+- proposal.md has `## Risk` whose first word is `low`, `medium` or `high`, followed by one sentence on what the tests
+  would not catch.
+- It is not `low` when the change touches authentication or authorization, money, a data migration or deletion, or a
+  public contract another system uses — a green test run does not prove those right.
+- It is not `high` for a change whose mistakes the tests catch and a revert undoes.
+- **Reject when:** the tier is missing, the sentence is missing, or the tier is too low for what the Impact says. A
+  tier that seems too high is a note for the reviewer, not a rejection.
 
 ## Not reasons to reject
 Wording preferences, formatting, a different but equally valid scope split, or anything the planner can decide

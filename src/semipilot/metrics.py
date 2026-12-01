@@ -74,16 +74,22 @@ def feature_row(p: dict) -> dict:
 
 
 def collect(repo: Path) -> list[dict]:
+    from . import openspec as osm
     lay = Layout(repo)
-    rows = []
-    for slug in lay.list_features():
-        path = lay.progress(slug)
-        if not path.exists():
+    rows, seen = [], set()
+    paths = [(slug, lay.progress(slug)) for slug in lay.list_features()]
+    paths += [(cid, d / osm.SP_SUBDIR / "implementation-progress.json") for cid, d in osm.list_archived(repo)]
+    for slug, path in paths:  # keyed by change id: active and archived changes, and v7 features
+        if not path.exists() or str(path) in seen:
             continue
+        seen.add(str(path))
         try:
-            rows.append(feature_row(json.loads(path.read_text(encoding="utf-8"))))
+            row = feature_row(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             continue
+        if row.get("status", "").startswith("preflight"):
+            continue
+        rows.append(row)
     rows.sort(key=lambda r: r["date"], reverse=True)
     return rows
 

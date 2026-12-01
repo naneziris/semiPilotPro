@@ -14,13 +14,17 @@ nowhere (`low`), at the plan (`medium`), at the plan and every task (`high`). An
 step that does not scale is a person reading the result, so the report opens with a packet that tells them where to
 read first. Both are in [autonomy.md](autonomy.md).
 
+Since 0.5 the front is written with **OpenSpec** ([openspec.md](openspec.md)): OpenSpec decides what "done" means
+(proposal, behaviour specs, design, tasks, the lasting specs), and semiPilot proves it was reached. semiPilot replaces
+one OpenSpec step — apply — and adds the gates around it; everything it adds is checked mechanically.
+
 ## The flow
 
 | Step | Who | Where | Output |
 |---|---|---|---|
-| 0. Intake (optional) | `semipilot intake <issue>` | terminal | `issue.md` — the issue as source material |
-| 1. Refine | you + `semipilot-refine` | agent chat | `requirements.md` (draft) — acceptance criteria tagged `[check: <ref>]`, a proposed `risk:` tier |
-| 2. Gate 1 | `semipilot-spec-critic`, then **you** | agent chat | `status: approved` — the one approval |
+| 0. Intake (optional) | `semipilot intake <issue>` | terminal | `openspec/changes/<id>/issue.md` — the issue as source material |
+| 1. Propose | you + `/openspec-propose` (the `semipilot` schema) | agent chat | the change: `proposal.md` with `## Risk`, spec deltas whose every scenario is tagged `[check: <ref>]`, `design.md`, `tasks.md` |
+| 2. Gate 1 | `semipilot-spec-critic`, then **you** | agent chat | `semipilot/approval.json`, pinned to a hash of the change — the one approval |
 | 3. Questions | planner (questions-only), then **you** | terminal + editor | `open-questions.md`, answered |
 | 4. Plan | planner | loop | `plan.json` → `implementation-plan.md` |
 | 5. Gates 2a/2b | plan-fidelity critic, plan critic | loop | accept, or reject with fixes (2 rounds max) |
@@ -33,10 +37,14 @@ read first. Both are in [autonomy.md](autonomy.md).
 | 9. Report | the orchestrator | loop | `report.md` opening with the review packet, `decisions.md`, a PR draft |
 | 10. Review | **you** (+ `semipilot-run`) | terminal + chat | rollback / resume / accept |
 | 11. Close | `semipilot-scribe`, then **you** | agent chat + terminal | cards and docs in sync; `semipilot mr` opens the draft request |
+| 12. Archive | `semipilot archive`, after the merge | terminal | `openspec archive` (deltas → `openspec/specs/`), an eval task from the change |
 
-## Tagged acceptance criteria
+For an OpenSpec change every task also ticks the `tasks.md` items it `covers`, in its own commit, after the checks
+pass. (The deprecated v7 flow — `/semipilot-refine` → `requirements.md` → `status: approved` — still runs in 0.5.)
 
-Every criterion ends with `[check: <ref>]`, naming the test (or `lint` / `typecheck` / `build`) that proves it.
+## Tagged scenarios (acceptance criteria)
+
+Every scenario heading — in v7, every acceptance criterion — ends with `[check: <ref>]`, naming the test (or `lint` / `typecheck` / `build`) that proves it.
 This is the contract that lets the middle run unattended:
 
 - preflight refuses a spec with an untagged criterion;
@@ -113,7 +121,7 @@ writes to cards or instructions — `semipilot-scribe` does, after your review. 
 - No meaningful test suite in the area you are changing — fix that first, or use the skills interactively.
 - Exploratory work where you do not yet know what "done" looks like.
 - Changes that are mostly judgement: UX polish, naming, architecture direction.
-- Very large changes. The refiner proposes a first slice above ~8 tasks; take it.
+- Very large changes. The schema asks for a first slice above ~8 tasks, and the critic rejects a change that ignores it; take it.
 - Faster than you can read. One reviewed feature at a time beats three unread ones; the loop has no parallel mode on
   purpose — your review is the bottleneck, and running more loops only deepens the pile in front of it.
 

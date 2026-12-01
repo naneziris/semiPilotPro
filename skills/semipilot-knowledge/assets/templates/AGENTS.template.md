@@ -36,6 +36,14 @@ changes"), never aspirational. Source them from bug history, not imagination. "N
 {{TODO: every "if you change X, you must also do Y" pair, e.g. "persisted-schema change → version bump + migration".
 "None identified yet — add them as they bite" is fine.}}
 
+## Specs and knowledge
+
+- What the system does (behaviour) lives in OpenSpec: `openspec/specs/` (lasting) and `openspec/changes/<id>/specs/`
+  (proposed deltas). How the code is built (structure: modules, contracts, dependencies, invariants) lives in the
+  knowledge layer (`docs/cards/`). A fact lives in exactly one of them; link instead of copying.
+- OpenSpec spec domains are named after knowledge-layer tags, so a change's tags are the domains it touches.
+- A change with the `semipilot` schema is built with `semipilot run <id>` in a terminal, not `/openspec-apply-change`.
+
 ## Things agents get wrong here
 
 - {{TODO: add the first correction the first time it happens, or delete this line}}

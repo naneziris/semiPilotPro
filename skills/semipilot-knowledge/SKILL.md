@@ -6,7 +6,7 @@ compatibility: "Needs python3 (3.9+). The included scripts/kb.py uses only the s
 argument-hint: "bootstrap | impact <change> | new-card <module> | sync | catchup | agents-md"
 metadata:
   author: Nikos Aneziris
-  version: "0.4.0"
+  version: "0.5.0"
   suite: semipilot
 ---
 
@@ -27,6 +27,11 @@ correct set instead of the whole codebase.
 | Enforcement | `.githooks/pre-commit`, `.github/workflows/knowledge-layer.yml` | Block broken cards and stale manifests; nag on stale cards |
 
 How retrieval works, rung by rung: [references/retrieval.md](references/retrieval.md).
+
+**With OpenSpec** (semiPilot 0.5+): cards describe **structure**, OpenSpec specs describe **behaviour** — a fact lives
+in exactly one. Name OpenSpec spec domains (`openspec/specs/<domain>/`) after vocabulary tags, so a change's tags are
+simply the domains its deltas touch (a proposal's `Tags:` line overrides them; at least one tag must have a card).
+An impact analysis for an OpenSpec proposal is `kb resolve --tags <those tags>`, written into its *Impact* section.
 
 ## The tool
 

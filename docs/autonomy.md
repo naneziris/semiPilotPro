@@ -24,8 +24,10 @@ status: approved
 | `medium` | once, after the critics accept the plan | read `implementation-plan.md`, then `semipilot approve <feature>` | design decisions that outlive the feature: a schema, an API shape, a new dependency between modules |
 | `high` | the plan, and then every finished task | also read each commit, then `semipilot resume <feature>` | auth, money, migrations and deletion, public contracts — where a wrong call is expensive and tests would not show it |
 
-`/semipilot-refine` proposes the tier from its impact analysis and says why; `/semipilot-spec-critic` rejects a
-tier that is missing or lower than the analysis itself implies. Requirements without `risk:` get
+The tier is the first word of the `## Risk` section of an OpenSpec change's `proposal.md` (the `semipilot` schema
+asks for it, followed by one sentence on what the tests would not catch; v7: `risk:` in the requirements'
+frontmatter). `/semipilot-spec-critic` rejects a tier that is missing or lower than the Impact implies. A change
+without one gets
 `autonomy.default_risk` (`low`, the 0.2 behaviour); `autonomy.require_risk: true` makes preflight refuse them.
 
 **The plan can raise the tier, never lower it.** A plan whose files match a pattern under `autonomy.escalate` runs

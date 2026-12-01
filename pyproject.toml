@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "semipilot"
-version = "0.4.0"
+version = "0.5.0"
 description = "Requirements → Gate 1 → PilotInLoop: an unattended, test-first build loop for GitHub Copilot CLI and Claude Code, with humans at the gates a feature's risk tier asks for, a prepared review, small unattended chores, a deterministic knowledge layer, and an Agent Skills pack."
 readme = "README.md"
 requires-python = ">=3.9"

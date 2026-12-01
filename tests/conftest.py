@@ -216,3 +216,124 @@ def h_sub(tmp_path, request):
     hs._git("add", "-A")
     hs._git("commit", "-q", "-m", "sibling app")
     return hs
+
+
+# ---------------------------------------------------------------- OpenSpec changes (0.5)
+FAKE_OPENSPEC = HERE / "fake_openspec.py"
+
+CHANGE_PROPOSAL = """# Proposal: Calc
+
+## Why
+
+The project needs two tiny pure functions.
+
+## What Changes
+
+- Add `add` and `mul`.
+
+## Capabilities
+
+### New Capabilities
+- `calc`: arithmetic helpers
+
+### Modified Capabilities
+
+## Impact
+
+- New calc package.
+
+## Risk
+
+low — the tests would not catch overflow on very large integers.
+"""
+
+CHANGE_SPEC = """# Spec Delta
+
+## Purpose
+
+Arithmetic helpers the rest of the project builds on.
+
+## ADDED Requirements
+
+### Requirement: Addition
+The system SHALL add two integers.
+
+#### Scenario: Sum of two numbers [check: test_add]
+- **WHEN** add is called with 2 and 3
+- **THEN** it returns 5
+
+### Requirement: Multiplication
+The system SHALL multiply two integers.
+
+#### Scenario: Product of two numbers [check: test_mul]
+- **WHEN** mul is called with 2 and 3
+- **THEN** it returns 6
+"""
+
+CHANGE_TASKS = """# Tasks
+
+## 1. Arithmetic
+
+- [ ] 1.1 Add the add function; verify test_add passes
+- [ ] 1.2 Add the mul function; verify test_mul passes
+"""
+
+PLAN_OS = json.loads(json.dumps(PLAN))
+PLAN_OS["tasks"][0]["covers"] = ["1.1"]
+PLAN_OS["tasks"][1]["covers"] = ["1.2"]
+
+
+class OpenSpecHarness(Harness):
+    """The same throwaway repo, with the feature as an approved OpenSpec change `calc` (semipilot schema)."""
+
+    def __init__(self, tmp_path: Path, harness: str = "copilot", approve: bool = True):
+        super().__init__(tmp_path, harness=harness)
+        import shutil
+        from semipilot import openspec as osm
+        from semipilot.initcmd import schema_source
+        shutil.rmtree(self.repo / ".semipilot" / "features")
+        os_dir = self.repo / "openspec"
+        (os_dir / "specs").mkdir(parents=True)
+        (os_dir / "changes" / "archive").mkdir(parents=True)
+        (os_dir / "config.yaml").write_text("schema: semipilot\n")
+        shutil.copytree(schema_source(), os_dir / "schemas" / "semipilot")
+        self.change_dir = os_dir / "changes" / FEATURE
+        (self.change_dir / "specs" / "calc").mkdir(parents=True)
+        (self.change_dir / ".openspec.yaml").write_text("schema: semipilot\ncreated: 2026-12-01\n")
+        (self.change_dir / "proposal.md").write_text(CHANGE_PROPOSAL)
+        (self.change_dir / "specs" / "calc" / "spec.md").write_text(CHANGE_SPEC)
+        (self.change_dir / "design.md").write_text("# Design\n\n## Context\n\nTwo modules.\n")
+        (self.change_dir / "tasks.md").write_text(CHANGE_TASKS)
+        self.feat = self.change_dir / "semipilot"
+        if approve:
+            osm.find(self.repo, FEATURE).write_approval("Tester <t@t>", "low")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "openspec change")
+        self.cfg["openspec"] = {"command": f"{sys.executable} {FAKE_OPENSPEC}", "validate": True, "strict": False,
+                                "require_tasks_coverage": True, "eval_on_archive": True}
+        self.os_calls = tmp_path / "openspec-calls.jsonl"
+        os.environ["FAKE_OPENSPEC_CALLS"] = str(self.os_calls)
+        os.environ.pop("FAKE_OPENSPEC_INVALID", None)
+
+    def scenario(self, planner=None, **kw):
+        super().scenario(planner=planner or [step(stdout=json.dumps(PLAN_OS))], **kw)
+
+    def change(self):
+        from semipilot import openspec as osm
+        return osm.find(self.repo, FEATURE)
+
+    def ticks(self, ref="HEAD"):
+        text = self._git("show", f"{ref}:openspec/changes/{FEATURE}/tasks.md")
+        return [l.split("] ", 1)[1].split()[0] for l in text.splitlines() if l.strip().startswith("- [x]")]
+
+
+@pytest.fixture(params=HARNESSES)
+def hs(tmp_path, request):
+    """A throwaway repo whose feature is an approved OpenSpec change; runs once per supported harness."""
+    return OpenSpecHarness(tmp_path, harness=request.param)
+
+
+@pytest.fixture
+def hsc(tmp_path):
+    """The OpenSpec repo on the Copilot harness only."""
+    return OpenSpecHarness(tmp_path, harness="copilot")

@@ -1,13 +1,18 @@
 ---
 name: semipilot-refine
-description: "Turns a rough feature idea — or an issue fetched with `semipilot intake` — into a precise, testable requirements.md whose every acceptance criterion names the automated check that proves it ([check: <ref>]) and which names a risk tier. Use when the user wants to refine, specify or write requirements for a feature, says 'refine this idea', 'write a spec for', 'requirements for', 'refine issue 12', or starts a new semiPilot feature. Asks at most five questions, does an impact analysis first, writes no code."
+description: "DEPRECATED since 0.5 (removed in 0.6) — use /openspec-propose with the semipilot schema instead. Turns a rough feature idea — or an issue fetched with `semipilot intake` — into a precise, testable requirements.md whose every acceptance criterion names the automated check that proves it ([check: <ref>]) and which names a risk tier. Use when the user explicitly asks for (and only then) /semipilot-refine or for a v7 requirements.md; for a new feature use /openspec-propose. Asks at most five questions, does an impact analysis first, writes no code."
 license: MIT
 argument-hint: "<the feature idea in plain words> | <slug of a feature folder with an issue.md>"
 metadata:
   author: Nikos Aneziris
-  version: "0.4.0"
+  version: "0.5.0"
   suite: semipilot
 ---
+
+> **Deprecated since semiPilot 0.5.** New work is written with OpenSpec: `/openspec-propose <idea>` (the
+> `semipilot` schema adds the check tags and the risk tier), then `/semipilot-spec-critic <change-id>`. If the user
+> asks for this skill, say so once and offer `/openspec-propose`; continue with this skill only if they insist.
+> `semipilot migrate <slug>` turns an existing requirements.md into an OpenSpec change.
 
 # semiPilot — refine requirements
 

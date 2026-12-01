@@ -1,5 +1,45 @@
 # Upgrading
 
+## From v7 (semipilot 0.4) to v8 (0.5)
+
+0.5 makes semiPilot an add-on to [OpenSpec](openspec.md): features become OpenSpec changes, written with
+`/openspec-propose` and the `semipilot` schema, approved with `/semipilot-spec-critic` (a hash-pinned
+`approval.json`), built with `semipilot run <change-id>`, archived with `semipilot archive`. The loop's back end —
+the orchestrator, every guarantee, risk tiers, protect, hooks, chores, harnesses — is unchanged.
+
+```bash
+npm i -g @fission-ai/openspec                                                  # OpenSpec is now a prerequisite
+pipx install --force git+https://github.com/naneziris/semiPilotPro.git@v8     # or download the v8 ZIP
+cd your-repo
+openspec init             # if the project does not use OpenSpec yet
+semipilot init            # 0.5 skills, the semipilot schema, `schema: semipilot` (--per-change keeps OpenSpec's default)
+semipilot doctor          # new lines: OpenSpec CLI and version, the schema, v7 features left, changes built without a run
+```
+
+**One version of overlap.** 0.5 still runs v7 `requirements.md` features (with a deprecation note) and still installs
+`/semipilot-refine`, marked deprecated. 0.6 removes them.
+
+| You have | Do |
+|---|---|
+| A run in flight on 0.4 | Finish it as a v7 feature: `semipilot resume <slug>` works on 0.5 |
+| A v7 draft or an approved feature not yet built | `semipilot migrate <slug>` → `openspec/changes/<slug>/` (a draft: rewrite the scenarios as real WHEN/THEN, then `/semipilot-spec-critic <slug>` → `approve`) |
+| Built and merged v7 features | Nothing; their checkpoints still count in `semipilot metrics` |
+| `harness-evals/` tasks with `requirements.md` | Unchanged; new tasks can be `change/` folders (`semipilot eval --from-change <id>`) |
+
+What behaves differently:
+
+| Change | Effect |
+|---|---|
+| `semipilot init` in an OpenSpec project | installs `openspec/schemas/semipilot/` and sets `schema: semipilot` in `openspec/config.yaml` (only that line) |
+| `semipilot intake` in an OpenSpec project | creates `openspec/changes/<slug>/` (as `openspec new change` does) with `issue.md`, instead of a `.semipilot/features/` folder |
+| `semipilot status` | lists OpenSpec changes and v7 features (marked `(v7)`) |
+| `semipilot metrics` | also reads archived changes' checkpoints |
+| eval results | record each variant's harness and models, and a cost normalised to dollars (premium requests × `cost.premium_request_usd`) |
+| plan schema | tasks may carry `covers` (tasks.md item ids); required for OpenSpec changes |
+
+New config keys: `openspec:` (command, validate, strict, require_tasks_coverage, eval_on_archive) and
+`evals.hidden_test` (model, harness) — [configuration.md](configuration.md#openspec).
+
 ## From v6 (semipilot 0.3) to v7 (0.4)
 
 0.4 adds rules that hold and measurements; the loop builds as before. Config, requirements, plans and checkpoints

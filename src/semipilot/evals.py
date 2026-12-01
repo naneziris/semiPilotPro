@@ -7,7 +7,9 @@ These test the coding setup, not a product. Each task is a piece of past work wi
       evals.yaml                  optional: runs per task (default 3), the default variants
       <task>/
         task.yaml                 description, where the code comes from, setup, the acceptance commands
-        requirements.md           approved requirements with tagged criteria — what the loop gets
+        requirements.md           approved requirements with tagged criteria — what the loop gets (v7), or
+        change/                   an approved OpenSpec change folder (semipilot schema) — what the loop gets (0.5+);
+                                  `semipilot eval --from-change <id>` makes such a task from an archived change
         open-questions.md         optional: the planner's questions, answered (else the run logs assumptions)
         repo/                     the code before the work (or `source: {git: <path or url>, ref: <commit>}`)
         hidden/                   optional: files copied in only after the run, e.g. acceptance tests the
@@ -118,10 +120,16 @@ def tasks(repo: Path) -> list[dict]:
             t, problems = {}, [f"task.yaml: {e}"]
         if not (d / "task.yaml").exists():
             problems.append("no task.yaml")
-        if not (d / "requirements.md").exists():
-            problems.append("no requirements.md")
+        if (d / "change").is_dir():
+            if not (d / "change" / "semipilot" / "approval.json").exists():
+                problems.append("change/ has no semipilot/approval.json")
+        elif not (d / "requirements.md").exists():
+            problems.append("no requirements.md (or change/)")
         elif "status: approved" not in (d / "requirements.md").read_text(encoding="utf-8"):
             problems.append("requirements.md is not `status: approved`")
+        if str(t.get("status") or "").lower() == "draft":
+            problems.append("draft: " + str(t.get("draft_reason") or "the hidden acceptance test is not proven yet — "
+                                             "finish hidden/ and `accept`, then remove `status: draft`"))
         src = t.get("source", "repo")
         if src == "repo" and not (d / "repo").is_dir():
             problems.append("no repo/ folder (or set `source: {git: ..., ref: ...}`)")
@@ -205,11 +213,16 @@ def prepare(task: dict, variant: dict, project_user_cfg: dict, work: Path, state
     cfg["state_dir"] = str(state_dir)
     cfg.setdefault("forge", {})["open_mr"] = "manual"
     sp = code / ".semipilot"
-    feat = sp / "features" / slug(task["name"])
-    feat.mkdir(parents=True, exist_ok=True)
+    sp.mkdir(parents=True, exist_ok=True)
+    if (tdir / "change").is_dir():
+        install_change(tdir / "change", code, slug(task["name"]))
+        feat = code / "openspec" / "changes" / slug(task["name"]) / "semipilot"
+    else:
+        feat = sp / "features" / slug(task["name"])
+        feat.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(tdir / "requirements.md", feat / "requirements.md")
     (sp / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     (sp / ".gitignore").write_text("runs/\nlast-run\n", encoding="utf-8")
-    shutil.copy2(tdir / "requirements.md", feat / "requirements.md")
     if (tdir / "open-questions.md").exists():
         shutil.copy2(tdir / "open-questions.md", feat / "open-questions.md")
     for cmd in t.get("setup") or []:
@@ -241,7 +254,7 @@ def run_trial(task: dict, variant: dict, project_user_cfg: dict, n: int, keep: b
             (work / "run.log").write_text(r.stdout + "\n" + r.stderr, encoding="utf-8")
         except subprocess.TimeoutExpired:
             row["error"] = f"the run took longer than {limit / 60:g} min"
-        progress = code / ".semipilot" / "features" / slug(task["name"]) / "implementation-progress.json"
+        progress = progress_file(code, task)
         if progress.exists():
             p = json.loads(progress.read_text(encoding="utf-8"))
             row["stop_reason"] = p.get("stop_reason")
@@ -270,6 +283,55 @@ def run_trial(task: dict, variant: dict, project_user_cfg: dict, n: int, keep: b
     return row
 
 
+def progress_file(code: Path, task: dict) -> Path:
+    if (task["dir"] / "change").is_dir():
+        return code / "openspec" / "changes" / slug(task["name"]) / "semipilot" / "implementation-progress.json"
+    return code / ".semipilot" / "features" / slug(task["name"]) / "implementation-progress.json"
+
+
+def install_change(src: Path, code: Path, change_id: str) -> Path:
+    """Put an eval task's change folder into the trial copy as an active, approved OpenSpec change with every
+    tasks.md box empty (the approval hash ignores the boxes), plus the semipilot schema if the code lacks it."""
+    from . import openspec as osm
+    dest = code / "openspec" / "changes" / change_id
+    if dest.exists():
+        shutil.rmtree(dest)
+    _copy_tree(src, dest)
+    keep = {"approval.json", "open-questions.md"}
+    for f in (dest / "semipilot").glob("*") if (dest / "semipilot").is_dir() else []:
+        if f.name not in keep:
+            f.unlink() if f.is_file() else shutil.rmtree(f)
+    ch = osm.Change(code, change_id, dest)
+    ch.set_done(set())
+    schema = code / "openspec" / "schemas" / osm.SCHEMA_NAME
+    if not schema.exists():
+        from .initcmd import schema_source
+        shutil.copytree(schema_source(), schema)
+    if not (code / "openspec" / "config.yaml").exists():
+        (code / "openspec" / "config.yaml").write_text(f"schema: {osm.SCHEMA_NAME}\n", encoding="utf-8")
+    return dest
+
+
+def normalized_cost(row: dict, price: Optional[float]) -> Optional[float]:
+    """Dollars per trial whatever the harness reports: Claude Code reports dollars, Copilot premium requests
+    (priced with `cost.premium_request_usd`). None when neither is known."""
+    if isinstance(row.get("cost_usd"), (int, float)) and row["cost_usd"]:
+        return float(row["cost_usd"])
+    if isinstance(row.get("premium_requests"), (int, float)) and price:
+        return round(float(row["premium_requests"]) * price, 4)
+    return None
+
+
+def variant_setup(project_user_cfg: dict, variant: dict) -> dict:
+    """The harness and models a variant actually runs with (its config merged over the project's)."""
+    from .config import load_defaults
+    eff = _deep_merge(_deep_merge(load_defaults(), project_user_cfg or {}), variant.get("config") or {})
+    models = {k: v for k, v in (eff.get("models") or {}).items() if v}
+    if (eff.get("runner") or {}).get("model"):
+        models.setdefault("default", eff["runner"]["model"])
+    return {"harness": str(eff.get("harness") or "copilot"), "models": models}
+
+
 def _cost_text(row: dict) -> str:
     if row.get("cost_usd"):
         return f", ${row['cost_usd']:.2f}"
@@ -291,11 +353,13 @@ def summarize(rows: list[dict]) -> dict:
             d["passed"] += int(bool(r["passed"]))
         costs = [r["cost_usd"] for r in mine if isinstance(r.get("cost_usd"), (int, float))]
         reqs = [r["premium_requests"] for r in mine if isinstance(r.get("premium_requests"), (int, float))]
+        norm = [r["cost_usd_normalized"] for r in mine if isinstance(r.get("cost_usd_normalized"), (int, float))]
         out[v] = {"trials": len(mine), "passed": sum(1 for r in mine if r["passed"]),
                   "pass_rate": round(sum(1 for r in mine if r["passed"]) / len(mine), 3) if mine else 0.0,
                   "tasks": per_task,
                   "cost_usd_per_trial": round(sum(costs) / len(costs), 3) if costs else None,
                   "premium_requests_per_trial": round(sum(reqs) / len(reqs), 2) if reqs else None,
+                  "cost_usd_normalized_per_trial": round(sum(norm) / len(norm), 3) if norm else None,
                   "minutes_per_trial": round(sum(r["minutes"] or 0 for r in mine) / len(mine), 2) if mine else None}
     return out
 
@@ -349,6 +413,8 @@ def report_lines(summary: dict, baseline: Optional[dict] = None) -> list[str]:
 
 
 def _money(s: dict) -> str:
+    if s.get("cost_usd_normalized_per_trial") is not None and s.get("cost_usd_per_trial") is None:
+        return f"${s['cost_usd_normalized_per_trial']:.2f} (from {s.get('premium_requests_per_trial') or 0:g} req)"
     if s.get("cost_usd_per_trial") is not None:
         return f"${s['cost_usd_per_trial']:.2f}"
     if s.get("premium_requests_per_trial") is not None:
@@ -385,13 +451,20 @@ def run_suite(repo: Path, project_user_cfg: dict, runs: Optional[int] = None, on
     vs = variants(repo, variant_names)
     log(f"{len(all_tasks)} task(s) × {runs} run(s) × {len(vs)} variant(s) = {len(all_tasks) * runs * len(vs)} trial(s)")
     rows = []
+    price = (project_user_cfg.get("cost") or {}).get("premium_request_usd")
+    price = float(price) if isinstance(price, (int, float)) and price > 0 else None
+    setups = {v["name"]: variant_setup(project_user_cfg, v) for v in vs}
     for v in vs:
         for t in all_tasks:
             for n in range(1, runs + 1):
-                rows.append(trial_fn(t, v, project_user_cfg, n, keep=keep, log=log))
+                row = trial_fn(t, v, project_user_cfg, n, keep=keep, log=log)
+                row["harness"] = setups[v["name"]]["harness"]
+                row["cost_usd_normalized"] = normalized_cost(row, price)
+                rows.append(row)
     now = dt.datetime.now(dt.timezone.utc)
     result = {"at": now.isoformat(timespec="seconds"), "label": label, "runs": runs,
               "harness": str(project_user_cfg.get("harness") or "copilot"),
+              "variants": setups, "premium_request_usd": price,
               "commit": (_git(repo, "rev-parse", "--short", "HEAD").stdout or "").strip(),
               "summary": summarize(rows), "trials": rows}
     out_dir = eval_dir(repo) / "results"
@@ -407,3 +480,180 @@ def latest_result(repo: Path, exclude: Optional[str] = None) -> Optional[Path]:
     d = eval_dir(repo) / "results"
     files = sorted(p for p in d.glob("*.json") if str(p) != exclude) if d.is_dir() else []
     return files[-1] if files else None
+
+
+# ----------------------------------------------------------------------------- tasks from archived changes
+HIDDEN_PROMPT = "hidden-test-writer"
+
+
+def _merged_diff(repo: Path, base: str, head: str) -> str:
+    r = _git(repo, "diff", base, head, "--", ".", ":(exclude)openspec", ":(exclude).semipilot", ":(exclude)harness-evals")
+    return r.stdout if r.returncode == 0 else ""
+
+
+def _worktree(repo: Path, ref: str, dest: Path) -> Path:
+    r = subprocess.run(["git", "clone", "-q", "--no-checkout", str(repo), str(dest)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise EvalError(f"git clone for the gate failed: {r.stderr.strip()[-300:]}")
+    r = _git(dest, "checkout", "-q", ref)
+    if r.returncode != 0:
+        raise EvalError(f"no commit {ref} to check the hidden test against")
+    return dest
+
+
+def gate_hidden_test(repo: Path, files: dict, command: str, base: str, merged: str, setup: Optional[list] = None,
+                     timeout: int = 900) -> tuple[bool, str]:
+    """The mechanical gate: the hidden test must PASS on the merged code and FAIL on the base commit. A test that
+    passes on both proves nothing; one that fails on both is broken. Returns (kept, why)."""
+    work = Path(tempfile.mkdtemp(prefix="semipilot-hidden-gate-"))
+    try:
+        results = {}
+        for label, ref in (("merged", merged), ("base", base)):
+            code = _worktree(repo, ref, work / label)
+            for rel, content in files.items():
+                p = code / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+            for cmd in setup or []:
+                subprocess.run(str(cmd), shell=True, cwd=code, capture_output=True, text=True, timeout=timeout)
+            try:
+                r = subprocess.run(command, shell=True, cwd=code, capture_output=True, text=True, timeout=timeout)
+                results[label] = (r.returncode, "\n".join((r.stdout + r.stderr).strip().splitlines()[-6:]))
+            except subprocess.TimeoutExpired:
+                results[label] = (124, f"timed out after {timeout}s")
+        m_ok, b_ok = results["merged"][0] == 0, results["base"][0] == 0
+        if m_ok and not b_ok:
+            return True, "passes on the merged code, fails on the base commit"
+        if not m_ok:
+            return False, f"fails on the merged code: {results['merged'][1]}"
+        return False, "passes on the base commit too — it does not test what the change added"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def write_hidden_test(repo: Path, cfg: dict, change, base: str, merged: str, locked: list[str], log=print) -> dict:
+    """One call to an independent agent — fresh process, by default a different model than the implementer's —
+    that writes an acceptance test from the spec deltas and the merged diff, without seeing the loop's tests.
+    Returns {"files": {path: content}, "command": str, "model": str|None}."""
+    from .orchestrator import render_prompt
+    from .runner import Runner
+    from ._yaml import yaml as _y  # noqa: F401 — keeps the import graph explicit for the packaged wheel
+
+    ev = (cfg.get("evals") or {}).get("hidden_test") or {}
+    run_cfg = copy.deepcopy(cfg)
+    impl_model = (cfg.get("models") or {}).get("implementer") or (cfg.get("runner") or {}).get("model")
+    model = ev.get("model") or (cfg.get("models") or {}).get("reviewer") or None
+    if ev.get("harness"):
+        run_cfg["harness"] = ev["harness"]
+    run_cfg.setdefault("models", {})["reviewer"] = model
+    if model is None or model == impl_model:
+        log("  note: the hidden-test writer uses the same model as the implementer — set "
+            "`evals.hidden_test.model` (or .harness) for an independent one")
+    work = Path(tempfile.mkdtemp(prefix="semipilot-hidden-"))
+    try:
+        code = _worktree(repo, merged, work / "code")
+        brief = work / "brief"
+        brief.mkdir()
+        (brief / "merged.diff").write_text(_merged_diff(repo, base, merged), encoding="utf-8")
+        _copy_tree(change.dir / "specs", brief / "specs")
+        shutil.copy2(change.dir / "proposal.md", brief / "proposal.md")
+        test_patterns = (cfg.get("tests") or {}).get("patterns") or []
+        prompt = render_prompt(HIDDEN_PROMPT, None, brief=str(brief), change=change.id,
+                               patterns=", ".join(test_patterns) or "(the project's test conventions)",
+                               locked="\n".join(f"- {f}" for f in locked) or "- (none recorded)",
+                               checks=json.dumps(cfg.get("checks") or [], indent=2))
+        runner = Runner(run_cfg, work / "logs", cwd=code)
+        res = runner.run("reviewer", prompt, "hidden-test-writer")
+        out = Runner.extract_json(res.text) or {}
+        files = {}
+        for rel in out.get("files") or []:
+            p = (code / rel).resolve()
+            if not str(p).startswith(str(code.resolve())) or not p.is_file():
+                continue
+            if rel in locked:
+                continue  # never the loop's own locked tests (that would be circular)
+            files[rel] = p.read_text(encoding="utf-8")
+        locked_texts = set()
+        for f in locked:
+            lp = repo / f
+            if lp.is_file():
+                locked_texts.add(lp.read_text(encoding="utf-8", errors="ignore").strip())
+        files = {k: v for k, v in files.items() if v.strip() not in locked_texts}
+        return {"files": files, "command": str(out.get("command") or "").strip(), "model": model}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def from_change(repo: Path, cfg: dict, change_id: str, hidden: bool = True, force: bool = False, log=print,
+                writer=write_hidden_test, gate=gate_hidden_test) -> dict:
+    """`semipilot eval --from-change <id>`: an eval task from data that already exists — the archived change is the
+    loop's input, the run's base commit is `source.ref`, the answered questions are copied — plus a hidden acceptance
+    test kept only when it passes on the merged code and fails on the base commit (else the task is a `draft`)."""
+    from . import openspec as osm
+    from .changes import run_checkpoint
+
+    c = osm.find(repo, change_id)
+    if not c:
+        raise EvalError(f"no OpenSpec change '{change_id}' (active or archived)")
+    cp = run_checkpoint(c)
+    if not cp or not cp.get("base_commit"):
+        raise EvalError(f"'{change_id}' has no semipilot run checkpoint with a base commit: nothing to replay")
+    base = cp["base_commit"]
+    merged = (_git(repo, "rev-parse", "HEAD").stdout or "").strip()
+    name = slug(change_id)
+    d = eval_dir(repo) / name
+    if d.exists():
+        if not force:
+            raise EvalError(f"{d.relative_to(repo)} exists already (--force replaces it)")
+        shutil.rmtree(d)
+    (d / "hidden").mkdir(parents=True)
+    _copy_tree(c.dir, d / "change")
+    for f in (d / "change" / "semipilot").glob("*"):
+        if f.name not in ("approval.json", "open-questions.md"):
+            f.unlink() if f.is_file() else shutil.rmtree(f)
+    if (c.sp_dir / "open-questions.md").exists():
+        shutil.copy2(c.sp_dir / "open-questions.md", d / "open-questions.md")
+    try:
+        root = Path(_git(repo, "rev-parse", "--show-toplevel").stdout.strip())
+        rel_root = os.path.relpath(root, d)
+    except (ValueError, OSError):
+        rel_root = "../.."
+    status, reason, accept = "draft", "no hidden acceptance test yet", []
+    model = None
+    if hidden:
+        locked = sorted((cp.get("test_lock") or {}).keys())
+        try:
+            out = writer(repo, cfg, c, base, merged, [f for f in locked if isinstance(f, str)], log=log)
+        except Exception as e:  # noqa: BLE001 — the skeleton is still useful without the hidden test
+            out, reason = {"files": {}, "command": ""}, f"the hidden-test writer failed: {e}"
+        model = out.get("model")
+        if out.get("files") and out.get("command"):
+            kept, why = gate(repo, out["files"], out["command"], base, merged)
+            if kept:
+                for rel, content in out["files"].items():
+                    p = d / "hidden" / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(content, encoding="utf-8")
+                status, reason, accept = "ready", "", [out["command"]]
+                log(f"  hidden test: kept — {why}")
+            else:
+                reason = f"hidden test rejected by the gate: {why}"
+                drafts = d / "hidden-draft"
+                for rel, content in out["files"].items():
+                    p = drafts / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(content, encoding="utf-8")
+                accept = [out["command"]]
+                log(f"  hidden test: {reason} (kept in hidden-draft/ for you to finish)")
+        elif hidden and reason == "no hidden acceptance test yet":
+            reason = "the hidden-test writer returned no test files and command"
+    task = {"description": f"{name}: {c.title()} (from OpenSpec change {change_id})",
+            "source": {"git": rel_root, "ref": base}, "setup": [],
+            "config": {"openspec": {"validate": False}}, "accept": accept or ["echo 'add the hidden acceptance command'; exit 1"],
+            "timeout_minutes": 60, "from_change": {"id": change_id, "merged": merged, "base": base,
+                                                   "hidden_test_model": model}}
+    if status == "draft":
+        task["status"], task["draft_reason"] = "draft", reason
+    (d / "task.yaml").write_text("# Made by `semipilot eval --from-change` (docs/evals.md).\n"
+                                 + yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+    return {"dir": d, "status": status, "reason": reason}

@@ -41,6 +41,36 @@ is `source.ref`, the ask is `requirements.md`, and the proof is a test written f
 `hidden/`, so the loop's own test-writer cannot see it. The acceptance commands decide; the loop's own checks
 passing is not enough.
 
+## A task from an archived OpenSpec change
+
+Writing tasks by hand is the expensive part of evals. From 0.5 every archived change can become one:
+
+```bash
+semipilot eval --from-change export-orders-csv      # also run by `semipilot archive` (openspec.eval_on_archive)
+```
+
+```
+harness-evals/export-orders-csv/
+  task.yaml            source: {git: <repo>, ref: <the run's base commit>}; accept: the hidden test's command;
+                       config: {openspec: {validate: false}}; from_change: {id, merged, base, hidden_test_model}
+  change/              the archived change folder — the trial's input (approval kept; every tasks.md box unticked)
+  open-questions.md    the answers the run had
+  hidden/              the hidden acceptance test — only if it passed the gate
+  hidden-draft/        the rejected attempt, when it did not
+```
+
+- **The input** is data that already exists: the change folder, the base commit of the original run, its answered
+  questions.
+- **The hidden acceptance test** is written by an independent agent — a fresh process, by default the reviewer's
+  model (`evals.hidden_test.model`, or `.harness` for another harness; it warns when that is the implementer's model).
+  It reads the spec deltas, the proposal and the merged diff, and is told never to copy the loop's locked tests
+  (files identical to a locked test are dropped mechanically — that would be circular).
+- **The mechanical gate:** the test is kept only if it **passes on the merged code and fails on the base commit**,
+  each checked in a fresh clone. A test that passes on both proves nothing; one that fails on both is broken.
+  Otherwise the task is saved with `status: draft` and the reason; `semipilot eval --list` shows it, and a trial
+  refuses to run it until a person finishes `hidden/` and `accept` and removes `status: draft`.
+- `--no-hidden-test` makes the skeleton only (a draft); `--force` replaces an existing task folder.
+
 ## A trial
 
 Each trial copies the code into a temporary folder, makes it a fresh repository, writes the trial's config (yours,
@@ -68,6 +98,15 @@ the reference.
 `variants/knowledge-layer/files/` hold the cards and `scripts/kb/` of the project the tasks come from, keep
 `base` with only `CLAUDE.md` / `AGENTS.md`, and run both. Compare pass rate *and* cost per trial: a layer that does
 not raise the pass rate but adds tokens to every call is a cost.
+
+**Comparing harnesses or models.** A variant's `config.yaml` can set `harness:` or `models:`. The results file
+records each variant's effective harness and models (`variants`), and every trial's cost normalised to dollars
+(`cost_usd_normalized`: dollars when the harness reports them, Claude Code; premium requests ×
+`cost.premium_request_usd` on Copilot CLI) so the two can stand side by side. Set `cost.premium_request_usd`
+before comparing across harnesses.
+
+**Should the planner go?** OpenSpec's `tasks.md` is now an input to the planner. Whether the planner still earns its
+cost is an eval question: a variant that plans straight from `tasks.md` against `base`, on archived changes.
 
 ## Reading the result
 

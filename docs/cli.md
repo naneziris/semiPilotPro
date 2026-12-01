@@ -5,22 +5,26 @@ the git root. `--repo <path>` (before the command) points it elsewhere.
 
 | Command | What it does | Exit codes |
 |---|---|---|
-| `semipilot init [--harness copilot\|claude] [--skills copilot,claude\|both] [--here] [--force] [--no-hooks]` | Config, the skill pack, `AGENTS.md` if you have no instructions file; for Claude Code also the guard hooks | 0 |
-| `semipilot doctor [--live]` | Checks config, harness installed, skills, instructions, checks, knowledge layer; `--live` adds one small model call to check the login | 0 ok · 1 something to fix |
-| `semipilot preflight <feature>` | All run checks + the planner's questions; no branch is created | 0 ready · 3 questions to answer · 1 cannot start |
-| `semipilot run <feature> [--branch NAME] [--stack] [--no-questions]` | The loop, on a new branch from the current one (alias `pilotinloop`) | 0 completed · 3 your turn (questions, `plan_approval`, `task_review`) · 2 stopped otherwise (incl. `completed_with_blocked`, `protected_change`) · 1 cannot start |
-| `semipilot status` | Every feature's stage and the next command | 0 |
+| `semipilot init [--harness copilot\|claude] [--skills copilot,claude\|both] [--here] [--force] [--no-hooks] [--per-change] [--private]` | Config, the skill pack, `AGENTS.md` if you have no instructions file; in an OpenSpec project the `semipilot` schema and `schema: semipilot` as the default (`--per-change`: keep OpenSpec's default); for Claude Code also the guard hooks | 0 |
+| `semipilot spec approve <id> [--by WHO] [--note TEXT]` | The approval gate of an OpenSpec change (run by `/semipilot-spec-critic` after its APPROVED and your `approve`): refuses untagged scenarios, duplicate refs, a missing `## Risk` or a failing `openspec validate`, then writes `semipilot/approval.json` pinned to a content hash | 0 · 1 not approvable |
+| `semipilot spec status <id>` | Whether the approval still holds (and what changed since) | 0 holds · 1 missing / stale |
+| `semipilot doctor [--live]` | Checks config, harness installed, OpenSpec CLI and version, the schema, changes built without a run, skills, instructions, checks, knowledge layer; `--live` adds one small model call to check the login | 0 ok · 1 something to fix |
+| `semipilot preflight <id>` | All run checks + the planner's questions; no branch is created | 0 ready · 3 questions to answer · 1 cannot start |
+| `semipilot run <id> [--branch NAME] [--stack] [--no-questions]` | The loop for an approved OpenSpec change (or a deprecated v7 feature), on a new branch from the current one — instead of `/openspec-apply-change` (alias `pilotinloop`) | 0 completed · 3 your turn (questions, `plan_approval`, `task_review`) · 2 stopped otherwise (incl. `completed_with_blocked`, `protected_change`) · 1 cannot start |
+| `semipilot status` | Every change's (and v7 feature's) stage and the next command | 0 |
 | `semipilot review [feature] [--agent]` | Prints `report.md`, the review packet first (default: the last run); `--agent` runs the reviewer agent again first | 0 · 1 no report / cannot run |
 | `semipilot resume [feature]` | Continues on the run's branch at the stage that stopped (planning, tests or tasks); blocked tasks get fresh attempts; after a `task_review` stop it accepts that task | 0 completed · 3 your turn · 2 stopped · 1 cannot resume |
 | `semipilot approve [feature] [--no-run]` | Records your approval of the plan (a `plan_approval` stop) and continues like `resume`; `--no-run` only records it | as `resume` · 1 nothing to approve |
 | `semipilot replan <feature> -m "<text>" [--no-run]` | Drops the plan, gives the planner your words (above the critics'), plans again; the new plan stops for approval | as `resume` · 1 refused |
-| `semipilot rollback <feature> <task>` | Reverts a task and every task depending on it; marks them pending | 0 · 1 refused |
-| `semipilot intake <issue> [--slug NAME]` | Reads a GitHub/GitLab issue (number or URL) into `.semipilot/features/<slug>/issue.md` for `/semipilot-refine` | 0 · 1 could not read it |
-| `semipilot mr [feature] [--dry-run] [--force]` | Pushes the run branch and opens a draft merge / pull request from the review packet (alias `pr`) | 0 · 1 refused or failed |
+| `semipilot rollback <id> <task>` | Reverts a task and every task depending on it; marks them pending; unticks their `tasks.md` boxes | 0 · 1 refused |
+| `semipilot intake <issue> [--slug NAME]` | Reads a GitHub/GitLab issue (number or URL) into a new change folder, `openspec/changes/<slug>/issue.md`, for `/openspec-propose` (v7 projects: `.semipilot/features/<slug>/`) | 0 · 1 could not read it |
+| `semipilot mr [id] [--dry-run] [--force]` | Pushes the run branch and opens a draft merge / pull request from the review packet, with a *Spec changes* section for a change (alias `pr`) | 0 · 1 refused or failed |
+| `semipilot archive <id> [--plain] [--no-eval] [--no-hidden-test]` | After the merge, on the base branch: refuses a semipilot change without a completed run, runs `openspec archive <id>`, makes an eval task from the archived change | 0 · 1 refused or failed |
+| `semipilot migrate <feature> [--force]` | Turns a v7 `requirements.md` feature into an OpenSpec change (a draft to approve again) | 0 · 1 refused |
 | `semipilot chore [name] [--list] [--dry-run] [--history] [--reset]` | One small unattended fix on its own branch | 0 fixed / nothing to do / waiting for review · 2 did not pass · 1 cannot start |
 | `semipilot hooks [--check] [--remove]` | Claude Code hooks that hold `protect:` in your own sessions ([protect.md](protect.md)) | 0 · 1 not installed / out of date (`--check`) |
 | `semipilot metrics [--write] [--json]` | One line per feature from the checkpoints ([metrics.md](metrics.md)) | 0 |
-| `semipilot eval [--task T] [--runs N] [--variant V] [--baseline FILE\|latest] [--gate] [--max-drop N] [--fail-below P] [--keep] [--label L]` | The harness evals: past tasks through the loop in fresh copies ([evals.md](evals.md)); `--list`, `--new NAME` | 0 · 2 a gate failed · 1 cannot run |
+| `semipilot eval [--task T] [--runs N] [--variant V] [--baseline FILE\|latest] [--gate] [--max-drop N] [--fail-below P] [--keep] [--label L]` | The harness evals: past tasks through the loop in fresh copies ([evals.md](evals.md)); `--list`, `--new NAME`, `--from-change ID [--no-hidden-test] [--force]` | 0 · 2 a gate failed · 1 cannot run |
 | `semipilot kb init [--system PREFIX] [--force]` | Installs the knowledge layer | 0 |
 | `semipilot kb <validate\|index\|resolve\|drift\|guard\|catchup> …` | Runs `scripts/kb/kb.py` (or the bundled copy) | as `kb.py` |
 | `semipilot config` | Prints the effective configuration | 0 |
@@ -33,8 +37,11 @@ the git root. `--repo <path>` (before the command) points it elsewhere.
 current. Your `.semipilot/config.yaml` and instructions file are never overwritten; on an existing config,
 `--harness` changes only the `harness:` line.
 
-**`run`.** Start on the branch the feature should be built on (usually `main`). Refused when: the spec is missing,
-unapproved or has untagged criteria; the tree is dirty (uncommitted spec and answers in the feature folder are
+**`run`.** Start on the branch the change should be built on (usually `main`). For an OpenSpec change it is refused
+when: the change is archived or uses another schema; `openspec validate` fails (`openspec.validate: false` skips it);
+a scenario has no `[check: …]` tag or two share one; there is no approval, or the files changed since it was given
+(the hash; the message names the files). For a v7 feature: the spec is missing, unapproved or has untagged criteria.
+Both: the tree is dirty (uncommitted spec and answers in the feature folder are
 committed for you); the run branch exists (`--branch` names another); you are on the branch of an earlier run
 (`--stack` builds on top of it on purpose); `checks` contain a TODO; the knowledge layer is unhealthy or a tag is
 unknown; the agent CLI is not installed. (A login problem shows up on the first real call — the planner's questions —
@@ -54,7 +61,16 @@ suite; a branch with no recorded output says it is not verified. See [forge.md](
 [chores.md](chores.md).
 
 **`rollback`.** Adds `git revert` commits for the task and its dependents (in reverse order) and resets their state.
-It refuses on a dirty tree. A conflicting revert stops with a message; resolve it by hand.
+It refuses on a dirty tree. A conflicting revert stops with a message; resolve it by hand. For an OpenSpec change,
+conflicts in `tasks.md` are resolved automatically and `tasks.md` is then re-rendered from the checkpoint (one more
+commit).
+
+**`resume`, `approve`, `mr` on an OpenSpec change** first check that the approval still holds on the run branch: a
+change edited during the run needs a new approval (`/semipilot-spec-critic` → `approve`) before the run goes on.
+
+**`archive`.** Run it on the base branch after the merge (the run's checkpoint arrives with the merge). `--plain`
+archives without the semipilot checks and without an eval task; a plain-schema change is archived that way anyway.
+See [openspec.md](openspec.md#archive).
 
 **Commits and hooks.** The loop's own commits (tasks, locked tests, run state, reverts) are made with `--no-verify`:
 a project hook must not be able to crash an unattended run halfway through a task. Your CI still checks the branch,

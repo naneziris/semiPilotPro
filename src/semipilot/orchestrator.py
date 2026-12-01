@@ -18,6 +18,12 @@ Layout inside a repo (see config.Layout):
     .semipilot/features/<slug>/implementation-progress.json   checkpoint (resume / rollback)
     .semipilot/runs/<run_id>/                         per-call logs (untracked)
 The manual pipeline's single `.github/requirements/` folder is used as-is when it exists (legacy layout).
+
+From 0.5 a feature may instead be an OpenSpec change (openspec.py): `openspec/changes/<id>/` holds the proposal,
+spec deltas (one tagged scenario per check), design and tasks; semipilot's files go to its `semipilot/` subfolder, the
+approval is `semipilot/approval.json` pinned to a content hash, and verified tasks tick their `tasks.md` boxes in the
+task's own commit. The adapter renders the change as the same in-memory requirements the loop has always read, so
+every gate and guarantee below is unchanged.
 """
 from __future__ import annotations
 
@@ -39,6 +45,7 @@ from typing import Optional
 from .config import (INSTRUCTION_CANDIDATES, Layout, instructions_file, kb_commands, knowledge_layer_present, local_set,
                      sync_excludes)
 from . import guard
+from . import openspec as openspec_mod
 from . import review as review_mod
 from . import risk as risk_mod
 from . import usage as usage_mod
@@ -248,19 +255,26 @@ class Git:
         self.run("commit", "-q", "--no-verify", "-m", message)
         return self.head()
 
-    def revert(self, sha: str) -> bool:
+    def revert(self, sha: str, keep_head: Optional[list[str]] = None) -> bool:
         # `git revert` cannot skip hooks, so revert without committing and commit with --no-verify (the project's
         # pre-commit hook may reject intermediate states the loop is undoing; CI still checks the branch).
+        # `keep_head`: files whose conflicts resolve to the current version (tasks.md: its ticks are re-rendered
+        # from the checkpoint after a rollback, so neighbouring ticks of other tasks must not block the revert).
         subject = self.run("log", "-1", "--format=%s", sha).strip()
         r = subprocess.run(["git", "revert", "--no-edit", "--no-commit", sha], cwd=self.repo, capture_output=True, text=True)
         if r.returncode != 0:
-            subprocess.run(["git", "revert", "--abort"], cwd=self.repo, capture_output=True)
-            return False
+            conflicted = [f for f in self.run("diff", "--name-only", "--diff-filter=U", "--relative", check=False).splitlines() if f]
+            if conflicted and keep_head and all(f in keep_head for f in conflicted):
+                self.run("checkout", "HEAD", "--", *conflicted)
+                self.run("add", "--", *conflicted)
+            else:
+                subprocess.run(["git", "revert", "--abort"], cwd=self.repo, capture_output=True)
+                return False
         self.run("commit", "-q", "--no-verify", "-m", f'Revert "{subject}"\n\nThis reverts commit {sha}.')
         return True
 
-    def stat_between(self, a: str, b: str) -> dict:
-        out = self.run("diff", "--numstat", "--relative", a, b)
+    def stat_between(self, a: str, b: str, exclude: Optional[list[str]] = None) -> dict:
+        out = self.run("diff", "--numstat", "--relative", a, b, *(["--", "."] + [f":(exclude){e}" for e in exclude] if exclude else []))
         files, add, rem = 0, 0, 0
         for line in out.splitlines():
             parts = line.split("\t")
@@ -276,7 +290,10 @@ def load_schema() -> dict:
     return json.loads(resources.files("semipilot").joinpath("plan.schema.json").read_text(encoding="utf-8"))
 
 
-def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, local=None) -> list[str]:
+def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, local=None,
+                  items: Optional[list] = None, forbidden: Optional[list[str]] = None) -> list[str]:
+    """Schema, sizing and coverage. `items`: the open tasks.md items of an OpenSpec change (each must be covered by
+    some task's `covers`); `forbidden`: path prefixes no task may plan to change (the change's own files)."""
     errors: list[str] = []
     try:
         import jsonschema
@@ -303,6 +320,10 @@ def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, 
         if own:
             errors.append(f"{t['id']}: expected_files include {', '.join(own)}, which the user keeps local "
                           "(git.local_paths) — plan without changing them, or answer BLOCKED: <which file and why>")
+        bad = [f for f in t["expected_files"] for p in (forbidden or []) if f == p.rstrip("/") or f.startswith(p)]
+        if bad:
+            errors.append(f"{t['id']}: expected_files include {', '.join(bad)} — the OpenSpec change and the lasting "
+                          "specs are not code: the loop never edits them (it ticks tasks.md itself)")
         if len(t["expected_files"]) > g["max_expected_files_per_task"]:
             errors.append(f"{t['id']}: {len(t['expected_files'])} expected_files > max {g['max_expected_files_per_task']}; split it")
         for d in t["depends_on"]:
@@ -323,6 +344,17 @@ def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, 
             for c in t["acceptance_checks"]:
                 if c not in refs:
                     errors.append(f"{t['id']}: acceptance_check '{c}' does not match any tagged criterion in requirements.md")
+    if items is not None:
+        known = {it.id for it in items}
+        open_ids = [it.id for it in items if not it.done]
+        covered = {c for t in tasks for c in t.get("covers") or []}
+        for t in tasks:
+            for c in t.get("covers") or []:
+                if c not in known:
+                    errors.append(f"{t['id']}: covers '{c}', which is not an item of tasks.md")
+        for i in open_ids:
+            if i not in covered:
+                errors.append(f"tasks.md item {i} is not covered by any task (`covers`)")
     return errors
 
 
@@ -608,6 +640,8 @@ class Progress:
     replans: int = 0                                  # times a human sent the plan back (`semipilot replan`)
     denials: dict = field(default_factory=dict)       # role → tool calls the permission rules refused (Claude Code)
     protect: list = field(default_factory=list)       # findings of the change scan that stopped the run (guard.py)
+    # ---- since 0.5
+    openspec: dict = field(default_factory=dict)      # OpenSpec change: {"change", "hash", "initial_done": [ids]}
 
     @classmethod
     def load(cls, path: Path) -> "Progress":
@@ -640,13 +674,14 @@ class Loop:
             self.git.local = local_set(self.repo, cfg)
         self.sleep = sleep_fn
         self.now = now_fn or (lambda: dt.datetime.now(dt.timezone.utc))
+        self.change = openspec_mod.find(self.repo, feature) if self.lay.is_change(feature) else None
         self.spec_path = self.lay.requirements(feature)
         self.questions_path = self.lay.open_questions(feature)
         self.decisions_path = self.lay.decisions(feature)
         self.rejections_path = self.lay.rejection_log(feature)
         self.progress_path = self.lay.progress(feature)
         self.report_path = self.lay.report(feature)
-        self.spec_rel = self.lay.rel(self.spec_path)
+        self.spec_rel = (self.change.rel() + "/") if self.change else self.lay.rel(self.spec_path)
         self.questions_rel = self.lay.rel(self.questions_path)
         self.decisions_rel = self.lay.rel(self.decisions_path)
         self.kl = knowledge_layer_present(self.repo, cfg)
@@ -804,7 +839,33 @@ class Loop:
         return float(price) if isinstance(price, (int, float)) and price > 0 else None
 
     def spec_text(self) -> str:
+        if self.change:
+            return self.change.requirements_text(self.cfg["preflight"]["criterion_tag_regex"])
         return self.spec_path.read_text(encoding="utf-8") if self.spec_path.exists() else ""
+
+    def tag_regex(self) -> str:
+        return self.cfg["preflight"]["criterion_tag_regex"]
+
+    def change_items(self) -> Optional[list]:
+        """tasks.md items of an OpenSpec change (None for a v7 feature, or when coverage is not required)."""
+        if not self.change or not (self.cfg.get("openspec") or {}).get("require_tasks_coverage", True):
+            return None
+        return self.change.task_items()
+
+    def covers_of(self, task_id: str) -> list[str]:
+        t = next((t for t in (self.plan or {}).get("tasks", []) if t["id"] == task_id), None)
+        return list((t or {}).get("covers") or [])
+
+    def sync_ticks(self) -> bool:
+        """Make tasks.md show exactly what is verified: the items ticked before the run plus the `covers` of every
+        done task. Returns True when tasks.md changed."""
+        if not self.change or not self.progress:
+            return False
+        done = set((self.progress.openspec or {}).get("initial_done") or [])
+        for e in self.progress.tasks:
+            if e["status"] == "done":
+                done |= set(self.covers_of(e["id"]))
+        return self.change.set_done(done)
 
     def criteria(self) -> list[dict]:
         c, _ = parse_acceptance_criteria(self.spec_text(), self.cfg["preflight"]["criterion_tag_regex"])
@@ -898,9 +959,16 @@ class Loop:
 
     # ------------------------------------------------------------------ preflight
     def check_spec(self) -> list[dict]:
+        if self.change:
+            return self.check_change()
         if not self.spec_path.exists():
-            raise PreflightError(f"{self.spec_rel} not found. In your agent's chat run `/semipilot-refine <your idea>`, "
-                                 "then `/semipilot-spec-critic`.")
+            if openspec_mod.project_has_openspec(self.repo):
+                raise PreflightError(f"no OpenSpec change '{self.feature}' (openspec/changes/{self.feature}/). In your "
+                                     f"agent's chat run `/openspec-propose <your idea>`, then "
+                                     f"`/semipilot-spec-critic <change-id>`; `semipilot status` lists the changes.")
+            raise PreflightError(f"{self.spec_rel} not found. Set up OpenSpec (`openspec init`, then `semipilot init`) "
+                                 "and write the change with `/openspec-propose`; the deprecated flow is "
+                                 "`/semipilot-refine <your idea>`, then `/semipilot-spec-critic`.")
         text = self.spec_text()
         fm = parse_frontmatter(text)
         if str(fm.get("status", "")).lower() != "approved":
@@ -931,6 +999,94 @@ class Loop:
                                  "`autonomy.require_risk` is on in .semipilot/config.yaml.")
         return crit
 
+    def check_change(self) -> list[dict]:
+        """Preflight for an OpenSpec change: the semipilot schema, `openspec validate`, a check tag on every scenario,
+        a valid approval whose hash still matches the files, and a risk tier."""
+        c, rel = self.change, self.change.rel()
+        osc = self.cfg.get("openspec") or {}
+        if c.archived:
+            raise PreflightError(f"'{self.feature}' is archived ({rel}); an archived change is not built again — "
+                                 "propose a new change")
+        if not c.uses_semipilot():
+            raise PreflightError(
+                f"{rel} uses the OpenSpec schema '{c.schema() or 'spec-driven'}', not 'semipilot': it is a plain "
+                f"OpenSpec change, so build it with /openspec-apply-change. To build it with semipilot, set "
+                f"`schema: semipilot` in {rel}/.openspec.yaml, tag every scenario with [check: <test>] and approve it "
+                f"with /semipilot-spec-critic {self.feature}.")
+        if not (c.dir / "proposal.md").exists():
+            raise PreflightError(f"{rel}/proposal.md not found — write the change with /openspec-propose first")
+        if osc.get("validate", True):
+            if not openspec_mod.cli_available(self.cfg):
+                raise PreflightError(f"the OpenSpec CLI (`{openspec_mod.cli(self.cfg)[0]}`) is not installed: "
+                                     "`npm i -g @fission-ai/openspec` (or the standalone binary, `openspec.command`), "
+                                     "or set `openspec.validate: false` in .semipilot/config.yaml on a machine where "
+                                     "it cannot be installed")
+            ok, out = openspec_mod.validate(self.cfg, self.repo, self.feature)
+            if not ok:
+                raise PreflightError(f"`openspec validate {self.feature}` failed — fix the change with OpenSpec first:\n"
+                                     f"{out[-1500:]}")
+            self.log(f"openspec validate {self.feature}: valid")
+        scen = c.scenarios(self.tag_regex())
+        if not scen:
+            raise PreflightError(f"{rel} has no scenario under ADDED or MODIFIED requirements: nothing the loop could "
+                                 "prove. A change without behaviour to verify (`skip_specs: true`, a refactor) is "
+                                 "built with /openspec-apply-change or as a chore.")
+        untagged = [s for s in scen if not s.ref]
+        if untagged:
+            raise PreflightError("scenarios without a machine-checkable [check: ...] tag on their heading:\n  - "
+                                 + "\n  - ".join(s.label for s in untagged)
+                                 + "\nEvery scenario names the test that proves it, e.g. "
+                                   "`#### Scenario: Filtered export [check: export_csv_respects_filters]`.")
+        refs = [s.ref for s in scen]
+        dup = sorted({r for r in refs if refs.count(r) > 1})
+        if dup:
+            raise PreflightError(f"check ref(s) used by more than one scenario: {', '.join(dup)} — give each scenario "
+                                 "its own test, so the evidence names one scenario per test")
+        problems = c.approval_problems()
+        if problems:
+            raise PreflightError(f"{rel}: {problems[0]}. In your agent's chat run `/semipilot-spec-critic {self.feature}` "
+                                 f"and reply `approve` (it records the approval with `semipilot spec approve {self.feature}`).")
+        declared, _ = c.risk()
+        try:
+            risk_mod.declared_risk({"risk": declared or ""})
+            risk_mod.default_risk(self.cfg)
+        except risk_mod.RiskError as e:
+            raise PreflightError(f"{rel}/proposal.md, ## Risk: {e}")
+        if declared is None and (self.cfg.get("autonomy") or {}).get("require_risk"):
+            raise PreflightError(f"{rel}/proposal.md has no `## Risk` section (low | medium | high, then one sentence on "
+                                 "what the tests would not catch); `autonomy.require_risk` is on.")
+        return self.criteria()
+
+    def check_approval_still_holds(self, branch: str) -> None:
+        """An OpenSpec change edited during a run (on the run branch) needs a new approval before the run goes on."""
+        if not self.change:
+            return
+        c, rel = self.change, self.change.rel()
+        if self.git.current_branch() == branch:
+            problems, where = c.approval_problems(), ""
+        else:  # judge the change as it is on the run branch, not on the branch that happens to be checked out
+            import tempfile
+            tmp = Path(tempfile.mkdtemp(prefix="semipilot-change-"))
+            try:
+                found = False
+                for f in c.hashed_files() + [c.approval_path, c.dir / ".openspec.yaml"]:
+                    txt = self.git.show_file(branch, self.lay.rel(f))
+                    if txt is None:
+                        continue
+                    found = True
+                    dest = tmp / f.relative_to(c.dir)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(txt, encoding="utf-8")
+                if not found:
+                    return
+                problems = openspec_mod.Change(self.repo, c.id, tmp).approval_problems()
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+            where = f" on {branch}"
+        if problems:
+            raise PreflightError(f"{rel}{where}: {problems[0]}. Approve it again on the run branch "
+                                 f"(`/semipilot-spec-critic {self.feature}` → `approve`), then `semipilot resume {self.feature}`.")
+
     def check_knowledge_layer(self) -> None:
         if not self.kl:
             return
@@ -950,8 +1106,10 @@ class Loop:
             cmd = self.kb_resolve_cmd.replace("{tags}", shlex.quote(",".join(self.tags())))
             r = subprocess.run(cmd, shell=True, cwd=self.repo, capture_output=True, text=True)
             if r.returncode != 0:
-                raise PreflightError(f"knowledge layer: `{cmd}` failed — fix the tags under Knowledge References in "
-                                     f"{self.spec_rel} or the cards:\n{(r.stdout + r.stderr)[-1500:]}")
+                where = (f"the spec domains of {self.spec_rel} (name them after vocabulary tags) or a `Tags:` line in "
+                         "its proposal.md" if self.change else f"the tags under Knowledge References in {self.spec_rel}")
+                raise PreflightError(f"knowledge layer: `{cmd}` failed — fix {where}, or the cards:\n"
+                                     f"{(r.stdout + r.stderr)[-1500:]}")
             self._resolved = r.stdout.strip()
         return self._resolved
 
@@ -964,8 +1122,10 @@ class Loop:
         tags = [t for t in tags if t]
         bad = [t for t in tags if not re.fullmatch(r"[a-z0-9-]+", t)]
         if bad:  # tags reach a shell command line: only the vocabulary's own alphabet is accepted
-            raise PreflightError(f"invalid knowledge tag(s) {', '.join(repr(b) for b in bad)} under Knowledge References in "
-                                 f"{self.spec_rel}: tags are lowercase letters, digits and hyphens")
+            raise PreflightError(f"invalid knowledge tag(s) {', '.join(repr(b) for b in bad)} "
+                                 + (f"from the spec domains / Tags: line of {self.spec_rel}" if self.change else
+                                    f"under Knowledge References in {self.spec_rel}")
+                                 + ": tags are lowercase letters, digits and hyphens")
         return tags
 
     def kl_context(self) -> dict:
@@ -974,6 +1134,20 @@ class Loop:
         _, listed = self.instructions()
         protected = (f"Never modify `docs/cards/`, {listed}, `AGENTS.md`, `CLAUDE.md` or `.github/instructions/` — the "
                      "semipilot-scribe skill does that after the human review.")
+        rule = ""
+        if self.change:
+            rel = self.change.rel()
+            protected += (f" The requirements are the OpenSpec change `{rel}/`: `proposal.md` (why, impact, risk), "
+                          "`specs/**/spec.md` (behaviour: requirements and scenarios; each scenario's `[check: <ref>]` "
+                          "names the test that proves it), `design.md` (how) and `tasks.md` (the human checklist). "
+                          "Never create, change or delete anything under `openspec/` — the orchestrator ticks "
+                          "`tasks.md` itself when a task is verified.")
+            items = self.change.task_items()
+            if items and (self.cfg.get("openspec") or {}).get("require_tasks_coverage", True):
+                listing = "\n".join(f"  - `{it.id}`{' (already done)' if it.done else ''}: {it.text}" for it in items)
+                rule = ("- Every task also lists `covers`: the ids of the `tasks.md` items it delivers (add "
+                        "`\"covers\": [\"1.1\"]` to each task object). Every open item must be covered by some "
+                        "task; an id that is not below is rejected. The items:\n" + listing)
         if self.git.local and self.git.local.user:
             protected += (" These paths are the user's local files and must not be created, changed or deleted: "
                           + ", ".join(f"`{p}`" for p in self.git.local.user)
@@ -990,6 +1164,7 @@ class Loop:
                          "References: read `docs/cards/_vocabulary.md`, pick the 1–4 matching tags, read the cards "
                          "that own them (`docs/cards/*.md`, `owns:`) and say which tags you used. ")
             return {"knowledge": where + "Honor every card's `invariants:` and `public_contracts:`. " + protected,
+                    "openspec_rule": rule,
                     "knowledge_updates_rule": (
                         "Also output `knowledge_updates`: one line per card owning a changed file (`docs/cards/<card>.md: "
                         "<delta or 'no change'>`), plus `.github/instructions/<area>.instructions.md`, `docs/decisions.md` "
@@ -999,6 +1174,7 @@ class Loop:
         return {"knowledge": (
             f"Follow the repository's instructions: {listed}, and any `.github/instructions/*.instructions.md` whose "
             "`applyTo` matches the files involved. " + protected),
+            "openspec_rule": rule,
             "knowledge_updates_rule": "`knowledge_updates` may be omitted (no knowledge layer in this repository)."}
 
     def render_implementation_plan(self) -> None:
@@ -1024,6 +1200,8 @@ class Loop:
                   f"- Depends on: {', '.join(t['depends_on']) or 'none'}",
                   f"- Files to change: {', '.join('`' + f + '`' for f in t['expected_files'])}",
                   f"- Test plan (acceptance refs): {', '.join(t['acceptance_checks'])}"]
+            if t.get("covers"):
+                L += [f"- Covers tasks.md: {', '.join(t['covers'])}"]
             if t.get("interfaces"):
                 L += ["- Interfaces:"] + [f"  - `{i}`" for i in t["interfaces"]]
             L += [""]
@@ -1052,7 +1230,7 @@ class Loop:
         that is the human's gate work, and asking them to git-add it is a papercut."""
         if self.private:  # semipilot's files are local: nothing to commit
             return
-        feat_rel = self.lay.rel(self.lay.feature_dir(self.feature)) + "/"
+        feat_rel = self.lay.rel(self.lay.spec_root(self.feature)) + "/"
         dirty = self.git.status_paths()
         if dirty and all(f.startswith(feat_rel) or f.startswith(self.lay.rel(self.lay.root) + "/.gitignore") for f in dirty):
             self.git.run("add", "-A", "--", feat_rel, self.lay.rel(self.lay.root / ".gitignore"))
@@ -1127,7 +1305,12 @@ class Loop:
         crit = self.check_spec()
         self.check_knowledge_layer()
         self.check_tree(stack=stack)
-        self.log(f"{self.feature}: {len(crit)} tagged acceptance criteria, requirements approved, tree clean")
+        if self.change:
+            self.log(f"{self.feature}: OpenSpec change, {len(crit)} tagged scenario(s), approval valid, tree clean")
+        else:
+            self.log(f"{self.feature}: {len(crit)} tagged acceptance criteria, requirements approved, tree clean")
+            self.log("note: requirements.md features are deprecated since 0.5 and go in 0.6 — "
+                     f"`semipilot migrate {self.feature}` turns this one into an OpenSpec change")
 
         # temporary progress for the preflight logs
         pre_id = f"preflight-{self.feature}-{self.now().strftime('%Y%m%d-%H%M%S')}"
@@ -1164,6 +1347,10 @@ class Loop:
         self.progress = Progress(run_id=run_id, feature=self.feature, branch=branch,
                                  started_at=self.now().isoformat(), base_commit=self.git.head(),
                                  base_branch=base_branch)
+        if self.change:
+            self.progress.openspec = {"change": self.change.rel(), "hash": self.change.content_hash(),
+                                      "initial_done": [it.id for it in self.change.task_items() if it.done]}
+        self.decisions_path.parent.mkdir(parents=True, exist_ok=True)
         self.decisions_path.write_text(f"# Decisions — {self.feature} ({run_id})\n\n"
                                        "Assumptions the loop made where the spec was silent. Read before the diff.\n\n",
                                        encoding="utf-8")
@@ -1203,6 +1390,7 @@ class Loop:
             raise PreflightError(f"nothing to resume for '{self.feature}': no run has started yet (no checkpoint on "
                                  f"any local branch). Start one with `semipilot run {self.feature}`.")
         branch = cp[0]
+        self.check_approval_still_holds(branch)
         if self.git.current_branch() != branch:
             if self.git.is_dirty():
                 raise PreflightError(f"the run is on branch {branch}, but you are on {self.git.current_branch()} with "
@@ -1339,7 +1527,9 @@ class Loop:
             if q:
                 raise HaltRun("blocked", f"the planner needs an answer: {q}")
             plan = Runner.extract_json(res.text)
-            errors = validate_plan(plan, self.cfg, crit, self.git.local) if plan else ["no JSON object found in planner output"]
+            errors = (validate_plan(plan, self.cfg, crit, self.git.local, items=self.change_items(),
+                                    forbidden=[openspec_mod.OPENSPEC_DIR + "/"] if self.change else None)
+                      if plan else ["no JSON object found in planner output"])
             if not errors:
                 return plan
             self.log(f"plan attempt {attempt} invalid: {errors}")
@@ -1428,6 +1618,7 @@ class Loop:
     def approve_plan(self) -> None:
         """Record a human's approval of the accepted plan (a `plan_approval` stop). `resume` then continues."""
         self._load_for_gate(("plan_approval",))
+        self.check_approval_still_holds(self.progress.branch)
         if not self.plan:
             raise PreflightError("there is no plan to approve (plan.json is missing); `semipilot resume` plans again")
         self.progress.plan_approval = {"at": self.now().isoformat(), "plan_sha": self.plan_sha()}
@@ -1694,20 +1885,14 @@ class Loop:
             ok, errors, results = run_checks(self.cfg, self.repo, task_tests=self.task_tests(task))
             self.progress.check_results = results
             if ok:
-                sha = self.git.commit(self.commit_message(f"{task['title']} ({task['id']})"), exclude=self.managed())
-                entry["commit"] = sha
-                entry["diff"] = self.git.stat_between(base, sha)
-                self.mark(entry, "done")
-                self.log(f"{task['id']} done → {sha[:8]}")
+                self.commit_task(task, entry, base)
                 return
             if viol == [] and is_contract_error(errors, self.cfg) and entry["contract_fixes"] < self.cfg["budget"]["max_contract_fixes_per_task"]:
                 entry["contract_fixes"] += 1
                 if self.fix_test_contract(task, errors):
                     ok, errors, results = run_checks(self.cfg, self.repo, task_tests=self.task_tests(task))
                     if ok:
-                        sha = self.git.commit(self.commit_message(f"{task['title']} ({task['id']})"), exclude=self.managed())
-                        entry["commit"], entry["diff"] = sha, self.git.stat_between(base, sha)
-                        self.mark(entry, "done")
+                        self.commit_task(task, entry, base)
                         return
             last_errors = errors
             if g["stuck_detection"]:
@@ -1719,6 +1904,22 @@ class Loop:
         if entry["status"] != "done":
             self.reset_tree(f"{task['id']} gave up")
             self.mark(entry, "blocked", self.summarize(last_errors))
+
+    def commit_task(self, task: dict, entry: dict, base: str) -> None:
+        """One commit per verified task. For an OpenSpec change its `tasks.md` boxes are ticked in that same commit,
+        so `openspec status` shows real progress and a rollback's revert takes the ticks back too."""
+        covers = self.covers_of(task["id"]) if self.change else []
+        if covers:
+            self.change.tick(covers)
+        sha = self.git.commit(self.commit_message(f"{task['title']} ({task['id']})"), exclude=self.managed())
+        entry["commit"] = sha
+        entry["diff"] = self.git.stat_between(base, sha, exclude=self.bookkeeping())
+        self.mark(entry, "done")
+        self.log(f"{task['id']} done → {sha[:8]}" + (f" (tasks.md {', '.join(covers)} ticked)" if covers else ""))
+
+    def bookkeeping(self) -> list[str]:
+        """Committed files that are the loop's bookkeeping, not the feature's code (tasks.md of a change)."""
+        return [self.change.rel(self.change.dir / "tasks.md")] if self.change else []
 
     def fix_test_contract(self, task: dict, errors: str) -> bool:
         self.log(f"{task['id']}: contract error in locked tests → test-fixer")
@@ -1745,6 +1946,11 @@ class Loop:
     def enforce_scope(self, task: dict, base: str) -> tuple[bool, str, list[str]]:
         g = self.cfg["guardrails"]
         changed = [f for f in self.git.changed_files(base) if not self.is_managed(f)]
+        if self.change:
+            spec = [f for f in changed if f == openspec_mod.OPENSPEC_DIR or f.startswith(openspec_mod.OPENSPEC_DIR + "/")]
+            if spec:
+                return False, (f"changed the OpenSpec change or specs ({', '.join(spec)}) — those are the approved "
+                               "requirements, never code"), spec
         expected = set(task["expected_files"])
         others = {f for t in self.plan["tasks"] if t["id"] != task["id"] for f in t["expected_files"]} - expected
         extra = [f for f in changed if f not in expected]
@@ -1820,8 +2026,9 @@ class Loop:
         collect(task_id)
         targets = [task_id] + [t["id"] for t in self.progress.tasks if t["id"] in dependents]
         done_entries = [self.progress.task(t) for t in targets if self.progress.task(t)["status"] == "done"]
+        keep = [self.change.rel(self.change.dir / "tasks.md")] if self.change else None
         for e in reversed(done_entries):
-            if not self.git.revert(e["commit"]):
+            if not self.git.revert(e["commit"], keep_head=keep):
                 raise RuntimeError(f"revert of {e['id']} ({e['commit'][:8]}) conflicted; resolve manually")
             self.log(f"reverted {e['id']} ({e['commit'][:8]})")
         for t in targets:
@@ -1830,6 +2037,12 @@ class Loop:
             e.pop("review", None)
         self.progress.review = {}
         self.progress.stop_reason = "rolled_back"
+        if self.change and self.sync_ticks():  # untick exactly what was reverted, whatever the reverts left behind
+            tasks_rel = self.change.rel(self.change.dir / "tasks.md")
+            self.git.run("add", "--", tasks_rel)
+            self.git.run("commit", "-q", "--no-verify", "-m",
+                         self.commit_message(f"untick tasks.md for rolled-back {', '.join(targets)}", kind="chore"))
+            self.log(f"tasks.md: unticked what {', '.join(targets)} delivered")
         self.progress.save(self.progress_path)
         self.write_report()
         self.commit_state()
@@ -1897,7 +2110,8 @@ class Loop:
                         "yourself, or widen `harnesses.<harness>.allow` / narrow `protect`)")
         L += ["", "## 9. Warnings"] + ([f"- {w}" for w in warn] or ["_None._"])
         L += ["", "## 10. Next steps", "",
-              f"- Wrong assumption? `semipilot rollback {p.feature} T<n>` then fix the spec and `semipilot resume {p.feature}`",
+              f"- Wrong assumption? `semipilot rollback {p.feature} T<n>` then fix the spec and `semipilot resume {p.feature}`"
+              + (" (an edit to the change needs a new approval: `/semipilot-spec-critic`)" if self.change else ""),
               f"- Blocked or interrupted? answer in the spec / decisions, then `semipilot resume {p.feature}`",
               "- Happy? review the diff" + (", run the semipilot-scribe skill with implementation-plan.md (cards, ADRs, changelog)" if self.kl else "")
               + f", then `semipilot mr {p.feature}` pushes the branch and opens a draft merge request (or open it "
@@ -1907,7 +2121,7 @@ class Loop:
         L += ["## 11. PR description draft", "", f"### {p.feature}", ""]
         if self.plan:
             L += [f"- {t['title']}" for t in self.plan["tasks"] if self.progress.task(t["id"])["status"] == "done"]
-        L += ["", f"Requirements: `{self.spec_rel}` · Plan: `{self.lay.rel(self.lay.implementation_plan(self.feature))}` · Decisions: `{self.decisions_rel}`", "",
+        L += ["", f"{'OpenSpec change' if self.change else 'Requirements'}: `{self.spec_rel}` · Plan: `{self.lay.rel(self.lay.implementation_plan(self.feature))}` · Decisions: `{self.decisions_rel}`", "",
               f"Per-call logs: `{self.lay.rel(self.lay.runs)}/{p.run_id}/`", ""]
         out.write_text("\n".join(L), encoding="utf-8")
         return out

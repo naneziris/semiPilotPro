@@ -1,7 +1,7 @@
 """The two ends of the loop that live outside the repository: an issue comes in, a merge request goes out.
 
     semipilot intake <issue>    read an issue with the forge's own CLI and save it as the feature's source material
-                                (.semipilot/features/<slug>/issue.md); /semipilot-refine turns it into requirements
+                                (openspec/changes/<slug>/issue.md, or .semipilot/features/<slug>/ in a v7 project); /openspec-propose turns it into a change
     semipilot mr <feature>      push the run branch and open a merge / pull request whose description is built from
                                 the review packet
 
@@ -136,7 +136,7 @@ def slugify(title: str, number=None, words: int = 6) -> str:
 
 
 def write_issue(feature_dir: Path, issue: dict, now: Optional[dt.datetime] = None) -> Path:
-    """Save the issue as `issue.md` in the feature folder — source material for /semipilot-refine."""
+    """Save the issue as `issue.md` in the change (or v7 feature) folder — source material for /openspec-propose."""
     now = now or dt.datetime.now(dt.timezone.utc)
     feature_dir.mkdir(parents=True, exist_ok=True)
     head = ["---", f"issue: {issue['url'] or '#' + str(issue['number'])}"]
@@ -218,6 +218,7 @@ def feature_request(loop, dry_run: bool = False, force: bool = False) -> Optiona
     loop._load_for_gate(None if force else ("completed",),
                         hint="only a completed run gets a merge request; `--force` opens one for a partial run")
     p = loop.progress
+    loop.check_approval_still_holds(p.branch)  # the proof is against the approved change, not an edited one
     if p.final_checks_passed is False and not force:
         raise PreflightError("the final full-suite checks failed on this branch; fix that first, or pass --force")
     if p.mr.get("url") and not force:
@@ -227,7 +228,7 @@ def feature_request(loop, dry_run: bool = False, force: bool = False) -> Optiona
     base = str(forge_cfg(loop.cfg).get("base") or p.base_branch or "")
     m = re.search(r"^#\s+(?:Requirement:\s*)?(.+)$", loop.spec_text(), re.MULTILINE)
     title = loop.commit_message(m.group(1).strip() if m else loop.feature)
-    issue = issue_reference(loop.lay.feature_dir(loop.feature), parse_frontmatter(loop.spec_text()))
+    issue = issue_reference(loop.lay.spec_root(loop.feature), parse_frontmatter(loop.spec_text()))
     body = review_mod.mr_body(loop, issue)
     url = open_request(loop.cfg, loop.repo, p.branch, base, title, body, loop.run_dir(), dry_run=dry_run, log=loop.log)
     if dry_run:

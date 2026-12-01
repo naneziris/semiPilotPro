@@ -1,84 +1,94 @@
 # semiPilot
 
-**Human-gated, test-first agentic development for GitHub Copilot and Claude Code.**
+**An add-on to [OpenSpec](https://github.com/Fission-AI/OpenSpec) that makes the delivery of a change verifiable and
+safe to leave unattended — on GitHub Copilot CLI or Claude Code.**
 
-You write down what you want, a critic checks it, you approve it — and an unattended loop plans the work, writes
-locked tests first, implements one small task at a time in a fresh agent process, runs *your* checks after every
-attempt, has a read-only reviewer grade the result, and leaves you a branch, a review packet and a list of every
-assumption it made. It never weakens a test, never wanders outside its task, never pushes on its own, and stops the
-moment it would have to guess — or the moment the feature's **risk tier** says a person should look.
+OpenSpec decides what "done" means; semiPilot proves it was reached.
+
+You write the change with OpenSpec — proposal, behaviour specs, design, tasks. semiPilot adds a check tag to every
+scenario and a risk tier, has a separate critic grade the change, and records your approval pinned to a hash of the
+files. Then, instead of `/openspec-apply-change`, `semipilot run <change>` plans the work, writes locked tests first
+(one per scenario, and they must fail before the code exists), implements one small task at a time in a fresh agent
+process, runs *your* checks after every attempt, ticks the change's `tasks.md` as each task is verified, has a
+read-only reviewer grade the result, and leaves you a branch, a review packet with evidence per scenario, and a list
+of every assumption it made. After the merge, `semipilot archive` lets OpenSpec merge the deltas into the lasting
+specs — and turns the change into a harness eval.
 
 ```
- issue ─ semipilot intake ─┐
-                           ▼
- you + agent chat                          semipilot CLI (unattended)                              you
-┌─────────────────────┐   approve   ┌───────────────────────────────────────────────────────┐   ┌───────────────┐
-│ /semipilot-refine   │────────────▶│ plan → 2 critic gates ─●─ locked tests (red first)    │──▶│ review packet │
-│ /semipilot-spec-    │  (Gate 1)   │ → T1 ─○─ T2 ─○─ … Tn → full suite → reviewer (rubric) │   │ scribe        │
-│        critic       │             │ each task: fresh agent → scope/lock/diff → your checks│   │ semipilot mr  │
-└─────────────────────┘             └───────────────────────────────────────────────────────┘   └───────────────┘
-   requirements.md (risk: …)          ● medium + high risk: you approve the plan     ○ high risk: you read each task
+ OpenSpec (chat)              semiPilot                                                   OpenSpec
+┌──────────────────┐ approve ┌───────────────────────────────────────────────────────┐   ┌──────────────────┐
+│ /openspec-propose│────────▶│ semipilot run <id>                                     │──▶│ semipilot archive│
+│ /semipilot-spec- │ (hash-  │ plan → 2 critics ─●─ locked tests (red first)          │   │ → openspec       │
+│      critic <id> │ pinned) │ → T1 ─○─ T2 ─○─ … → full suite → reviewer → report     │   │   archive        │
+└──────────────────┘         │ each task: fresh agent → scope/lock/diff → your checks │   │ → eval task      │
+  proposal (## Risk)         │ → commit + tasks.md ticked                              │   └──────────────────┘
+  specs: #### Scenario:      └───────────────────────────────────────────────────────┘     review · scribe · mr
+     … [check: <test>]         ● medium + high risk: you approve the plan    ○ high risk: you read each task
 ```
 
 Separately, `semipilot chore` makes **one small fix per run** (a lint finding, an anti-pattern) with nobody
-watching, and keeps it only if a purely mechanical gate passes — the kind of loop that has earned running alone.
+watching, and keeps it only if a purely mechanical gate passes.
 
 | | |
 |---|---|
+| **Front end** | OpenSpec (`/openspec-propose`, the `semipilot` schema) — the source of truth for *what* to build |
 | **Runs on** | GitHub Copilot CLI or Claude Code (headless), chosen per project |
-| **Autonomy** | Per feature: `risk: low \| medium \| high` decides where the run stops for a human; the plan's paths can raise it |
-| **Chat front-end** | Five [Agent Skills](https://agentskills.io) for VS Code Copilot chat, Copilot CLI and Claude Code |
-| **Knowledge layer** | Optional: module cards + a closed vocabulary + `kb.py` — deterministic retrieval instead of grep |
-| **Install** | `pipx`, or a plain download with no pip at all |
+| **Opt-in** | Per change: a change without the `semipilot` schema is plain OpenSpec |
+| **Autonomy** | Per change: `## Risk` low / medium / high decides where the run stops for a human; the plan's paths can raise it |
+| **Knowledge layer** | Optional: module cards + a closed vocabulary + `kb.py`; tags are the spec domains a change touches |
+| **Install** | `pipx`, or a plain download with no pip at all; OpenSpec via npm or its standalone binary |
 | **License** | MIT |
 
 ## Why
 
 Better models don't fix missing information. Wrong assumptions at the requirements level compound into a large,
-coherent, wrong diff; implementation mistakes are cheap and self-correct in a loop. So semiPilot keeps the human at
-the **front** (intent, acceptance criteria, approval) and the **back** (review), and takes them out of the middle —
-where a loop with hard guardrails does better than a tired human nodding plans through.
+coherent, wrong diff; implementation mistakes are cheap and self-correct in a loop. So the human stays at the
+**front** (intent, scenarios, approval) and the **back** (review), and leaves the middle to a loop with hard
+guardrails.
 
-Generation is cheap; a person's attention is not. So how far a loop may run alone depends on what can be verified
-cheaply: a small fix your checks fully cover can run unattended (`chore`), an ordinary feature runs to the end and is
-reviewed once (`low`), a design decision is read before it is built (`medium`), and auth, money and migrations are
-read task by task (`high`). And the review itself is prepared: the report opens with what to read first and the
-evidence per acceptance criterion. See [docs/autonomy.md](docs/autonomy.md).
+OpenSpec is now how teams write the front: a standard the team already knows, with specs that outlive the change.
+semiPilot stopped competing with it. It replaces exactly one OpenSpec step — apply — and adds gates around it, and
+everything it adds is checked by the orchestrator or a script, not requested in a prompt. Stop using semiPilot and
+every OpenSpec artifact stays as it is.
 
 ## Quick start
 
 ```bash
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v7
+npm i -g @fission-ai/openspec                        # or the standalone binary: openspec install
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v8
 cd your-repo
-semipilot init --harness claude      # or: --harness copilot   (installs the skills where that agent finds them)
-semipilot doctor                     # tells you what is still missing
+openspec init --scope project                        # pick your chats (Claude Code, GitHub Copilot, ...)
+semipilot init --harness claude                      # or --harness copilot; installs the semipilot schema + skills
+semipilot doctor                                     # tells you what is still missing
 ```
 
-Then, per feature:
+Then, per change:
 
-1. **Refine** — in your agent's chat: `/semipilot-refine let admins export orders as CSV` (or start from an issue:
-   `semipilot intake 12`, then `/semipilot-refine <slug>`). It asks at most five questions and writes
-   `.semipilot/features/<feature>/requirements.md`: every acceptance criterion tagged with the check that proves it,
-   and a proposed risk tier.
-2. **Gate 1** — `/semipilot-spec-critic`, then reply `approve`.
-3. **Run** — in a terminal tab of your own (not inside an agent chat), on your base branch: `semipilot run <feature>`.
-   It asks the planner's questions first (answer them inline, run again), then builds on `feat/<feature>`.
-   At `medium` or `high` risk it stops for you: read `implementation-plan.md`, then `semipilot approve <feature>`
-   (at `high` also `semipilot resume <feature>` after each task). Interrupted? `semipilot resume <feature>` —
-   never `run` again.
-4. **Review** — `semipilot review <feature>`: the review packet (what to read first, evidence per criterion, the
-   reviewer's rubric), then assumptions, blocked tasks, checks, warnings.
-   Wrong assumption → `semipilot rollback <feature> T3`, fix the spec, `semipilot resume <feature>`.
-5. **Ship** — when you have read the diff: `semipilot mr <feature>` pushes the branch and opens a draft request whose
-   description is built from the packet and ends with the checks' output — the proof that it is done.
+1. **Propose** — in your agent's chat: `/openspec-propose let admins export orders as CSV`. With the `semipilot`
+   schema it writes `proposal.md` (with `## Risk`), spec deltas whose every scenario names its test
+   (`#### Scenario: Filtered export [check: export_csv_respects_filters]`), `design.md` and `tasks.md`.
+2. **Gate 1** — `/semipilot-spec-critic <id>`; on APPROVED reply `approve`. It runs `semipilot spec approve <id>`,
+   which pins your approval to a hash of the change. Any later edit needs a new approval.
+3. **Run** — in a terminal tab of your own, on your base branch: `semipilot run <id>`. It validates the change with
+   OpenSpec, asks the planner's questions (answer inline, run again), then builds on `feat/<id>`. At `medium` or
+   `high` risk it stops for you (`semipilot approve <id>`; at `high` also `semipilot resume <id>` after each task).
+   Interrupted? `semipilot resume <id>` — never `run` again.
+4. **Review** — `semipilot review <id>`: what to read first, evidence per scenario (scenario → test → task →
+   commit, red before green), the reviewer's rubric. Wrong assumption → `semipilot rollback <id> T3` (its tasks.md
+   boxes are unticked too), then `semipilot resume <id>`.
+5. **Ship** — `/semipilot-scribe <id>` if you keep a knowledge layer, then `semipilot mr <id>`: a draft request with
+   the spec changes, the packet and the checks' output as proof.
+6. **Archive** — after the merge, on the base branch: `semipilot archive <id>`.
+
+Step-by-step, first time through: **[greenfield project](docs/guide-greenfield.md)** ·
+**[existing (brownfield) project](docs/guide-brownfield.md)**. How the integration works:
+**[docs/openspec.md](docs/openspec.md)**.
 
 | Step | Where |
 |---|---|
-| refine, spec critic, scribe | your agent's chat (`/semipilot-…`) |
-| `preflight`, `status`, `review`, `rollback`, `intake`, `mr`, `metrics`, `hooks` | chat or terminal |
+| `/openspec-propose`, `/semipilot-spec-critic`, `/semipilot-scribe` | your agent's chat |
+| `spec`, `preflight`, `status`, `review`, `rollback`, `intake`, `mr`, `archive`, `metrics`, `hooks` | chat or terminal |
 | `run`, `resume`, `approve`, `replan`, `chore`, `eval` | **a plain terminal tab** — they run for a long time and start their own agents |
-
-Full walkthrough: **[docs/getting-started.md](docs/getting-started.md)**.
 
 No pip on the machine? Download the branch as a ZIP, unzip, and run `bin/semipilot` (or `bin\semipilot.cmd`) —
 details in [getting started](docs/getting-started.md#install-without-pip).
@@ -94,6 +104,11 @@ Verified by the orchestrator after every agent call, or built into the command l
   ([details](docs/harnesses.md#permissions), [SECURITY.md](SECURITY.md)) — so the checks below verify the effect.
 - **The run branch stays checked out.** An agent that switches branches halts the run; no reset ever touches another
   branch.
+- **Every scenario is provable, and the approval is real.** A change with an untagged scenario, a failing
+  `openspec validate`, no approval, or files edited since the approval (the hash no longer matches) is refused
+  before any model call.
+- **OpenSpec shows real progress.** A `tasks.md` box is ticked only in the commit of the task that delivered it,
+  after your checks passed; a rollback unticks it. No agent may change anything under `openspec/`.
 - **Tests are locked before code exists — and must fail first.** A changed locked test is reverted and the attempt
   counted; a test that passes before the implementation exists is flagged for you (or halts the run).
 - **A person looks where the tier says so.** `medium` and `high` features cannot get past the plan without
@@ -119,7 +134,10 @@ Verified by the orchestrator after every agent call, or built into the command l
 
 | | |
 |---|---|
-| [Getting started](docs/getting-started.md) | Install, set up a project, build the first feature |
+| [Greenfield guide](docs/guide-greenfield.md) | The whole flow, step by step, in a new project — first time through |
+| [Brownfield guide](docs/guide-brownfield.md) | The whole flow, step by step, in an existing project — first time through |
+| [OpenSpec integration](docs/openspec.md) | The schema, check tags, the approval hash, tasks.md ticking, archive, guarding against plain apply |
+| [Getting started](docs/getting-started.md) | Install, set up a project, build the first change |
 | [Concepts](docs/concepts.md) | The flow, the gates, the artifacts, the guarantees, and when not to use it |
 | [Autonomy](docs/autonomy.md) | Risk tiers, plan approval and per-task review, the red check, the reviewer agent, the review packet |
 | [Chores](docs/chores.md) | One small unattended fix per run: setup, the gate, scheduling |
@@ -134,7 +152,7 @@ Verified by the orchestrator after every agent call, or built into the command l
 | [Protect](docs/protect.md) | The rules that must hold: secrets, deploy commands, credentials in diffs — deny rules, change scan, Claude Code hooks |
 | [Harness evals](docs/evals.md) | `semipilot eval`: does a change to the setup make the loop better or worse? |
 | [Metrics](docs/metrics.md) | `semipilot metrics`: first pass, rework, drift, plan → MR time per feature |
-| [Upgrading](docs/upgrading.md) | What changed in 0.4 (v7), 0.3 (v6) and 0.2 (v5), and how to migrate |
+| [Upgrading](docs/upgrading.md) | What changed in 0.5 (v8), 0.4 (v7), 0.3 (v6) and 0.2 (v5), and how to migrate |
 | [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) | |
 
 ## Honest limits
@@ -157,6 +175,10 @@ Verified by the orchestrator after every agent call, or built into the command l
   credentials ([protect.md](docs/protect.md)). Copilot CLI cannot deny reads by path.
 - **Evals cost what runs cost**, and with few tasks most differences are noise; the report says how much
   ([evals.md](docs/evals.md)).
+- **The OpenSpec adapter parses OpenSpec's files.** It was verified against OpenSpec 2.2 (`doctor` warns outside
+  the tested range). OpenSpec's `apply`-requires-approval is a file-existence check: plain `/openspec-apply-change`
+  or a plain `openspec archive` can still go around semiPilot — `semipilot archive` refuses unverified changes and
+  `doctor` flags them, but only if people use them ([openspec.md](docs/openspec.md#guarding-against-plain-apply)).
 - **Go and `make`-based projects** run the whole test set for every task (no per-file scoping) — slower, still works.
 
 ## Repository layout
@@ -164,7 +186,8 @@ Verified by the orchestrator after every agent call, or built into the command l
 ```
 src/semipilot/          the CLI and the orchestrator (harness.py = the adapters; roles/ = the loop's role prompts;
                         risk.py, review.py, usage.py, forge.py, chore.py = the 0.3 additions; guard.py, hooks.py,
-                        metrics.py, evals.py = the 0.4 additions)
+                        metrics.py, evals.py = the 0.4 additions; openspec.py (the adapter), changes.py and
+                        openspec_schema/ (the `semipilot` OpenSpec schema) = the 0.5 additions)
 skills/                 the Agent Skills pack (single source of truth; packaged into the wheel)
 .claude-plugin/         plugin manifests, so the skills can be installed as a plugin (Claude Code and Copilot CLI)
 bin/                    launchers for running from a download (no pip)
@@ -175,5 +198,6 @@ docs/                   documentation; docs/design/ holds the design records
 
 The previous, step-by-step manual pipeline is on the `v3` branch; `v4` is the first CLI-only version; `v5` made it
 harness-neutral; `v6` (0.3) added risk tiers, the review gate, cost reporting, chores and the forge commands
-([why](docs/design/v6-loops-and-factories.md)); `v7` (this branch, 0.4) adds `protect`, the Claude Code hooks, check
-output in merge requests, metrics and harness evals ([why](docs/design/v7-playbook-assessment.md)).
+([why](docs/design/v6-loops-and-factories.md)); `v7` (0.4) added `protect`, the Claude Code hooks, check output in
+merge requests, metrics and harness evals ([why](docs/design/v7-playbook-assessment.md)); `v8` (this branch, 0.5)
+makes semiPilot an add-on to OpenSpec ([design and assessment](docs/design/v8-openspec.md)).

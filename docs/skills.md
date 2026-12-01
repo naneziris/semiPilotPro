@@ -1,18 +1,21 @@
 # The skill pack
 
-semiPilot's interactive half is five skills in the open [Agent Skills](https://agentskills.io) format — a folder
+semiPilot's interactive half is five skills (four current, one deprecated) next to OpenSpec's own (`/openspec-propose`, …) in the open [Agent Skills](https://agentskills.io) format — a folder
 with a `SKILL.md` (YAML frontmatter + instructions) and supporting `references/`, `examples/`, `scripts/` and
 `assets/`. The same folders work in VS Code Copilot chat, Copilot CLI and Claude Code.
 
 | Skill | Use it to | Invoke |
 |---|---|---|
-| [`semipilot-refine`](../skills/semipilot-refine/) | turn an idea — or an issue fetched with `semipilot intake` — into `requirements.md` with tagged acceptance criteria and a risk tier | `/semipilot-refine <idea>` |
-| [`semipilot-spec-critic`](../skills/semipilot-spec-critic/) | Gate 1: review the spec and its risk tier; record your approval | `/semipilot-spec-critic [feature]`, then `approve` |
+| [`semipilot-spec-critic`](../skills/semipilot-spec-critic/) | Gate 1: review an OpenSpec change (tagged scenarios, coverage, impact, size, risk tier); on your `approve`, record the hash-pinned approval with `semipilot spec approve` | `/semipilot-spec-critic [change-id]`, then `approve` |
 | [`semipilot-run`](../skills/semipilot-run/) | preflight, the planner's questions, plan approval and task review, status, the review packet walk-through, rollback/resume, the merge request | `/semipilot-run review <feature>` |
 | [`semipilot-scribe`](../skills/semipilot-scribe/) | after review: update cards, ADRs, dependencies, changelog from the plan's list | `/semipilot-scribe <feature>` |
 | [`semipilot-knowledge`](../skills/semipilot-knowledge/) | bootstrap and maintain the knowledge layer; impact analysis; AGENTS.md | `/semipilot-knowledge bootstrap` |
+| [`semipilot-refine`](../skills/semipilot-refine/) — **deprecated** | the v7 front end (`requirements.md`); replaced by `/openspec-propose` with the `semipilot` schema; removed in 0.6 | `/semipilot-refine <idea>` |
 
-Every skill also triggers on its description, so "write requirements for…" or "update the cards for this change"
+To write a change, use OpenSpec's `/openspec-propose` (installed by `openspec init`). Do not use
+`/openspec-apply-change` on a semipilot change — `semipilot run` replaces it.
+
+Every skill also triggers on its description, so "is this change ready?" or "update the cards for this change"
 works without the slash command.
 
 ## How each harness finds them
@@ -21,9 +24,9 @@ works without the slash command.
 
 | Chat | Project folder | Also reads | Invoke |
 |---|---|---|---|
-| VS Code Copilot chat | `.agents/skills/` | `.github/skills/`, `.claude/skills/` (Local harness) | `/semipilot-refine …` |
-| Copilot CLI | `.agents/skills/` | `.github/skills/`, `.claude/skills/` | `/semipilot-refine …` |
-| Claude Code | `.claude/skills/` | — | `/semipilot-refine …` |
+| VS Code Copilot chat | `.agents/skills/` | `.github/skills/`, `.claude/skills/` (Local harness) | `/semipilot-spec-critic …` |
+| Copilot CLI | `.agents/skills/` | `.github/skills/`, `.claude/skills/` | `/semipilot-spec-critic …` |
+| Claude Code | `.claude/skills/` | — | `/semipilot-spec-critic …` |
 
 `--skills both` installs into both folders. Copilot CLI then sees each skill twice (identical content) — harmless.
 Commit the folders: the skills are part of how the team works on the repository, and reviewable like code.
