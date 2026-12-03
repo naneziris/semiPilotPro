@@ -40,6 +40,7 @@
 medium — the tests would not catch a slow export on very large order lists. -->
 
 <!-- Optional lines:
+Delivery: loop | interactive — <reason; required for interactive on medium risk; interactive is never allowed for high>
 Tags: <knowledge-layer tags, overriding the spec domains; `Tags: + billing` adds to them>
 Type: feat | fix | refactor | perf | chore
 -->

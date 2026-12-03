@@ -58,6 +58,17 @@ fixes them in one round.
 - **Reject when:** the tier is missing, the sentence is missing, or the tier is too low for what the Impact says. A
   tier that seems too high is a note for the reviewer, not a rejection.
 
+## 9. Delivery
+- No `Delivery:` line, or `Delivery: loop`: nothing to check.
+- `Delivery: interactive` is for small changes where the loop costs more than it protects. It is allowed at `low`; at
+  `medium` only with a reason on the same line; never at `high` (`semipilot spec approve` refuses it).
+- Interactive changes are proven afterwards by `semipilot verify`: every check ref has a test, the checks pass, protect
+  is clean. It cannot prove the tests were written before the code, so the scenarios must be ones a test written
+  afterwards still pins down (exact values, error cases), not ones such a test could be bent to fit.
+- **Reject when:** interactive at `high`; interactive at `medium` without a reason or with one that does not hold up
+  (more than ~3 tasks, cross-module work, a migration, a public contract); or interactive with scenarios that only a
+  test written first would keep honest.
+
 ## Not reasons to reject
 Wording preferences, formatting, a different but equally valid scope split, or anything the planner can decide
 (names, files, algorithms). Put those in *Notes for the reviewer* if they matter.

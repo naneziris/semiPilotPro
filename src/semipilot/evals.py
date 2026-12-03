@@ -587,8 +587,9 @@ def write_hidden_test(repo: Path, cfg: dict, change, base: str, merged: str, loc
 def from_change(repo: Path, cfg: dict, change_id: str, hidden: bool = True, force: bool = False, log=print,
                 writer=write_hidden_test, gate=gate_hidden_test) -> dict:
     """`semipilot eval --from-change <id>`: an eval task from data that already exists — the archived change is the
-    loop's input, the run's base commit is `source.ref`, the answered questions are copied — plus a hidden acceptance
-    test kept only when it passes on the merged code and fails on the base commit (else the task is a `draft`)."""
+    loop's input, the run's base commit is `source.ref` (for a change built interactively: the base `semipilot verify`
+    recorded), the answered questions are copied — plus a hidden acceptance test kept only when it passes on the
+    merged code and fails on the base commit (else the task is a `draft`)."""
     from . import openspec as osm
     from .changes import run_checkpoint
 
@@ -596,9 +597,17 @@ def from_change(repo: Path, cfg: dict, change_id: str, hidden: bool = True, forc
     if not c:
         raise EvalError(f"no OpenSpec change '{change_id}' (active or archived)")
     cp = run_checkpoint(c)
-    if not cp or not cp.get("base_commit"):
-        raise EvalError(f"'{change_id}' has no semipilot run checkpoint with a base commit: nothing to replay")
-    base = cp["base_commit"]
+    ver = c.verification() or {}
+    if cp and cp.get("base_commit"):
+        base = cp["base_commit"]
+        known_tests = sorted((cp.get("test_lock") or {}).keys())
+    elif ver.get("base_commit"):  # built interactively: `semipilot verify` recorded the base and the tests it ran
+        base = ver["base_commit"]
+        known_tests = sorted({f for fs in (ver.get("check_refs") or {}).values() for f in fs
+                              if isinstance(f, str) and not f.startswith("(check:")})
+    else:
+        raise EvalError(f"'{change_id}' has no semipilot run checkpoint and no verification with a base commit: "
+                        "nothing to replay")
     merged = (_git(repo, "rev-parse", "HEAD").stdout or "").strip()
     name = slug(change_id)
     d = eval_dir(repo) / name
@@ -621,9 +630,8 @@ def from_change(repo: Path, cfg: dict, change_id: str, hidden: bool = True, forc
     status, reason, accept = "draft", "no hidden acceptance test yet", []
     model = None
     if hidden:
-        locked = sorted((cp.get("test_lock") or {}).keys())
         try:
-            out = writer(repo, cfg, c, base, merged, [f for f in locked if isinstance(f, str)], log=log)
+            out = writer(repo, cfg, c, base, merged, [f for f in known_tests if isinstance(f, str)], log=log)
         except Exception as e:  # noqa: BLE001 — the skeleton is still useful without the hidden test
             out, reason = {"files": {}, "command": ""}, f"the hidden-test writer failed: {e}"
         model = out.get("model")

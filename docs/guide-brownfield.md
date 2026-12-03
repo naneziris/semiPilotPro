@@ -358,8 +358,8 @@ git checkout main && git pull
 semipilot archive export-orders-csv
 ```
 
-It refuses a change without a completed run on `main` (so nothing built with plain `/openspec-apply-change` reaches
-the specs through semiPilot), runs `openspec archive` — the deltas merge into `openspec/specs/orders/spec.md` and the
+It refuses a change without a completed run (or, for an interactive change, a holding `semipilot verify` record) on
+`main` (so nothing built with plain `/openspec-apply-change` reaches the specs through semiPilot unproven), runs `openspec archive` — the deltas merge into `openspec/specs/orders/spec.md` and the
 change, with its `semipilot/` evidence, moves to `openspec/changes/archive/<date>-export-orders-csv/` — and makes an
 eval task in `harness-evals/export-orders-csv/` whose hidden acceptance test must pass on the merged code and fail on
 the base commit. Commit what it prints, through your normal process (a small PR, or straight to `main` if your team
@@ -376,8 +376,15 @@ The next change in the orders area will **modify** the `orders` capability.
 
 - **Opt in gradually.** With `--per-change`, small or exploratory changes stay plain OpenSpec
   (`/openspec-apply-change`); changes that need guarantees use the `semipilot` schema and `semipilot run`.
-- **Don't let plain apply slip through.** `semipilot doctor` flags semipilot changes with ticked tasks but no run, and
-  archived ones without a run. OpenSpec itself only checks that `approval.json` exists, and a plain `openspec archive`
+- **Small changes don't need the loop.** A low-risk change (or a medium one, with a reason) can say
+  `Delivery: interactive` in its proposal: it still gets the critic and the hash-pinned approval, is built in the
+  chat with `/openspec-apply-change`, and is proven with `semipilot verify` — every check ref has a test, the checks
+  pass, protect is clean ([openspec.md](openspec.md#interactive-delivery)). Watch the interactive share in
+  `semipilot metrics`: if it climbs for medium-risk work, the escape hatch has become the default.
+- **Don't let plain apply slip through.** `semipilot status` names loop changes with ticked tasks and no evidence
+  (`doctor` counts them in one line without failing) and tells you the fix — `semipilot verify <id> --interactive`,
+  which records the mode as declared after the build. `doctor` also lists archived changes with neither a run nor a
+  verification. OpenSpec itself only checks that `approval.json` exists, and a plain `openspec archive`
   does not ask semiPilot ([openspec.md](openspec.md#guarding-against-plain-apply)) — make `semipilot archive` the
   team's way to archive.
 - **Measure.** `semipilot metrics` (first pass, rework, drift, plan → MR time, cost per change). Every archived change

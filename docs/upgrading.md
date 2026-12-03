@@ -13,7 +13,7 @@ pipx install --force git+https://github.com/naneziris/semiPilotPro.git@v8     # 
 cd your-repo
 openspec init             # if the project does not use OpenSpec yet
 semipilot init            # 0.5 skills, the semipilot schema, `schema: semipilot` (--per-change keeps OpenSpec's default)
-semipilot doctor          # new lines: OpenSpec CLI and version, the schema, v7 features left, changes built without a run
+semipilot doctor          # new lines: OpenSpec CLI and version, the schema, v7 features left, changes that need attention
 ```
 
 **One version of overlap.** 0.5 still runs v7 `requirements.md` features (with a deprecation note) and still installs
@@ -36,6 +36,7 @@ What behaves differently:
 | `semipilot metrics` | also reads archived changes' checkpoints |
 | eval results | record each variant's harness and models, and a cost normalised to dollars (premium requests × `cost.premium_request_usd`) |
 | plan schema | tasks may carry `covers` (tasks.md item ids); required for OpenSpec changes |
+| small changes | may say `Delivery: interactive` and be built in a chat, then proven with `semipilot verify` instead of a run ([openspec.md](openspec.md#interactive-delivery)) |
 
 New config keys: `openspec:` (command, validate, strict, require_tasks_coverage, eval_on_archive) and
 `evals.hidden_test` (model, harness) — [configuration.md](configuration.md#openspec).

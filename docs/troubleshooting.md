@@ -24,6 +24,14 @@ VS Code: `chat.useAgentSkills` must be on (default). Restart the chat session af
 |---|---|
 | `no OpenSpec change '<id>'` | `/openspec-propose <idea>` in chat; `semipilot status` lists the changes |
 | `not approved: …/semipilot/approval.json is missing` | `/semipilot-spec-critic <id>`, reply `approve` |
+| `declares Delivery: loop — build it with semipilot run` (verify) | The change was not declared interactive. Run the loop, or — if it was already built in a chat — `semipilot verify <id> --interactive` (recorded as declared after the build) |
+| `interactive delivery is not allowed for a high-risk change` / `the change is high risk (raised by …)` | The declared tier, or sensitive paths in the diff (`autonomy.escalate`), make it high: roll the work back and `semipilot run <id>` |
+| `… needs a reason` / `needs --reason` | Interactive at medium risk: give the reason on the `Delivery:` line (then approve again) or pass `--reason "<why>"` to `verify` |
+| `no test names the check ref(s) <refs>` | Every scenario's check needs a committed test whose file (matching `tests.patterns`) contains the ref — name the test after it |
+| `commit your work first` | `verify` is pinned to a commit: commit everything except the change's `semipilot/` folder, then run it again |
+| `nothing to verify` | No diff against the base: run `verify` on the work branch before the merge, or pass `--base` |
+| `the change was edited after semipilot verify` (archive) | Approve the change again, then `semipilot verify` again on a branch, merge, archive |
+| `tasks ticked without a run or a verification` (status) | Built with `/openspec-apply-change` although the change says loop: `semipilot verify <id> --interactive`, or roll back and `semipilot run <id>` |
 | `changed after approval: <files>` | A file of the change was edited after the approval (on this branch, or on the run branch for `resume`). Re-run the critic and `approve` |
 | `scenarios without a machine-checkable [check: ...] tag` / `check ref(s) used by more than one scenario` | Tag each scenario heading with its own `[check: <test name>]`, then re-approve |
 | `` `openspec validate <id>` failed `` | Fix what OpenSpec reports, re-approve. On a machine where the CLI cannot be installed: `openspec.validate: false` |

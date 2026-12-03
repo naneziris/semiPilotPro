@@ -107,7 +107,7 @@ checkpoint already exist, and `resume` switches to the branch itself. `run` says
    question, or — when the user has read the diff and is happy — run the `semipilot-scribe` skill if the repository
    has a knowledge layer, and then `semipilot mr <feature>` when they ask for the request to be opened.
 8. **Archive.** After the request is merged, on the base branch: `semipilot archive <id>` — it refuses a change
-   without a completed run, runs `openspec archive` (the deltas become part of `openspec/specs/`), and makes an eval
+   without a completed run (or, for `Delivery: interactive`, a holding `semipilot verify` record), runs `openspec archive` (the deltas become part of `openspec/specs/`), and makes an eval
    task from the change. Tell the user to commit what it lists. Never use plain `openspec archive` for a semipilot
    change unless the user asks for `--plain`.
 
@@ -125,6 +125,10 @@ checkpoint already exist, and `resume` switches to the branch itself. `run` says
   it as a reason the user need not read the diff.
 - Never edit locked tests, the change's files (any edit needs a new approval — send the user to OpenSpec and the
   critic), `openspec/specs/`, cards or instructions files while operating the loop. Never tick tasks.md boxes yourself.
-- Never run `/openspec-apply-change` for a semipilot change: it skips every guarantee.
+- Never run `/openspec-apply-change` for a semipilot change that says `Delivery: loop` (or nothing): it skips every
+  guarantee. A change that says `Delivery: interactive` is not built by the loop — point the user to
+  `/openspec-apply-change <id>`, then `semipilot verify <id>` in a terminal. If `semipilot status` shows
+  `tasks ticked without a run or a verification`, explain both ways out (`semipilot verify <id> --interactive`, which
+  records the mode as declared after the build, or a rollback and `semipilot run`) and let the user choose.
 - `rollback` adds revert commits to the run branch and resets those tasks to pending: confirm with the user first.
 - Report what the files say. If the report and the diff disagree, say so — do not smooth it over.

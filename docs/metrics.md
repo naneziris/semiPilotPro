@@ -23,5 +23,11 @@ stay local, and so do the metrics.
 | review | The reviewer agent's verdict. |
 | cost | Dollars (Claude Code), or premium requests (Copilot CLI). |
 
+**Changes built interactively** (`Delivery: interactive`, proven by `semipilot verify`) get a row from their
+`verification.json`, with status `interactive` — or `interactive (late)` when the mode was declared after the build
+(`semipilot verify --interactive`) — and `—` in the loop's columns. The summary line adds how many there are, their
+share of delivered changes, how many were declared late and how many were medium risk. A rising share at medium risk
+means the escape hatch is becoming the default: read those changes' reasons.
+
 What the loop cannot see: whether the merge request was merged as it was, or changed in review. Track that with
 your forge's own numbers.

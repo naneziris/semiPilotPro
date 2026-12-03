@@ -14,6 +14,11 @@ never conflict over it; run it on the base branch to see every merged feature.
 | drift | diff against the plan: `major` = an attempt was reverted for leaving its files, `minor` = files outside the plan within the tolerance, else `none` |
 | plan → MR | hours from the plan's approval (by a person, else by the critics) to `semipilot mr` |
 | rejected by | critic rounds that rejected the plan · plans a person sent back · tasks blocked |
+
+Changes built interactively (`Delivery: interactive`, proven by `semipilot verify`) get a row too, with status
+`interactive` (or `interactive (late)` when the mode was declared after the build) and `—` in the loop's columns.
+The summary line counts them as a share of delivered changes: if that share creeps up for medium-risk work, the
+escape hatch has become the default.
 """
 from __future__ import annotations
 
@@ -90,8 +95,31 @@ def collect(repo: Path) -> list[dict]:
         if row.get("status", "").startswith("preflight"):
             continue
         rows.append(row)
+    vpaths = [(cid, d) for cid, d in osm.list_archived(repo)]
+    vpaths += [(cid, Path(repo) / osm.CHANGES_DIR / cid) for cid in osm.list_active(repo)]
+    have = {r["feature"] for r in rows}
+    for cid, d in vpaths:
+        vp = d / osm.SP_SUBDIR / osm.VERIFICATION_FILE
+        if cid in have or not vp.exists():
+            continue
+        try:
+            rows.append(interactive_row(json.loads(vp.read_text(encoding="utf-8"))))
+            have.add(cid)
+        except (OSError, ValueError):
+            continue
     rows.sort(key=lambda r: r["date"], reverse=True)
     return rows
+
+
+def interactive_row(v: dict) -> dict:
+    """The row of a change built interactively, from its `semipilot verify` record."""
+    when = _time(v.get("verified_at"))
+    return {"feature": v.get("change"), "date": when.date().isoformat() if when else "",
+            "risk": (v.get("risk") or {}).get("effective") or "",
+            "status": "interactive (late)" if v.get("declared_after_build") else "interactive",
+            "tasks": "—", "first_pass": None, "rework": "—", "drift": "—", "plan_to_mr_hours": None,
+            "rejections": {"critics": "—", "human": "—", "blocked": "—"}, "review": "", "cost_usd": None,
+            "premium_requests": None, "mr": None}
 
 
 def _cost(r: dict) -> str:
@@ -108,7 +136,8 @@ def table(rows: list[dict]) -> str:
         rej = r["rejections"]
         hours = "—" if r["plan_to_mr_hours"] is None else f"{r['plan_to_mr_hours']:g} h"
         L.append("| " + " | ".join([str(r["feature"]), r["date"], r["risk"] or "—", r["status"], r["tasks"],
-                                    "yes" if r["first_pass"] else "no", str(r["rework"]), r["drift"], hours,
+                                    "—" if r["first_pass"] is None else ("yes" if r["first_pass"] else "no"),
+                                    str(r["rework"]), r["drift"], hours,
                                     f"{rej['critics']} · {rej['human']} · {rej['blocked']}", r["review"] or "—",
                                     _cost(r)]) + " |")
     if not rows:
@@ -118,15 +147,24 @@ def table(rows: list[dict]) -> str:
 
 def summary(rows: list[dict]) -> str:
     finished = [r for r in rows if r["status"] in ("completed", "completed_with_blocked")]
+    inter = [r for r in rows if str(r["status"]).startswith("interactive")]
+    tail = ""
+    if inter:
+        late = sum(1 for r in inter if r["status"].endswith("(late)"))
+        share = round(100 * len(inter) / (len(inter) + len(finished)))
+        tail = (f" {len(inter)} change(s) built interactively ({share}% of delivered"
+                + (f"; {late} declared after the build" if late else "")
+                + (f"; {sum(1 for r in inter if r['risk'] == 'medium')} medium risk" if any(r["risk"] == "medium" for r in inter) else "")
+                + ").")
     if not finished:
-        return "No finished runs yet."
+        return ("No finished runs yet." + tail)
     fp = sum(1 for r in finished if r["first_pass"])
     hours = [r["plan_to_mr_hours"] for r in finished if r["plan_to_mr_hours"] is not None]
     out = f"{len(finished)} finished run(s): {fp} first pass ({round(100 * fp / len(finished))}%)"
     if hours:
         out += f", median plan → MR {sorted(hours)[len(hours) // 2]:g} h"
     drifted = sum(1 for r in finished if r["drift"] != "none")
-    return out + f", {drifted} with drift from the plan."
+    return out + f", {drifted} with drift from the plan." + tail
 
 
 def document(rows: list[dict], now: Optional[dt.datetime] = None) -> str:

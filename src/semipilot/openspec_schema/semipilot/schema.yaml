@@ -1,6 +1,6 @@
 name: semipilot
 version: 1
-description: semiPilot - spec-driven, plus a check tag on every scenario, a risk tier and a hash-pinned approval; built with `semipilot run <id>`
+description: semiPilot - spec-driven, plus a check tag on every scenario, a risk tier and a hash-pinned approval; built with `semipilot run <id>`, or interactively and proven with `semipilot verify <id>`
 artifacts:
   - id: proposal
     generates: proposal.md
@@ -24,6 +24,13 @@ artifacts:
         anything is built; `high` = the human also reads every task's commit. Pick `medium` or `high` for auth,
         billing, payments, migrations, data deletion, public API or schema changes, or anything hard to undo.
         semiPilot raises the tier on its own when the plan touches sensitive paths; never lower it to save time.
+      - **Delivery** (optional): a `Delivery:` line in the Risk section saying how the change will be built.
+        `loop` (the default when absent) = `semipilot run`: tests locked before code, checks after every task.
+        `interactive` = built in an agent chat or by hand, then proven with `semipilot verify` (every check ref has
+        a test, the checks pass, protect is clean) — for small changes where the loop costs more than it protects.
+        Allowed for `low`; for `medium` only with a reason on the same line
+        (`Delivery: interactive — a one-line copy change in two templates`); never for `high`. Leave it out unless
+        the user asks for interactive delivery or the change is plainly small and low risk; then ask them.
       - **Tags** (optional): a `Tags:` line overrides the knowledge-layer tags, which otherwise are the spec domains
         the deltas touch. `Tags: + billing` adds to them. Use it when a behaviour domain does not match a module.
       - **Type** (optional): a `Type:` line (`feat`, `fix`, `refactor`, ...) for the run branch and commit messages;
@@ -311,9 +318,22 @@ apply:
   requires: [ tasks, approval ]
   tracks: tasks.md
   instruction: |
-    This change uses the semiPilot schema: it is built by `semipilot run <change-id>` in a plain terminal (not in
-    this chat), which plans, locks tests before code, runs the checks after every task and ticks tasks.md as each
-    task is verified. Do not implement the tasks here. Tell the user to run `semipilot run <change-id>` in a terminal
-    tab of their own, and stop. Only if the user explicitly insists on building it here without semiPilot: read
-    the context files, work through pending tasks, mark complete as you go, and say clearly that none of
-    semiPilot's guarantees apply (and that `semipilot archive` will refuse the change without `--plain`).
+    This change uses the semiPilot schema. First read the `Delivery:` line in proposal.md (absent = `loop`).
+
+    Delivery: loop — the change is built by `semipilot run <change-id>` in a plain terminal (not in this chat),
+    which plans, locks tests before code, runs the checks after every task and ticks tasks.md as each task is
+    verified. Do not implement the tasks here. Tell the user to run `semipilot run <change-id>` in a terminal tab of
+    their own, and stop. Only if the user explicitly insists on building it here: say that the record will show it
+    was declared interactive after the build, that it can be accepted only if the risk tier allows it (never for
+    high risk), and build it as below.
+
+    Delivery: interactive — build it here, on a branch of its own (not the base branch):
+    - Never edit proposal.md, the spec deltas or design.md: the approval is pinned to them. If they are wrong, stop
+      and tell the user the change needs revising and a new approval.
+    - For every scenario, write or extend the automated test named after its check ref (`[check: <ref>]`) before
+      the code that makes it pass, and run it to see it fail first.
+    - Work through the pending tasks in tasks.md, ticking each box when its verification passes.
+    - Do not touch secrets, credentials or deploy configuration.
+    - When every task is done, tell the user to commit and run `semipilot verify <change-id>` in a terminal: it
+      checks that every check ref has a test, runs the project's checks, scans the diff with the protect rules and
+      writes the evidence `semipilot archive` needs after the merge. Do not run it or commit for them.

@@ -1,9 +1,14 @@
-"""OpenSpec change lifecycle commands: `semipilot spec approve`, `semipilot archive`, `semipilot migrate`.
+"""OpenSpec change lifecycle commands: `semipilot spec approve`, `semipilot verify`, `semipilot archive`,
+`semipilot migrate`.
 
     /openspec-propose ─▶ /semipilot-spec-critic ─▶ semipilot spec approve ─▶ semipilot run ─▶ review ─▶ mr ─▶ merge
                                                    (hash-pinned approval)                                    │
                                                                        semipilot archive ◀────────────────────┘
                                                                        (openspec archive + an eval task)
+
+A change whose proposal says `Delivery: interactive` is built in an agent chat (or by hand) instead of the loop,
+then proven with `semipilot verify` (every check ref has a test, the checks pass, protect finds nothing, the risk
+tier allows it) before `semipilot archive` accepts it.
 """
 from __future__ import annotations
 
@@ -74,6 +79,161 @@ def approval_status(repo: Path, change_id: str) -> tuple[bool, str]:
     return True, f"approved by {a.get('approved_by')} at {a.get('approved_at')} (risk {a.get('risk')}, hash {a['hash'][:12]})"
 
 
+# ----------------------------------------------------------------------------- verify (interactive delivery)
+def _base_branch(repo: Path) -> str:
+    """The branch interactive work is compared against: origin's default branch, else main, else master."""
+    head = _git(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+    if head:
+        return head.split("/", 1)[-1]
+    for b in ("main", "master"):
+        if _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{b}"):
+            return b
+    return "main"
+
+
+def _test_files(repo: Path, cfg: dict) -> list[str]:
+    """Committed files that are tests by `tests.patterns` (the same matching as the loop's test lock)."""
+    from .orchestrator import TestLock
+    lock = TestLock(Path(repo), (cfg.get("tests") or {}).get("patterns") or [])
+    return [f for f in _git(repo, "ls-files", "--", ".").splitlines() if lock.matches(f)]
+
+
+def ref_tests(repo: Path, cfg: dict, refs: list[str]) -> dict:
+    """check ref → the test files that name it (the same rule as the loop's red check: a ref is covered by a check
+    of that name, or by a test file whose text contains it)."""
+    names = {str(c.get("name")) for c in cfg.get("checks") or []}
+    texts = {}
+    for f in _test_files(repo, cfg):
+        try:
+            texts[f] = (Path(repo) / f).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            pass
+    out = {}
+    for r in refs:
+        out[r] = ["(check: " + r + ")"] if r in names else sorted(f for f, t in texts.items() if r in t)
+    return out
+
+
+def verify(repo: Path, cfg: dict, change_id: str, base: Optional[str] = None, declare: bool = False,
+           reason: str = "", by: Optional[str] = None, now: Optional[dt.datetime] = None, log=print) -> dict:
+    """Prove a change that was built without the loop. Refuses unless every gate holds, then writes
+    semipilot/verification.json. Gates, in order: the approval still holds; the change is declared interactive (or
+    `declare`, recorded as declared after the build); the tree is clean; there is a diff against the base; the
+    effective risk tier (declared, raised by sensitive paths in the diff) allows interactive delivery; every check
+    ref names an existing test; protect finds nothing in the diff; every configured check passes.
+    What it cannot prove, and the loop does: tests written and locked before the code, red before green, scope per
+    task. The record says what was checked, so a reviewer can tell the two kinds of evidence apart."""
+    from . import guard, risk as risk_mod
+    from .orchestrator import Git, run_checks
+
+    now = now or dt.datetime.now(dt.timezone.utc)
+    c = osm.find(repo, change_id, archived_ok=False)
+    if not c:
+        raise ChangeError(f"no active OpenSpec change '{change_id}'")
+    if not c.uses_semipilot():
+        raise ChangeError(f"'{change_id}' is a plain OpenSpec change (schema {c.schema() or 'spec-driven'}): "
+                          "semiPilot has nothing to verify against")
+    probs = c.approval_problems()
+    if probs:
+        raise ChangeError(probs[0])
+    cp = run_checkpoint(c)
+    if cp and not str(cp.get("run_id", "")).startswith("preflight-"):
+        raise ChangeError(f"'{change_id}' was built by `semipilot run` (stop reason: {cp.get('stop_reason') or 'none'}): "
+                          f"its evidence is the run's report — `semipilot review {change_id}`")
+    mode, declared_reason = c.delivery()
+    tier, _ = c.risk()
+    late = False
+    if mode != "interactive":
+        if not declare:
+            raise ChangeError(f"'{change_id}' declares Delivery: {mode} — build it with `semipilot run {change_id}`. "
+                              "If it was already built in a chat, pass --interactive: the record then says the "
+                              "delivery mode was declared after the build")
+        late = True
+        if tier == "high":
+            raise ChangeError("interactive delivery is not allowed for a high-risk change — roll the work back and "
+                              f"build it with `semipilot run {change_id}`")
+        if tier == "medium" and not reason:
+            raise ChangeError("a medium-risk change built interactively needs --reason \"<why the loop was not worth it>\"")
+    git = Git(repo)
+    sp_rel = c.rel(c.sp_dir) + "/"
+    dirty = [f for f in git.status_paths() if not f.startswith(sp_rel)]
+    if dirty:
+        raise ChangeError("commit your work first — verification is pinned to a commit, and these are uncommitted: "
+                          + ", ".join(dirty[:8]) + (" …" if len(dirty) > 8 else ""))
+    base_branch = _base_branch(repo)
+    base_ref = base or _git(repo, "merge-base", "HEAD", base_branch)
+    if not base_ref:
+        raise ChangeError(f"no merge base with '{base_branch}': pass --base <commit or branch>")
+    base_sha = _git(repo, "rev-parse", base_ref) or base_ref
+    head = git.head()
+    changed = [f for f in git.changed_files(base_sha) if not f.startswith(sp_rel)]
+    if not changed or head == base_sha:
+        raise ChangeError(f"nothing to verify: HEAD has no changes against {base or base_branch} — run it on the "
+                          "branch with the work, before the merge (or pass --base)")
+    code = [f for f in changed if not f.startswith(osm.OPENSPEC_DIR + "/")]
+    assessed = risk_mod.assess({"risk": tier or ""}, cfg, code)
+    if assessed["effective"] == "high":
+        by_paths = f" (raised by {', '.join(assessed['escalated_by'][:5])})" if assessed["escalated_by"] else ""
+        raise ChangeError(f"the change is high risk{by_paths}: interactive delivery is not allowed — build it with "
+                          f"`semipilot run {change_id}`")
+    if assessed["effective"] == "medium" and not (reason or declared_reason):
+        raise ChangeError(f"the change is medium risk (raised by {', '.join(assessed['escalated_by'][:5]) or 'its tier'}): "
+                          "interactive delivery needs a reason — pass --reason \"<why the loop was not worth it>\", or "
+                          f"build it with `semipilot run {change_id}`")
+    regex = cfg["preflight"]["criterion_tag_regex"]
+    refs = [s.ref for s in c.scenarios(regex) if s.ref]
+    tests = ref_tests(repo, cfg, refs)
+    missing = [r for r, fs in tests.items() if not fs]
+    if missing:
+        raise ChangeError("no test names the check ref(s) " + ", ".join(missing) + " — every scenario's check must "
+                          "exist as a test (name the test after the ref)")
+    findings = guard.scan_change(guard.from_config(cfg), changed, git.added_lines(base_sha, exclude=[sp_rel]))
+    if findings:
+        raise ChangeError("protect: " + guard.describe(findings))
+    if not cfg.get("checks"):
+        raise ChangeError("no `checks` configured in .semipilot/config.yaml")
+    files = sorted({f for fs in tests.values() for f in fs if not f.startswith("(check:")})
+    log(f"running {len(cfg['checks'])} check(s) at {head[:8]} …")
+    ok, errors, results = run_checks(cfg, Path(repo), task_tests=files)
+    if not ok:
+        raise ChangeError("a check failed:\n" + errors[-3000:])
+    effective_reason = reason or declared_reason
+    data = {"version": 1, "change": change_id, "mode": "interactive", "declared_after_build": late,
+            "verified_by": by or who(repo), "verified_at": now.isoformat(timespec="seconds"),
+            "branch": git.current_branch(), "base_branch": base_branch, "base_commit": base_sha, "commit": head,
+            "approval_hash": c.content_hash(),
+            "risk": {"declared": tier, "effective": assessed["effective"], "escalated_by": assessed["escalated_by"]},
+            "changed_files": changed, "check_refs": tests, "protect": "clean", "checks": results,
+            "not_proven": ["tests written before the code (red before green)", "tests locked during the work",
+                           "scope per task"]}
+    if effective_reason:
+        data["reason"] = effective_reason
+    c.sp_dir.mkdir(parents=True, exist_ok=True)
+    c.verification_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    data["path"] = c.verification_path
+    return data
+
+
+def verification_problems(repo: Path, c: "osm.Change") -> tuple[list[str], list[str]]:
+    """(problems, warnings) of a change's verification on the current branch. Problems: missing or unreadable; the
+    change was edited after it; the verified commit is not part of this branch. Warning: files the verification
+    covered changed after it (on the base branch that may be someone else's merge, so it does not refuse)."""
+    v = c.verification()
+    if v is None:
+        return [f"no {c.rel(c.verification_path)}"], []
+    if v.get("invalid") or not v.get("commit"):
+        return [f"{c.rel(c.verification_path)} is not a valid verification (`semipilot verify {c.id}`)"], []
+    if v.get("approval_hash") != c.content_hash():
+        return [f"the change was edited after `semipilot verify` — approve it again, then verify again"], []
+    r = subprocess.run(["git", "merge-base", "--is-ancestor", v["commit"], "HEAD"], cwd=repo, capture_output=True)
+    if r.returncode != 0:
+        return [f"the verified commit {v['commit'][:8]} is not part of this branch — merge the work first"], []
+    covered = [f for f in v.get("changed_files") or [] if not f.startswith(osm.OPENSPEC_DIR + "/")]
+    later = _git(repo, "diff", "--name-only", "--relative", v["commit"], "HEAD", "--", *covered).splitlines() if covered else []
+    warn = [f"changed after verification: {', '.join(later[:6])}" + (" …" if len(later) > 6 else "")] if later else []
+    return [], warn
+
+
 # ----------------------------------------------------------------------------- archive
 def run_checkpoint(c: "osm.Change") -> Optional[dict]:
     p = c.sp_dir / "implementation-progress.json"
@@ -93,12 +253,27 @@ def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=prin
         done = osm.archived_dir(repo, change_id)
         raise ChangeError(f"'{change_id}' is already archived ({done.relative_to(repo)})" if done else
                           f"no active OpenSpec change '{change_id}'")
-    if c.uses_semipilot() and not plain:
+    if c.uses_semipilot() and not plain and c.verification() is not None:
+        problems, warnings = verification_problems(repo, c)
+        if problems:
+            raise ChangeError(f"'{change_id}' was built interactively, but its verification does not hold: "
+                              f"{problems[0]}")
+        v = c.verification()
+        here = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+        if v.get("branch") and here == v["branch"] and v["branch"] != v.get("base_branch"):
+            raise ChangeError(f"you are on the work branch {here}: archive after the merge, on the base branch "
+                              f"({v.get('base_branch') or 'main'})")
+        for w in warnings:
+            log(f"warning: {w} — the archive goes ahead; run `semipilot verify` again on a branch if that matters")
+    elif c.uses_semipilot() and not plain:
         cp = run_checkpoint(c)
         if not cp or str(cp.get("run_id", "")).startswith("preflight-"):
-            raise ChangeError(f"'{change_id}' has no semipilot run on this branch ({c.rel(c.sp_dir)}/"
-                              "implementation-progress.json). Merge the run branch first, then archive on the base "
-                              "branch — or pass --plain to archive it without the semipilot steps.")
+            how = (f"it declares Delivery: interactive — run `semipilot verify {change_id}` on the work branch, merge, "
+                   "then archive" if c.interactive() else
+                   f"merge the run branch first, then archive on the base branch (built in a chat instead? "
+                   f"`semipilot verify {change_id} --interactive` on the work branch)")
+            raise ChangeError(f"'{change_id}' has no semipilot run and no verification on this branch: {how} — or "
+                              "pass --plain to archive it without the semipilot steps.")
         if cp.get("stop_reason") != "completed":
             raise ChangeError(f"the semipilot run of '{change_id}' did not complete (stop reason: "
                               f"{cp.get('stop_reason') or 'none'}); finish it, or pass --plain")

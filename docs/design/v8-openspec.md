@@ -119,6 +119,45 @@ coverage, scope, ticking, rollback incl. the neighbouring-tick conflict, resume 
 archive, migrate, evals from changes with the real gate, init) and an integration test against the real OpenSpec CLI
 (skipped when it is not installed; set `SEMIPILOT_OPENSPEC_CLI` to run it). The whole v7 suite still passes.
 
+## Interactive delivery (added 2026-12-03)
+
+**Problem.** `doctor` printed a failing `[!!]` line for every semipilot change with ticked tasks and no run, and there
+was no way to say a change was meant to be built in a chat. `semipilot init` makes `semipilot` the project's default
+schema, so every small change hit it: a permanently red doctor, which teaches people to ignore doctor. The only exit,
+`archive --plain`, threw away the spec half of semiPilot (tags, critic, hash-pinned approval) along with the loop.
+The check also missed a plain apply that never ticked a box.
+
+**Root cause.** "Uses the semipilot schema" was read as "built by the loop". They are two decisions: how the change is
+specified, and how it is delivered.
+
+**Decision.** Make the delivery mode a declared, approved and mechanically checked part of the change:
+
+| Piece | Where | What it holds |
+|---|---|---|
+| `Delivery: loop \| interactive` | `proposal.md` (Risk section) | covered by the approval hash, graded by the critic (check 9); default `loop` |
+| Risk cap | `openspec.delivery_problems`, `spec approve` | interactive at `low`; at `medium` only with a reason; never at `high` |
+| `semipilot verify <id>` | `changes.verify` | approval holds, work committed, diff exists, effective tier (escalated by the diff's paths) not high and medium has a reason, every ref named by a test, protect clean, checks pass → `verification.json` pinned to commit + approval hash, with a `not_proven` list |
+| Late declaration | `verify --interactive` | for a loop change built in a chat; recorded as `declared_after_build: true` |
+| Archive | `changes.archive`, `verification_problems` | accepts a completed run **or** a holding verification (not edited since; commit is an ancestor of HEAD); files changed after verification warn |
+| Doctor / status | `cli.change_attention`, `feature_state` | doctor prints one non-failing summary line; status names the state and the fix |
+| Metrics | `metrics.interactive_row`, `summary` | a row per interactive change; their share of delivered changes |
+| Evals | `evals.from_change` | an interactive change becomes an eval task from `verify`'s base commit |
+| Schema apply instruction | `schema.yaml` | branches on the mode; interactive = test first, never edit the approved files, end with `verify` |
+
+**Rejected alternatives.** An allowlist or `--ignore` flag on doctor, or downgrading the line to info: each silences
+the signal without recording a decision a person made. A `--interactive` flag on `spec approve`: it would sit outside
+the hashed files and outside the critic's view.
+
+**What verify cannot prove**, and says so in the record: tests written before the code, tests locked during the work,
+scope per task. That is the honest price of interactive delivery and why it is capped by risk.
+
+**Limits.** A plain apply that never ticks a box still leaves no trace until `archive`. The act of building
+interactively is a chat protocol; `verify` is the mechanical gate after it. `semipilot mr` builds from a run's report,
+so interactive changes open their merge request by hand.
+
+Tests: `tests/test_interactive.py` (17 tests: parsing, risk cap, verify refusals and evidence, late declaration,
+escalation, archive accept/refuse/warn, status, doctor, CLI, metrics).
+
 ## Next
 
 1. Run the ship criterion: the same eval tasks through v7 and v8. If v8 is worse, the scenario format is losing

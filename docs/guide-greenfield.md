@@ -356,8 +356,9 @@ git checkout main && git pull        # if you merged on the forge
 semipilot archive add-books
 ```
 
-1. It refuses unless the change has a **completed** semiPilot run on this branch (unverified work never becomes part
-   of the specs this way; `--plain` overrides).
+1. It refuses unless the change has a **completed** semiPilot run on this branch — or, for a change built with
+   `Delivery: interactive`, a holding `semipilot verify` record (unverified work never becomes part of the specs this
+   way; `--plain` overrides).
 2. It runs `openspec archive add-books`: the deltas merge into `openspec/specs/books/spec.md` (check tags included),
    and the change moves to `openspec/changes/archive/<date>-add-books/` — with its `semipilot/` folder, so the
    decisions and the evidence stay next to the specs they delivered.

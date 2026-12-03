@@ -276,7 +276,7 @@ def test_status_shows_change_stages(hsc, capsys):
 
 # ---------------------------------------------------------------- archive
 def test_archive_refuses_without_a_completed_run(hsc):
-    with pytest.raises(changes.ChangeError, match="no semipilot run on this branch"):
+    with pytest.raises(changes.ChangeError, match="no semipilot run and no verification on this branch"):
         changes.archive(hsc.repo, hsc.cfg, FEATURE)
 
 

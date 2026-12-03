@@ -80,6 +80,11 @@ Then, per change:
    the spec changes, the packet and the checks' output as proof.
 6. **Archive** — after the merge, on the base branch: `semipilot archive <id>`.
 
+Small, low-risk change? Add `Delivery: interactive` to the proposal's Risk section: steps 1–2 stay, you build it in
+the chat with `/openspec-apply-change <id>`, prove it with `semipilot verify <id>` (every check ref has a test, the
+checks pass, protect is clean), merge and archive. Never for high risk; medium needs a reason
+([details](docs/openspec.md#interactive-delivery)).
+
 Step-by-step, first time through: **[greenfield project](docs/guide-greenfield.md)** ·
 **[existing (brownfield) project](docs/guide-brownfield.md)**. How the integration works:
 **[docs/openspec.md](docs/openspec.md)**.
@@ -87,7 +92,7 @@ Step-by-step, first time through: **[greenfield project](docs/guide-greenfield.m
 | Step | Where |
 |---|---|
 | `/openspec-propose`, `/semipilot-spec-critic`, `/semipilot-scribe` | your agent's chat |
-| `spec`, `preflight`, `status`, `review`, `rollback`, `intake`, `mr`, `archive`, `metrics`, `hooks` | chat or terminal |
+| `spec`, `preflight`, `status`, `review`, `rollback`, `intake`, `mr`, `verify`, `archive`, `metrics`, `hooks` | chat or terminal |
 | `run`, `resume`, `approve`, `replan`, `chore`, `eval` | **a plain terminal tab** — they run for a long time and start their own agents |
 
 No pip on the machine? Download the branch as a ZIP, unzip, and run `bin/semipilot` (or `bin\semipilot.cmd`) —
@@ -178,7 +183,9 @@ Verified by the orchestrator after every agent call, or built into the command l
 - **The OpenSpec adapter parses OpenSpec's files.** It was verified against OpenSpec 2.2 (`doctor` warns outside
   the tested range). OpenSpec's `apply`-requires-approval is a file-existence check: plain `/openspec-apply-change`
   or a plain `openspec archive` can still go around semiPilot — `semipilot archive` refuses unverified changes and
-  `doctor` flags them, but only if people use them ([openspec.md](docs/openspec.md#guarding-against-plain-apply)).
+  `semipilot status` names them, but only if people use them. Changes meant to be built in a chat say
+  `Delivery: interactive` and are proven with `semipilot verify` instead: lighter evidence than a run (no
+  red-before-green, no per-task scope), stated as such in the record ([openspec.md](docs/openspec.md#guarding-against-plain-apply)).
 - **Go and `make`-based projects** run the whole test set for every task (no per-file scoping) — slower, still works.
 
 ## Repository layout

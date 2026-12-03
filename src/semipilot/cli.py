@@ -6,6 +6,8 @@
     semipilot preflight <id>       checks + the planner's questions, without starting the run
     semipilot run <id>             PilotInLoop: build an approved OpenSpec change on a new branch made from the
                                    branch you are on (replaces /openspec-apply-change; asks its questions first)
+    semipilot verify <id>          prove a change built interactively (`Delivery: interactive`): check refs have
+                                   tests, the checks pass, protect is clean — writes semipilot/verification.json
     semipilot archive <id>         after the merge: `openspec archive` + an eval task from the change
     semipilot migrate <feature>    turn a v7 requirements.md feature into an OpenSpec change (deprecated flow)
     semipilot status               where every feature stands
@@ -33,6 +35,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Optional
 
 from ._yaml import yaml
 
@@ -179,17 +182,20 @@ def cmd_doctor(a) -> int:
         ps = osm.project_schema(repo)
         info(f"OpenSpec default schema: {ps or 'spec-driven'}" + ("" if ps == osm.SCHEMA_NAME else
              " — changes opt in one by one (`schema: semipilot` in their .openspec.yaml)"))
-        lay_ = Layout(repo)
-        for cid in osm.list_active(repo):
-            ch = osm.find(repo, cid, archived_ok=False)
-            if ch and ch.uses_semipilot() and any(it.done for it in ch.task_items()) and not lay_.progress(cid).exists():
-                check(f"change {cid}: tasks.md has ticked boxes but no semipilot run", False,
-                      "built with plain /openspec-apply-change? `semipilot archive` will refuse it without --plain")
+        # The state of single changes is not a setup problem: one summary line, the detail is in `semipilot status`.
+        attention = [cid for cid in osm.list_active(repo) if change_attention(Layout(repo), cid)]
+        if attention:
+            info(f"{len(attention)} change(s) need attention ({', '.join(attention[:5])}"
+                 f"{' …' if len(attention) > 5 else ''}) → `semipilot status`")
+        unproven = []
         for cid, d in osm.list_archived(repo):
             ch = osm.Change(repo, cid, d)
-            cp = d / "semipilot" / "implementation-progress.json"
-            if ch.uses_semipilot() and (d / "semipilot" / "approval.json").exists() and not cp.exists():
-                info(f"archived change {d.name}: semipilot schema, no semipilot run (archived with --plain or plain `openspec archive`)")
+            if ch.uses_semipilot() and ch.approval_path.exists() and not (ch.sp_dir / "implementation-progress.json").exists() \
+                    and not ch.verification_path.exists():
+                unproven.append(d.name)
+        if unproven:
+            info(f"{len(unproven)} archived change(s) with neither a run nor a verification (archived with --plain or "
+                 f"plain `openspec archive`): {', '.join(unproven[:5])}{' …' if len(unproven) > 5 else ''}")
     else:
         info("OpenSpec not set up — since 0.5 features are OpenSpec changes: `openspec init`, then `semipilot init`")
     if lay.list_v7_features():
@@ -304,6 +310,22 @@ def cmd_doctor(a) -> int:
     return 0 if ok else 1
 
 
+def change_attention(lay: Layout, cid: str) -> Optional[str]:
+    """Why an active semipilot change needs a person (None = it doesn't): work that shows up without its evidence."""
+    from . import openspec as osm
+    ch = osm.find(lay.repo, cid, archived_ok=False)
+    if not ch or not ch.uses_semipilot() or lay.progress(cid).exists():
+        return None
+    ver = ch.verification()
+    if ver is not None:
+        if ver.get("invalid") or ver.get("approval_hash") != ch.content_hash():
+            return "edited after verification"
+        return None
+    if any(it.done for it in ch.task_items()) and not ch.interactive():
+        return "tasks ticked without a run or a verification"
+    return None
+
+
 def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
     """(stage, hint) for `status`."""
     if lay.report(slug).exists() and lay.progress(slug).exists():
@@ -344,6 +366,19 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
             return "change drafted, not approved", f"/semipilot-spec-critic {slug} in your agent's chat, then `approve`"
         if ch.approval_problems():
             return "changed after approval", f"/semipilot-spec-critic {slug} again, then `approve`"
+        ver = ch.verification()
+        if ver is not None:
+            if ver.get("invalid") or ver.get("approval_hash") != ch.content_hash():
+                return "edited after verification", f"approve again, then `semipilot verify {slug}`"
+            late = " (declared after the build)" if ver.get("declared_after_build") else ""
+            return f"built interactively, verified{late}", f"merge, then `semipilot archive {slug}` on the base branch"
+        ticked = any(it.done for it in ch.task_items())
+        if ch.interactive():
+            return ("approved for interactive delivery" + (", tasks ticked" if ticked else ""),
+                    f"build it in your agent's chat, commit, then `semipilot verify {slug}`")
+        if ticked:
+            return ("tasks ticked without a run or a verification",
+                    f"built in a chat? `semipilot verify {slug} --interactive` — else `semipilot run {slug}`")
         return "change approved", f"semipilot preflight {slug}  /  semipilot run {slug}"
     if lay.requirements(slug).exists():
         fm = parse_frontmatter(lay.requirements(slug).read_text(encoding="utf-8"))
@@ -604,6 +639,31 @@ def cmd_spec(a) -> int:
     ok, msg = approval_status(repo, a.change)
     say(f"{a.change}: {msg}")
     return 0 if ok else 1
+
+
+def cmd_verify(a) -> int:
+    from .changes import ChangeError, verify
+
+    repo = find_repo(a.repo)
+    cfg = load_config(repo)
+    try:
+        v = verify(repo, cfg, a.change, base=a.base, declare=a.interactive, reason=a.reason or "", log=say)
+    except ChangeError as e:
+        say(f"\nNot verified: {e}")
+        return 1
+    refs = v["check_refs"]
+    say(f"verified {a.change} at {v['commit'][:8]} against {v['base_branch']} ({v['base_commit'][:8]}): "
+        f"{len(refs)} check ref(s) with tests, {len(v['checks'])} check(s) passed, protect clean, "
+        f"risk {v['risk']['effective']}")
+    if v["declared_after_build"]:
+        say("  recorded as interactive, declared after the build")
+    say(f"  not proven (the loop would): {'; '.join(v['not_proven'])}")
+    rel = _rel(v["path"], repo)
+    say()
+    say("Commit it with the work, merge, then archive on the base branch:")
+    say(f"  git add {rel} && git commit -m \"chore({a.change}): verification\"")
+    say(f"  … merge …  then  semipilot archive {a.change}")
+    return 0
 
 
 def cmd_archive(a) -> int:
@@ -912,10 +972,27 @@ def main(argv=None) -> int:
     p.add_argument("--note", help="a line to keep with the approval")
     p.set_defaults(fn=cmd_spec)
 
+    p = sub.add_parser("verify", help="prove a change built interactively: tests per check ref, checks, protect, risk",
+                       description="For a change whose proposal says `Delivery: interactive` (or, with --interactive, "
+                                   "one built in a chat although it said loop). Run it on the work branch with the "
+                                   "work committed. Refuses unless the approval still holds, the effective risk tier "
+                                   "(declared, raised by sensitive paths in the diff) is not high, every scenario's "
+                                   "check ref names a test, protect finds nothing in the diff and every configured "
+                                   "check passes; then writes openspec/changes/<id>/semipilot/verification.json, "
+                                   "pinned to the commit and the approval hash. `semipilot archive` accepts it in place "
+                                   "of a completed run.")
+    p.add_argument("change")
+    p.add_argument("--base", help="commit or branch to diff against (default: the merge base with the default branch)")
+    p.add_argument("--interactive", action="store_true",
+                   help="the change says Delivery: loop but was built in a chat: verify it anyway, recorded as "
+                        "declared after the build")
+    p.add_argument("--reason", help="why the loop was not worth it (required with --interactive on a medium-risk change)")
+    p.set_defaults(fn=cmd_verify)
+
     p = sub.add_parser("archive", help="after the merge: `openspec archive <id>` and an eval task from the change",
                        description="Run on the base branch after the run branch is merged. Refuses a semipilot change "
-                                   "without a completed run (unverified work must not become part of the specs) unless "
-                                   "--plain; runs `openspec archive` (the deltas merge into openspec/specs/), then "
+                                   "without a completed run or a holding `semipilot verify` record (unverified work "
+                                   "must not become part of the specs) unless --plain; runs `openspec archive` (the deltas merge into openspec/specs/), then "
                                    "makes harness-evals/<id>/ from the archived change (one agent call for the hidden "
                                    "test unless --no-hidden-test).")
     p.add_argument("change")

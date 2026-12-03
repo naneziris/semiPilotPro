@@ -6,13 +6,15 @@ only reads it, adds files under the change's `semipilot/` subfolder, and ticks `
 
     openspec/changes/<id>/
       .openspec.yaml              OpenSpec's own metadata (schema: semipilot)
-      proposal.md                 Why / What Changes / Capabilities / Impact / ## Risk (+ optional `Tags:` line)
+      proposal.md                 Why / What Changes / Capabilities / Impact / ## Risk (+ optional `Delivery:`,
+                                  `Tags:` and `Type:` lines)
       specs/<capability>/spec.md  deltas: `### Requirement:` blocks, `#### Scenario: <name> [check: <ref>]`
       design.md                   how (optional)
       tasks.md                    `- [ ] 1.1 ...` checklist, ticked by the loop as tasks are verified
       issue.md                    optional: `semipilot intake` output, source material for the proposal
       semipilot/                  everything semiPilot adds (archived with the change):
         approval.json             written on the human's `approve` by `semipilot spec approve` (content-hash pinned)
+        verification.json         `semipilot verify`: the evidence of a change built interactively (no loop run)
         open-questions.md  implementation-plan.md  decisions.md  rejection-log.md  report.md
         implementation-progress.json  plan.json
 
@@ -40,6 +42,10 @@ ARCHIVE = "archive"
 SP_SUBDIR = "semipilot"
 SCHEMA_NAME = "semipilot"
 APPROVAL_FILE = "approval.json"
+VERIFICATION_FILE = "verification.json"
+# How a change is built: `loop` = `semipilot run` (the default); `interactive` = in an agent chat (or by hand), then
+# proven with `semipilot verify`. Declared with a `Delivery:` line in proposal.md, so it is covered by the approval.
+DELIVERY_MODES = ("loop", "interactive")
 # The OpenSpec releases this semiPilot was tested with (`doctor` warns outside it): [min, max).
 TESTED_MIN, TESTED_MAX = (2, 0, 0), (3, 0, 0)
 DEFAULT_TAG_REGEX = r"\[check:\s*(?P<ref>[^\]]+)\]"
@@ -224,6 +230,9 @@ class Change:
     def risk(self) -> tuple[Optional[str], str]:
         """(`low` | `medium` | `high` | the raw word, the sentence after it) from `## Risk`; (None, '') when absent."""
         body = self._section(self.proposal, "Risk")
+        # the optional one-line fields (`Delivery:`, `Tags:`, `Type:`) may sit in this section; they are not the note
+        body = "\n".join(l for l in body.splitlines()
+                         if not re.match(r"^\s*[-*]?\s*\**(Delivery|Tags|Type)\**\s*:", l, re.IGNORECASE)).strip()
         if not body:
             return None, ""
         first = body.strip().splitlines()[0].strip().lstrip("-* ").replace("**", "")
@@ -252,6 +261,18 @@ class Change:
         if over and over[0].startswith("+"):
             return list(dict.fromkeys(derived + [over[0][1:]] + over[1:]))
         return list(dict.fromkeys(over))
+
+    def delivery(self) -> tuple[str, str]:
+        """(mode, reason) from the proposal's `Delivery:` line — `Delivery: interactive — a one-line copy fix`.
+        ("loop", "") when absent. The mode is returned lower-cased as written, so a typo is reported, not defaulted."""
+        m = re.search(r"^\s*[-*]?\s*\**Delivery\**\s*:\s*`?([A-Za-z]+)`?\s*(?:[—–:\-]+\s*)?(.*)$", self.proposal,
+                      re.MULTILINE | re.IGNORECASE)
+        if not m:
+            return "loop", ""
+        return m.group(1).lower(), m.group(2).strip()
+
+    def interactive(self) -> bool:
+        return self.delivery()[0] == "interactive"
 
     def kind(self) -> str:
         """Conventional-commit type for the run branch and commits: a `Type:` line in the proposal, else feat."""
@@ -402,8 +423,12 @@ class Change:
     def write_approval(self, by: str, risk: Optional[str], verdict: str = "APPROVED", note: str = "",
                        now: Optional[dt.datetime] = None) -> Path:
         now = now or dt.datetime.now(dt.timezone.utc)
+        mode, reason = self.delivery()
         data = {"version": 1, "change": self.id, "approved_by": by, "approved_at": now.isoformat(timespec="seconds"),
-                "risk": risk, "critic_verdict": verdict, "hash": self.content_hash(), "files": self.file_hashes()}
+                "risk": risk, "delivery": mode, "critic_verdict": verdict, "hash": self.content_hash(),
+                "files": self.file_hashes()}
+        if reason:
+            data["delivery_reason"] = reason
         if note:
             data["note"] = note
         self.sp_dir.mkdir(parents=True, exist_ok=True)
@@ -423,6 +448,19 @@ class Change:
         changed = sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
         return [f"changed after approval: {', '.join(changed) or '(files differ)'} — an edit after approval needs a "
                 f"new approval (`/semipilot-spec-critic {self.id}`, then `approve`)"]
+
+    # ------------------------------------------------------------------ interactive delivery
+    @property
+    def verification_path(self) -> Path:
+        return self.sp_dir / VERIFICATION_FILE
+
+    def verification(self) -> Optional[dict]:
+        if not self.verification_path.exists():
+            return None
+        try:
+            return json.loads(self.verification_path.read_text(encoding="utf-8"))
+        except ValueError:
+            return {"invalid": True}
 
     # ------------------------------------------------------------------ for the loop
     def requirements_text(self, tag_regex: str = DEFAULT_TAG_REGEX) -> str:
@@ -559,7 +597,25 @@ def static_problems(change: "Change", tag_regex: str = DEFAULT_TAG_REGEX) -> lis
         out.append(f"## Risk: {tier!r} is not one of {', '.join(TIERS)}")
     elif not note:
         out.append("## Risk names a tier but not what the tests would not catch")
+    out += delivery_problems(change)
     return out
+
+
+def delivery_problems(change: "Change") -> list[str]:
+    """The `Delivery:` line against the risk tier: `interactive` is allowed for `low`, for `medium` only with a
+    reason, never for `high` (the loop's guarantees are what a high-risk change needs)."""
+    mode, reason = change.delivery()
+    if mode not in DELIVERY_MODES:
+        return [f"Delivery: {mode!r} is not one of {', '.join(DELIVERY_MODES)}"]
+    if mode != "interactive":
+        return []
+    tier, _ = change.risk()
+    if tier == "high":
+        return ["Delivery: interactive is not allowed for a high-risk change — build it with `semipilot run`"]
+    if tier == "medium" and not reason:
+        return ["Delivery: interactive on a medium-risk change needs a reason on the same line "
+                "(`Delivery: interactive — <why the loop is not worth it here>`)"]
+    return []
 
 
 def size_notes(change: "Change") -> list[str]:

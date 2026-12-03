@@ -12,8 +12,9 @@ with a `SKILL.md` (YAML frontmatter + instructions) and supporting `references/`
 | [`semipilot-knowledge`](../skills/semipilot-knowledge/) | bootstrap and maintain the knowledge layer; impact analysis; AGENTS.md | `/semipilot-knowledge bootstrap` |
 | [`semipilot-refine`](../skills/semipilot-refine/) — **deprecated** | the v7 front end (`requirements.md`); replaced by `/openspec-propose` with the `semipilot` schema; removed in 0.6 | `/semipilot-refine <idea>` |
 
-To write a change, use OpenSpec's `/openspec-propose` (installed by `openspec init`). Do not use
-`/openspec-apply-change` on a semipilot change — `semipilot run` replaces it.
+To write a change, use OpenSpec's `/openspec-propose` (installed by `openspec init`). Use `/openspec-apply-change`
+on a semipilot change only when its proposal says `Delivery: interactive` (then prove it with `semipilot verify`);
+otherwise `semipilot run` replaces it.
 
 Every skill also triggers on its description, so "is this change ready?" or "update the cards for this change"
 works without the slash command.

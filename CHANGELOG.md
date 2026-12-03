@@ -31,15 +31,26 @@ Background, assessment and the Phase-0 spike: [docs/design/v8-openspec.md](docs/
   task ticks its items in its own commit; `rollback` unticks them (and resolves `tasks.md` revert conflicts).
 - **Agents cannot change the change**: any edit under `openspec/` by an implementer is a scope violation.
 - **Evidence per scenario** in the review packet; a **Spec changes** section in the MR description.
-- **`semipilot archive <id>`** — after the merge: refuses a semipilot change without a completed run (or on the run
-  branch) unless `--plain`, runs `openspec archive`, makes an eval task from the archived change.
+- **Interactive delivery** — a `Delivery: loop | interactive` line in the proposal (default `loop`), covered by the
+  approval hash. `interactive` is allowed at `low`, at `medium` only with a reason, never at `high` (refused by
+  `semipilot spec approve`); the critic grades it and the schema's apply instruction builds such a change in the chat,
+  tests named after the check refs first. **`semipilot verify <id>`** then proves it: the approval holds, the work is
+  committed, the effective risk tier (raised by sensitive paths in the diff) is not high (medium needs a reason),
+  every check ref is named by a test, protect finds nothing, every check passes. It writes
+  `semipilot/verification.json` pinned to the commit and the approval hash, with what it could not prove (red before
+  green, locked tests, scope per task). `--interactive` verifies a change declared `loop` but built in a chat,
+  recorded as `declared_after_build`. ([docs/openspec.md](docs/openspec.md#interactive-delivery))
+- **`semipilot archive <id>`** — after the merge: refuses a semipilot change without a completed run or a holding
+  verification (or on the run / work branch) unless `--plain`, runs `openspec archive`, makes an eval task from the
+  archived change (for an interactive change from `verify`'s base commit).
 - **`semipilot eval --from-change <id>`** — an eval task from an archived change: the change as input, the run's base
   commit as `source.ref`, the answered questions, and a hidden acceptance test written by an independent agent
   (`evals.hidden_test.model` / `.harness`) and kept only if it passes on the merged code and fails on the base commit
   (otherwise `status: draft`, listed by `eval --list`).
 - **`semipilot migrate <feature>`** — a v7 `requirements.md` feature → an OpenSpec change (a draft to approve again).
 - `doctor`: OpenSpec CLI and version (warns outside the tested range >=2.0 <3.0), the schema, the default schema,
-  active changes with ticked tasks but no run, archived semipilot changes without a run, v7 features left.
+  one line counting active changes that need attention (it never fails on a change's state — the detail is in
+  `semipilot status`), archived semipilot changes with neither a run nor a verification, v7 features left.
 - Config: `openspec:` (command, validate, strict, require_tasks_coverage, eval_on_archive), `evals.hidden_test`.
 - Docs: step-by-step guides for the first run in a [greenfield](docs/guide-greenfield.md) and a
   [brownfield](docs/guide-brownfield.md) project; [docs/openspec.md](docs/openspec.md).
@@ -51,7 +62,10 @@ Background, assessment and the Phase-0 spike: [docs/design/v8-openspec.md](docs/
   edits the change. `/semipilot-run` and `/semipilot-scribe` take change ids. The `AGENTS.md` template and the
   knowledge skill state the division of labour: specs describe behaviour, cards describe structure.
 - Knowledge-layer tags for a change are its spec domains (last path segment), overridden or extended by `Tags:`.
-- `semipilot status` and `metrics` include OpenSpec changes (metrics also archived ones).
+- `semipilot status` and `metrics` include OpenSpec changes (metrics also archived ones). `status` names interactive
+  states (`approved for interactive delivery`, `built interactively, verified`, `edited after verification`) and loop
+  changes with ticked tasks but no evidence, with the fix; `metrics` gives interactive changes a row and reports their
+  share of delivered changes.
 - Eval results record each variant's harness and models and a cost normalised to dollars.
 - Private mode also keeps `openspec/changes/*/semipilot/` and `openspec/schemas/semipilot/` local.
 
