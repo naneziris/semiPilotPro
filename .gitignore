@@ -1,2 +1,7 @@
+*.egg-info/
 .DS_Store
 .claude/
+.pytest_cache/
+__pycache__/
+build/
+dist/

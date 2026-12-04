@@ -1,0 +1,338 @@
+# Changelog
+
+All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
+[docs/upgrading.md](docs/upgrading.md)). Branches: `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.5.0] — 2026-12-01
+
+semiPilot becomes an add-on to [OpenSpec](https://github.com/Fission-AI/OpenSpec). OpenSpec decides what "done"
+means — proposal, behaviour specs, design, tasks, the lasting specs; semiPilot proves it was reached. It replaces one
+OpenSpec step (apply) with `semipilot run <change-id>` and adds gates around it; the v7 back end is unchanged.
+Background, assessment and the Phase-0 spike: [docs/design/v8-openspec.md](docs/design/v8-openspec.md).
+
+### Added
+- **OpenSpec changes as features** — `openspec/changes/<id>/` is read by a new adapter (`openspec.py`) into the same
+  in-memory spec the loop has always used; every gate and guarantee applies unchanged. semiPilot's files for a change
+  live in its `semipilot/` subfolder and are archived with it ([docs/openspec.md](docs/openspec.md)).
+- **The `semipilot` OpenSpec schema** (`src/semipilot/openspec_schema/`, a fork of OpenSpec 2.2's `spec-driven`,
+  MIT): a `[check: <test>]` tag on every scenario heading, `## Risk` in the proposal (plus optional `Tags:` and
+  `Type:` lines), sizing rules, and an `approval` artifact that OpenSpec's apply requires. `semipilot init` installs
+  it and sets it as the default (`--per-change` keeps OpenSpec's default).
+- **`semipilot spec approve <id>` / `spec status <id>`** — the approval gate: refuses untagged scenarios, duplicate
+  refs, a missing risk tier or a failing `openspec validate`, then writes `semipilot/approval.json` pinned to a
+  content hash of the proposal, deltas, design and tasks (checkboxes excluded). Run by `/semipilot-spec-critic` on
+  your `approve`.
+- **Preflight for changes**: the schema, `openspec validate`, a unique check tag on every scenario, the approval hash
+  (naming the files that changed), the risk tier. `resume`, plan `approve` and `mr` re-check the approval on the run
+  branch, so a change edited during a run needs a new approval.
+- **`tasks.md` progress**: plan tasks carry `covers` (tasks.md item ids). A plan leaving an open item uncovered,
+  covering an unknown item, or planning to change anything under `openspec/` is rejected mechanically. A verified
+  task ticks its items in its own commit; `rollback` unticks them (and resolves `tasks.md` revert conflicts).
+- **Agents cannot change the change**: any edit under `openspec/` by an implementer is a scope violation.
+- **Evidence per scenario** in the review packet; a **Spec changes** section in the MR description.
+- **Interactive delivery** — a `Delivery: loop | interactive` line in the proposal (default `loop`), covered by the
+  approval hash. `interactive` is allowed at `low`, at `medium` only with a reason, never at `high` (refused by
+  `semipilot spec approve`); the critic grades it and the schema's apply instruction builds such a change in the chat,
+  tests named after the check refs first. **`semipilot verify <id>`** then proves it: the approval holds, the work is
+  committed, the effective risk tier (raised by sensitive paths in the diff) is not high (medium needs a reason),
+  every check ref is named by a test, protect finds nothing, every check passes. It writes
+  `semipilot/verification.json` pinned to the commit and the approval hash, with what it could not prove (red before
+  green, locked tests, scope per task). `--interactive` verifies a change declared `loop` but built in a chat,
+  recorded as `declared_after_build`. ([docs/openspec.md](docs/openspec.md#interactive-delivery))
+- **`semipilot archive <id>`** — after the merge: refuses a semipilot change without a completed run or a holding
+  verification (or on the run / work branch) unless `--plain`, runs `openspec archive`, makes an eval task from the
+  archived change (for an interactive change from `verify`'s base commit).
+- **`semipilot eval --from-change <id>`** — an eval task from an archived change: the change as input, the run's base
+  commit as `source.ref`, the answered questions, and a hidden acceptance test written by an independent agent
+  (`evals.hidden_test.model` / `.harness`) and kept only if it passes on the merged code and fails on the base commit
+  (otherwise `status: draft`, listed by `eval --list`).
+- **`semipilot migrate <feature>`** — a v7 `requirements.md` feature → an OpenSpec change (a draft to approve again).
+- `doctor`: OpenSpec CLI and version (warns outside the tested range >=2.0 <3.0), the schema, the default schema,
+  one line counting active changes that need attention (it never fails on a change's state — the detail is in
+  `semipilot status`), archived semipilot changes with neither a run nor a verification, v7 features left.
+- Config: `openspec:` (command, validate, strict, require_tasks_coverage, eval_on_archive), `evals.hidden_test`.
+- Docs: step-by-step guides for the first run in a [greenfield](docs/guide-greenfield.md) and a
+  [brownfield](docs/guide-brownfield.md) project; [docs/openspec.md](docs/openspec.md).
+
+### Changed
+- `semipilot intake` in an OpenSpec project creates `openspec/changes/<slug>/` (a real change folder, so
+  `/openspec-propose` can continue it) with `issue.md`.
+- `/semipilot-spec-critic` reviews change folders and records approval through `semipilot spec approve`; it never
+  edits the change. `/semipilot-run` and `/semipilot-scribe` take change ids. The `AGENTS.md` template and the
+  knowledge skill state the division of labour: specs describe behaviour, cards describe structure.
+- Knowledge-layer tags for a change are its spec domains (last path segment), overridden or extended by `Tags:`.
+- `semipilot status` and `metrics` include OpenSpec changes (metrics also archived ones). `status` names interactive
+  states (`approved for interactive delivery`, `built interactively, verified`, `edited after verification`) and loop
+  changes with ticked tasks but no evidence, with the fix; `metrics` gives interactive changes a row and reports their
+  share of delivered changes.
+- Eval results record each variant's harness and models and a cost normalised to dollars.
+- Private mode also keeps `openspec/changes/*/semipilot/` and `openspec/schemas/semipilot/` local.
+
+### Deprecated
+- The v7 front end: `/semipilot-refine`, `.semipilot/features/<slug>/requirements.md`. Still run by 0.5 (with a
+  note); removed in 0.6.
+
+## [0.4.0] — 2026-11-25
+
+Rules that hold, proof that it is done, and a way to measure the setup itself. 0.3 decided where the human looks;
+0.4 makes the few rules that must never break into mechanisms instead of instructions, puts the check output into
+every merge request, and adds harness evals so a change to the setup can be shown to help before it merges.
+Background: [docs/design/v7-playbook-assessment.md](docs/design/v7-playbook-assessment.md).
+
+### Added
+- **`protect:`** — one place for the rules that must hold whichever agent works ([docs/protect.md](docs/protect.md)):
+  `paths` no agent may read or change (default: `.env*`, keys, `secrets/`), `commands` no agent may run (default:
+  forge CLIs, deploy CLIs, remote Supabase commands) and `diff_patterns` that must never be added (default:
+  private keys and common API-key formats; each pattern may be limited with `paths` / `exclude`).
+  - **Deny rules on every loop call**, generated from it: Claude Code `Read`/`Edit`/`Bash` rules, Copilot CLI
+    `shell(...)` rules.
+  - **The change scan** after every agent call of the loop (test-writer, implementer, test-fixer) and of
+    `semipilot chore`: a changed protected file or a matching added line stops the run with the new stop reason
+    **`protected_change`** before anything is committed (a chore fails). The attempt is discarded and does not count;
+    `resume` continues.
+  - **Every block says why and the way forward**, and never shows the matched value (only where it is and its first
+    four characters).
+- **`semipilot hooks`** — Claude Code hooks for your own sessions: `.claude/hooks/semipilot_guard.py` (standard
+  library only, a copy of `guard.py`), its rules, and entries merged into `.claude/settings.json`
+  (`settings.local.json` in private mode): a `PreToolUse` block for protected paths and commands (also behind
+  `npx`, `sudo`, `&&` …), for reading them through the shell and for `git push` to `guardrails.protected_branches`;
+  a `PostToolUse` hook running `hooks.after_edit` (formatter / linter, `{file}`); and matching `permissions.deny`
+  rules. `--check`, `--remove`. `semipilot init --harness claude` installs them (`--no-hooks` skips).
+- **Check output in the merge request** — every check's command and the end of its output (passed or failed) is
+  kept in the checkpoint, redacted by `protect.diff_patterns`, and `semipilot mr` pastes it into the description
+  from the final full suite (`forge.check_output_lines`, default 25). A branch with no recorded output says it is
+  not verified.
+- **`semipilot metrics`** — one line per feature from the checkpoints: first pass, rework, drift from the plan,
+  plan → MR time, rejections by critics / by you / blocked tasks, reviewer verdict, cost. `--write` regenerates
+  `.semipilot/metrics.md`; `--json`. ([docs/metrics.md](docs/metrics.md))
+- **`semipilot eval`** — harness evals ([docs/evals.md](docs/evals.md)): past tasks in `harness-evals/<task>/`
+  (code before the work, approved requirements, acceptance commands, hidden tests) run N times per variant, each in
+  a fresh copy with `semipilot run --no-questions`. Pass rate per task and overall, cost and minutes per trial, a
+  noise margin for every comparison; variants (`harness-evals/variants/<name>/`: config overlay and files) compare
+  setups, e.g. with and without the knowledge layer. `--baseline latest --gate`, `--max-drop`, `--fail-below` exit 2;
+  `--new`, `--list`, `--keep`.
+- Refused tool calls (Claude Code's `permission_denials`) are counted per role in the checkpoint (`denials`) and the
+  report's warnings.
+- `doctor` shows the `protect` rule counts (and refuses an invalid regex) and whether the hooks are current.
+
+### Changed
+- Every loop call's deny-list now also carries the `protect` rules. Inside the loop, the agents can no longer run
+  `gh`, `glab`, `vercel`, `netlify deploy`, `fly deploy`, `firebase deploy` or the remote Supabase commands; nor
+  read or edit `.env*`, key files or `secrets/` on Claude Code.
+- Check results in `implementation-progress.json` carry `cmd`, `at` and `output` (the end of the output).
+- The checkpoint has four more fields (`plan_accepted_at`, `replans`, `denials`, `protect`); older checkpoints load.
+- Skills 0.4.0: `semipilot-run` knows the `protected_change` stop and the check output in the request.
+
+### Deliberately not changed
+- **No new artifact names, no committed `plan.md`, no "git state is the pipeline state".** The playbook's
+  `intent.md`/`spec.md`/`plan.md`/`review.md` map onto `requirements.md`, `implementation-plan.md` and `report.md`;
+  `plan.json` stays outside the repository so the implementer cannot read it; the checkpoint keeps what git cannot
+  (budgets, cost, the approved plan's hash).
+- **No `verifier` agent.** The orchestrator runs the checks itself after every task and again as a full suite;
+  an agent saying it ran them would be weaker evidence, not stronger.
+- **Refiner and spec-critic stay two skills**, and plan approval stays tied to the risk tier.
+- **No parallel runs or worktrees.** Unchanged from 0.3: review bandwidth is the limit.
+
+## [0.3.0] — 2026-11-12
+
+Where the human is. 0.2 had one level of autonomy for every feature and handed over a whole branch to review at
+the end. 0.3 makes autonomy a property of the feature, prepares the review, measures what a run costs, and adds a
+second, much smaller loop for work that can be verified without a person. Background:
+[docs/design/v6-loops-and-factories.md](docs/design/v6-loops-and-factories.md).
+
+### Added
+- **Risk tiers** — `risk: low | medium | high` in the requirements' frontmatter (`semipilot-refine` proposes it,
+  Gate 1 checks it). `medium` stops the run once after the critics accept the plan (`plan_approval`); `high` also
+  stops after every finished task (`task_review`). The plan's paths raise the tier (`autonomy.escalate`; by default
+  auth, billing, payments, migrations, SQL and CI workflows mean at least `medium`) and never lower it.
+  `autonomy.tiers` sets what each tier adds; `autonomy.require_risk` refuses requirements without a tier.
+- **`semipilot approve [feature]`** — records your approval of the plan (with the plan's hash; a changed plan needs
+  approval again) and continues. **`semipilot replan <feature> -m "<text>"`** — sends the plan back with your words,
+  which the planner gets above the critics'; the new plan stops for approval again.
+- **Red check** — right after the tests are locked, each task's tests run with no implementation and must fail. A
+  task whose tests already pass is flagged in the report (`tests.red_check: warn | halt | off`). The same step flags
+  an acceptance ref that no locked test names.
+- **Reviewer agent** — one read-only call after the last task grades the diff against a rubric (spec fidelity, test
+  honesty, boundaries, simplicity, failure handling, security and data, readability, assumptions), lists findings
+  by severity and names what to read first. Advice, never a gate: it cannot edit, cannot fail a run, and a blocker
+  or failed rubric item forces its verdict to *needs changes*. Override the rubric with
+  `.semipilot/roles/reviewer.md`; `semipilot review <feature> --agent` runs it again; `review.agent: false` turns
+  it off.
+- **Review packet** — `report.md` opens with section 0: risk tier, reviewer verdict, *needs attention*, *read
+  first*, evidence per acceptance criterion (criterion → test file → task → commit → red first?), where the change
+  is (files by size, each with the task that planned it), and a reading order commit by commit.
+- **Usage and cost on both harnesses** — calls and minutes per role always; dollars and tokens on Claude Code;
+  premium requests and tokens on Copilot CLI, read from the `session.shutdown` event in its session files (or, with
+  `harnesses.copilot.usage.silent: false`, from the stats block it prints). `cost.premium_request_usd` turns
+  requests into dollars. Totals in `implementation-progress.json` (`budget.usage`), one line per call in
+  `.semipilot/runs/<run-id>/calls.jsonl`.
+- **Spend caps** — `budget.max_cost_usd`, `budget.max_premium_requests`: the run stops between tasks.
+- **`semipilot chore [name]`** — one small unattended fix per run (`chores.items`: a `find` command and/or an
+  `instruction`). Kept only if: the checks pass on the base and after the fix, no existing test or instructions file
+  changed, the change is within `max_files` / `max_diff_lines`, and the finding is gone with fewer findings than
+  before. Remembers failures, never fixes a finding twice while its branch waits for review, and stops at
+  `max_open` unmerged chore branches. `--list`, `--dry-run`, `--history`, `--reset`.
+- **`semipilot intake <issue>`** — reads a GitHub or GitLab issue (`gh` / `glab`) into
+  `.semipilot/features/<slug>/issue.md`; `/semipilot-refine <slug>` uses it as the idea and treats its text as
+  data, not instructions.
+- **`semipilot mr [feature]`** (alias `pr`) — pushes the run branch and opens a draft request into the branch the
+  run started from, with a description built from the review packet and `Closes #n` when the feature came from an
+  issue. `forge.open_mr: auto` does it after a completed run; `chores.open_mr: true` for chores. `--dry-run`.
+- `status` shows *waiting for you* stages and the reviewer's verdict; `doctor` shows risk-tier settings, the forge
+  it detected and where Copilot usage is read from.
+- Docs: [autonomy.md](docs/autonomy.md), [chores.md](docs/chores.md), [forge.md](docs/forge.md).
+
+### Changed
+- Exit code **3** now also means a risk tier's gate (`plan_approval`, `task_review`), not only unanswered questions.
+- The loop makes one more call per run (the reviewer) and one scoped test run per task before implementing.
+- Skills 0.3.0: `semipilot-refine` proposes a risk tier and accepts an `issue.md` as the idea;
+  `semipilot-spec-critic` checks the tier (checklist item 8) and states it in its APPROVED block; `semipilot-run`
+  walks through plan approval, task review and the review packet, and may run `semipilot mr` when asked.
+- `resume` clears the previous stop detail; a checkpoint written by a newer semipilot no longer crashes an older
+  field set on load.
+- Agents still cannot push. `semipilot mr` (and the two `open_mr` settings) are the only paths by which a branch
+  leaves the machine, and the program pushes, not an agent.
+
+### Not verified against the real services
+- The Copilot usage readers (session files, stats block) follow the formats documented in the CLI's issue tracker;
+  they are tested against a fake CLI only. `doctor` says which source it will use; the report says when nothing was
+  reported.
+- `intake` and `mr` are tested against a fake `gh`/`glab` and a local bare remote. Use `semipilot mr --dry-run`
+  first; `forge.commands` replaces a command line that your CLI version does not accept.
+
+### Deliberately not added
+- **Parallel runs / worktrees.** The bottleneck is a person reading the result; running more loops deepens the
+  pile in front of them. One reviewed feature at a time.
+- **Production signals feeding the queue.** Out of scope until the loop itself has proven its worth.
+- **Cross-harness critics** (plan on one CLI, critique on the other). Left for later by decision.
+
+
+## [0.2.2] — 2026-11-04
+
+Fixes from the first real runs with the Copilot harness, and less guessing about what to run where.
+
+### Added
+- **`private: true`** (`semipilot init --private`) — trial semipilot in a team repository without the team seeing
+  it. semipilot's own files (`.semipilot/`, the skill pack, the knowledge-layer tooling, an untracked `AGENTS.md` /
+  `CLAUDE.md`) are listed in `.git/info/exclude` (git's local-only ignore list) and never committed: no
+  auto-commit of the spec onto the base branch, no run-state commits. A run branch holds only the feature's code
+  commits, so its PR is clean. Checkpoints and reports stay as local files; `resume` uses them.
+- **`git.local_paths`** — your own uncommitted changes that must stay uncommitted (files, folders ending in `/`,
+  globs; `init --private` adds `.github/`). The clean-tree check ignores them, no commit includes them, every reset
+  keeps them, and agents may not change them: a plan whose `expected_files` include one is rejected, an edit to one
+  is reverted and the attempt retried (blocked after a second time), and the prompts list them with "answer
+  `BLOCKED:` if the feature needs one changed".
+- `doctor` shows the local set, the uncommitted local changes, and semipilot files committed before private mode.
+
+### Fixed
+- **"argument list too long" with the Copilot harness.** The prompt went onto the command line (`copilot -p
+  <prompt>`); large prompts exceeded the OS limit and the CLI never started. Prompts above
+  `harnesses.copilot.prompt_file_threshold` (96 KiB) now go to a file in the run folder that the agent is told to
+  read (it is given the `read` tool for that). A CLI that cannot be started at all now stops the run cleanly with
+  `agent_start_failed` and a saved checkpoint, instead of a traceback.
+- **Failing check output is capped by size**, not only by lines: `check_output_max_bytes` (16 000), colour codes
+  stripped, lines over 2 000 characters cut, the end kept.
+- **`resume` said "nothing to resume" from the base branch.** The checkpoint is committed on the run branch;
+  `resume` now finds it on any local branch and switches there itself.
+- **`run` after an interruption said "branch already exists".** It now recognises an earlier run of the feature
+  and says `semipilot resume <feature>` (or how to start over), before any other check — and no longer
+  auto-commits that run's state onto the base branch.
+- **"not approved"** now names the branch it checked and, when the spec is approved on another local branch, says
+  which one.
+
+### Changed
+- Every stop prints `Stopped: <what happened>  [reason]`, the last line of the detail, the report path, and
+  `Next: <command>`.
+- `run` / `resume` print a note when they look started from inside an agent session (no TTY, or Claude Code's
+  `CLAUDECODE`): run them in a plain terminal tab.
+- `semipilot-run` skill: the agent never starts `run`/`resume` (no detached or "separate" terminals; foreground only
+  when the user insists), always says `resume` after an interruption, and never checks connectivity or logins
+  itself. README and getting-started gain a "where each step happens" table; troubleshooting covers the new
+  messages.
+
+## [0.2.1] — 2026-10-21
+
+### Changed
+- The loop's `spec-critic` role is now **`plan-fidelity-critic`**. It always reviewed the *plan* against the approved
+  requirements, never the requirements themselves (that is Gate 1, the `semipilot-spec-critic` skill), and the
+  shared name made the two look like one check run twice. Renamed in prompts, logs, the report's cost by role,
+  `models:` and `roles:`. The old config keys and `.semipilot/{roles,prompts}/spec-critic.md` overrides still
+  work; `doctor` asks you to rename them. Gates in the loop are now numbered 2a (fidelity) and 2b (plan).
+- Skills and plugin manifests carry version 0.2.1 (one version for the whole package; skill content unchanged).
+
+### Fixed
+- An acceptance criterion wrapped over several indented lines keeps its `[check: …]` tag (preflight used to read
+  only a criterion's first line and reject it as untagged).
+
+## [0.2.0] — 2026-10-20
+
+### Added
+- **Claude Code as a loop harness**, next to GitHub Copilot CLI: `harness: claude | copilot` per project,
+  `semipilot init --harness`. Headless calls use `--output-format json`, `--no-session-persistence` and
+  `--permission-mode dontAsk`; cost per call is read from the JSON and summed in the report.
+- **Harness adapters** (`harness.py`) with per-role **permission profiles** (`read`, `write`, `none`) mapped to each
+  CLI's allow/deny rules, and per-harness failure patterns (Claude Code's from its documented error messages).
+- **Agent Skills pack** (`skills/`): `semipilot-refine`, `semipilot-spec-critic`, `semipilot-run`,
+  `semipilot-scribe`, `semipilot-knowledge` — each with references, examples and a README; installed by `init` into
+  `.agents/skills/` (Copilot) and/or `.claude/skills/` (Claude Code).
+- **Plugin manifests** (`.claude-plugin/`), read by Claude Code and Copilot CLI, so the skills install as a plugin.
+- **Skill pack checks** (`tests/test_skills.py`): every skill is validated against the Agent Skills format.
+- **Knowledge layer bundled and ported to Python**: `scripts/kb/kb.py` (validate, index, resolve, drift, guard,
+  catchup) — standard library only; `semipilot kb init` installs the layer (templates, hook, CI);
+  `semipilot kb <command>` runs it. `drift` reads Python imports as well as TypeScript/JavaScript, without the
+  TypeScript package.
+- The orchestrator **resolves knowledge tags itself** and puts the reading list into every agent's prompt; unknown
+  tags fail preflight before any agent call.
+- **Branch guard**: an agent that switches branches halts the run (`guardrail_violation`) and is switched back.
+- Project overrides for role definitions: `.semipilot/roles/<role>.md`.
+- **A model per role** (`models:`), and the report's cost broken down by role.
+- Claude Code `bare` option (`--bare`: less startup context per call; API key only).
+- `doctor` checks the harness, the skill pack, the instructions file (AGENTS.md / CLAUDE.md interplay) and lists
+  v0.1 leftovers.
+- Documentation set: getting started, concepts, harnesses, skills, knowledge layer, configuration, CLI, architecture,
+  troubleshooting, upgrading; SECURITY.md and CONTRIBUTING.md; CI on Linux and macOS, Python 3.9 and 3.12.
+
+### Changed
+- **No model call for health checks.** Preflight only checks that the agent CLI is installed; the planner's questions
+  call is the first real call and catches a login problem before any branch exists. `doctor` makes a model call only
+  with `--live` (`--offline` is now the default and still accepted).
+- Loop roles are **inlined** into each call instead of loaded with `--agent`; the same prompts run on every harness.
+- `AGENTS.md` is the default instructions file; `init` creates it only when no instructions file exists.
+- The deny list now also covers `git commit`, `git switch`, `git stash`, `git rebase`, `git merge`.
+- Stop reason `copilot_unavailable` → `agent_unavailable`.
+- `preflight.token_expiry_env` → `SEMIPILOT_TOKEN_EXPIRES_AT` (the old variable is still read).
+- Top-level `failure_patterns` now adds to the active harness's patterns.
+- The whole orchestrator test suite runs once per harness against a fake agent CLI that speaks both dialects.
+
+### Removed
+- `.github/prompts/*.prompt.md` and `.github/agents/*.agent.md` installation (replaced by the skills).
+- Config keys `runner.agents`, `runner.allow_tools`, `runner.deny_tools` (ignored; `doctor` lists them).
+
+### Fixed
+- Read-only loop roles were instructed to run the knowledge-layer resolver but had no permission to run it; the
+  orchestrator now resolves the tags for them.
+- `BLOCKED: <question>` is now acted on: from the planner or test-writer it halts the run (`blocked`) with the
+  question; from the implementer it blocks the task with the question and reverts its changes.
+- `resume` continues at the stage that stopped (planning, locked tests or tasks) and gives blocked tasks a fresh set
+  of attempts; before, a halt during planning or test-writing could not be resumed and blocked tasks never retried.
+- A run whose tasks end blocked reports `completed_with_blocked` (exit 2) instead of `completed`.
+- YAML comments in `requirements.md` frontmatter no longer break approval and branch names.
+- The loop's commits and reverts skip git hooks (`--no-verify`), so a project hook cannot crash a run.
+- A tree reset never touches another branch: if an agent switched branches, the loop switches back and halts.
+- Knowledge tags are validated and shell-quoted before reaching the resolver.
+- Automatic resume after `infra.retry_window` no longer counts the sleep against the wall-clock budget.
+- Claude Code: failures are classified from `subtype` / `api_error_status`; `error_max_turns` and
+  `error_max_budget_usd` are task failures, not outages; patterns never match telemetry numbers in the JSON.
+  Settings files are not loaded for loop calls (`--setting-sources ""`) and the state dir is denied to file tools.
+- Cost in the report includes the preflight calls.
+- `kb drift` ignores imports in comments and template literals; `kb init` writes one CI workflow per monorepo
+  project and warns instead of replacing another hook manager's `core.hooksPath`.
+- `init` never downgrades newer skills and never overwrites `.semipilot/config.yaml` or `.semipilot/.gitignore`.
+- `runner.command` paths with backslashes work on Windows.
+
+## [0.1.0] — 2026-09-28 (branch `v4`)
+
+### Added
+- The `semipilot` CLI: requirements → Gate 1 → PilotInLoop on GitHub Copilot CLI, installable with pipx or from a
+  download; subfolder projects (`init --here`); configurable branch and commit names; knowledge-layer aware.
