@@ -52,8 +52,52 @@ anything matching `protect.diff_patterns` redacted: `semipilot mr` pastes it int
 
 ### `models`
 A model per loop role (`planner`, `plan-fidelity-critic`, `plan-critic`, `test-writer`, `test-fixer`, `implementer`,
-`reviewer`, `chore`); `null` falls back to `runner.model`, and that to the CLI's default. Typical use: keep the strongest model on planner and
+`reviewer`, `chore`, and `gate-critic` for `semipilot spec critique`); `null` falls back to `runner.model`, then to
+`model_preset`, then to the CLI's default. Typical use: keep the strongest model on planner and
 critics, try a cheaper one on the implementer, compare the report's cost by role and its retries before and after.
+
+### `model_preset` (0.6)
+`auto` (default): a role whose model is not set (and no `runner.model`) gets one from the preset — on Claude Code
+`opus` for planner, critics, reviewer and `gate-critic`, `sonnet` for test-writer, test-fixer, implementer and
+chore, `haiku` for health (Claude Code's aliases follow the newest model of each family). On Copilot CLI the model
+list depends on your seat and its policies, so `auto` leaves every role on the CLI's default; set `models:` there,
+for example a strong reasoning model on planner, critics and reviewer and a cheaper one on the implementer, and put
+the reviewer on a different family from the implementer. `none`: the 0.5 behaviour.
+
+### `effort` (0.6)
+Reasoning effort per role: `low`, `medium`, `high`, `xhigh`, `max`, `auto` or `null` (no flag, the CLI's default).
+`auto` (default for every loop role) decides from the role and the change's risk tier:
+
+| Role | low | medium | high |
+|---|---|---|---|
+| planner, plan-fidelity-critic, plan-critic, reviewer, gate-critic | high | high | xhigh |
+| test-writer, test-fixer, implementer | medium | medium | high |
+| chore | low | low | low |
+
+The level is passed as `harnesses.<name>.effort_flag` (`--effort` on both CLIs). A CLI version without the flag:
+set `effort_flag: null` (`semipilot doctor` checks it).
+
+### `escalate_on_retry` (0.6)
+| Key | Default | |
+|---|---|---|
+| `enabled` | `true` | a task's last attempt — and the attempt after the same error came back twice — runs escalated, once per task |
+| `roles` | `[implementer]` | the roles that escalate |
+| `model` | `{}` | role → model for the escalated attempt; unset = the planner's model (with `model_preset: auto` on Claude Code: `opus`); if that is the role's own model, only the effort goes up |
+| `effort` | `null` | the escalated effort; null = one level above the role's, at least `high` |
+
+Every escalation is listed in the report (section 7) and in the checkpoint (`escalations`).
+
+### `goals` (0.6)
+| Key | Default | |
+|---|---|---|
+| `parallel` | `2` | changes of a goal running at once (a goal.yaml's `parallel` wins) |
+| `max_parallel` | `3` | the most a goal may ask for (hard limit 4) |
+| `budget` | `{wall_clock_hours: 12}` | `max_premium_requests`, `max_cost_usd`, `wall_clock_hours` for a whole goal; a goal.yaml's `budget` wins key by key |
+| `worktree_dir` | `~/.semipilot/worktrees` | where the changes' worktrees go (`<dir>/<repo>/<goal>/<change>`) |
+| `setup` | `auto` | commands that make a fresh worktree ready for the checks; `auto` = the lockfile's install (`npm ci`, `pnpm`/`yarn`/`bun install --frozen-lockfile`); `[]` = none |
+| `copy` | `[.env, .env.local, .env.test]` | untracked files the checks need, copied into each worktree when present |
+
+See [goals.md](goals.md).
 
 ### `roles`
 The permission profile for each loop role: `read`, `write` or `none`. Defaults: planner/plan-fidelity-critic/plan-critic/reviewer

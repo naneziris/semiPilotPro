@@ -6,7 +6,7 @@ compatibility: "Needs python3 for scripts/kb/kb.py (or Node for knowledge layers
 argument-hint: "<change-id>"
 metadata:
   author: Nikos Aneziris
-  version: "0.5.0"
+  version: "0.6.0"
   suite: semipilot
 ---
 

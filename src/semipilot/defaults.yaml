@@ -25,6 +25,39 @@ models:
   implementer: null
   reviewer: null                 # reads the whole diff once per run: a strong model pays for itself here
   chore: null
+  gate-critic: null              # `semipilot spec critique`: Gate 1 in a fresh process — as strong as the planner
+
+# `models:` left empty → `model_preset` decides. auto: on Claude Code the deciding roles (planner, critics, reviewer)
+# get `opus` and the building roles `sonnet` (the CLI's aliases for the newest of each); on Copilot CLI, whose model
+# list depends on your seat and its policies, auto leaves every role on the CLI's default — set `models:` there.
+# none: every unset role uses runner.model or the CLI's default (the 0.5 behaviour). An explicit model always wins.
+model_preset: auto
+
+# Reasoning effort per loop role: low | medium | high | xhigh | max | auto | null (no flag, the CLI's default).
+# auto = from the role and the change's risk tier: planner, critics and reviewer `high` (`xhigh` at high risk);
+# test-writer, test-fixer and implementer `medium` (`high` at high risk); chore `low`. Passed as the harness's
+# `effort_flag` (both CLIs: --effort); set `harnesses.<name>.effort_flag: null` if your CLI version has no such flag.
+effort:
+  planner: auto
+  plan-fidelity-critic: auto
+  plan-critic: auto
+  test-writer: auto
+  test-fixer: auto
+  implementer: auto
+  reviewer: auto
+  chore: auto
+  gate-critic: auto
+  health: null
+
+# A task's last attempt (and the attempt after the same error came back twice) runs on a stronger model with more
+# effort, once per task. model.<role> unset = the planner's model (the strongest one you configured; with
+# model_preset auto on Claude Code: opus); if that is the same model, only the effort goes up. effort unset = one
+# level above the role's effort, at least high.
+escalate_on_retry:
+  enabled: true
+  roles: [implementer]
+  model: {}
+  effort: null
 
 # Permission profile per loop role. read = can read and search the repository, cannot edit or run anything but
 # read-only git. write = can edit files and run commands (tests), minus the harness deny-list. none = no tools.
@@ -38,10 +71,12 @@ roles:
   reviewer: read
   chore: write
   health: none
+  gate-critic: read
 
 harnesses:
   copilot:
     command: copilot
+    effort_flag: "--effort"      # Copilot CLI: --effort / --reasoning-effort (low … max); null = never pass effort
     # prompts longer than this (bytes) go to a file the agent reads, not onto the command line (OS argument limits)
     prompt_file_threshold: 98304
     # What each call cost. Copilot CLI reports premium requests, tokens per model and API time in two places:
@@ -121,6 +156,7 @@ harnesses:
 
   claude:
     command: claude
+    effort_flag: "--effort"      # Claude Code: --effort (low … max); null = never pass effort
     # Claude Code permission rules (https://code.claude.com/docs/en/permissions): deny is evaluated first and wins.
     # `--permission-mode dontAsk` denies anything not allowed here instead of prompting — nothing can wait for a human.
     permission_mode:
@@ -455,3 +491,17 @@ evals:
   hidden_test:
     model: null            # null: models.reviewer (then the CLI default)
     harness: null          # null: the project's harness
+
+# Goals (`semipilot goal …`, `semipilot go`): one outcome split into OpenSpec changes that run side by side, each in its
+# own git worktree. The goal's own goal.yaml can set `parallel` and `budget` too (it wins).
+goals:
+  parallel: 2                    # changes running at once
+  max_parallel: 3                # a goal.yaml cannot ask for more (your review is the real bottleneck)
+  budget:                        # shared by all the changes of a goal; each change gets a share of what is left
+    max_premium_requests: null
+    max_cost_usd: null
+    wall_clock_hours: 12
+  worktree_dir: "~/.semipilot/worktrees"   # <dir>/<repo>/<goal>/<change>
+  setup: auto                    # commands that make a fresh worktree ready for the checks; auto = from the lockfile
+                                 # (npm ci, pnpm/yarn/bun install --frozen-lockfile); [] = none
+  copy: [".env", ".env.local", ".env.test"]   # untracked files the checks need, copied into each worktree if present

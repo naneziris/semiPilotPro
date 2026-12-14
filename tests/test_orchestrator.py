@@ -107,12 +107,40 @@ def test_task_retry_keeps_failed_diff_and_feeds_errors(h):
 def test_stuck_detection_blocks_and_resets_tree(h):
     bad = step(actions=[write("calc/__init__.py", ""), write("calc/add.py", ADD_BAD)])
     h.scenario(implementer_t1=[bad, bad, bad])
+    h.cfg["escalate_on_retry"]["enabled"] = False
     o, reason = h.run()
     t1, t2 = h.task("T1"), h.task("T2")
     assert t1["status"] == "blocked" and t1["attempts"] == 2
     assert t2["status"] == "blocked" and "dependency T1" in t2["blocked_reason"]
     assert not (h.repo / "calc/add.py").exists()
     assert reason == "completed_with_blocked"  # not "completed": tasks are left blocked
+
+
+def test_same_error_twice_gets_one_escalated_attempt(h):
+    bad = step(actions=[write("calc/__init__.py", ""), write("calc/add.py", ADD_BAD)])
+    good = step(actions=[write("calc/__init__.py", ""), write("calc/add.py", ADD_OK)])
+    h.scenario(implementer_t1=[bad, bad, good])
+    h.cfg["models"]["planner"] = "strong-model"
+    o, reason = h.run()
+    assert reason == "completed" and h.task("T1")["attempts"] == 3
+    esc = h.progress()["escalations"]
+    assert len(esc) == 1 and esc[0]["task"] == "T1" and esc[0]["model"] == "strong-model"
+    impl = [c for c in h.calls() if "Implement **only task T1**" in c["prompt"]]
+    last = impl[-1]["argv"]
+    assert last[last.index("--model") + 1] == "strong-model"
+    assert last[last.index("--effort") + 1] == "high"
+    assert "--model" not in impl[0]["argv"] or impl[0]["argv"][impl[0]["argv"].index("--model") + 1] != "strong-model"
+    assert "Escalated T1 attempt 3" in h.report()
+
+
+def test_last_attempt_is_escalated_once(h):
+    bad1 = step(actions=[write("calc/__init__.py", ""), write("calc/add.py", ADD_BAD)])
+    bad2 = step(actions=[write("calc/__init__.py", ""), write("calc/add.py", "def add(a, b):\n    return (\n")])
+    good = step(actions=[write("calc/__init__.py", ""), write("calc/add.py", ADD_OK)])
+    h.scenario(implementer_t1=[bad1, bad2, good])
+    o, reason = h.run()
+    assert reason == "completed"
+    assert [e["why"] for e in h.progress()["escalations"]] == ["last attempt"]
 
 
 def test_error_signature_ignores_line_numbers_and_paths():
@@ -692,6 +720,7 @@ def test_resume_gives_a_blocked_task_fresh_attempts(h):
     bad = step(actions=[write("calc/__init__.py", ""), write("calc/add.py", ADD_BAD)])
     good = step(actions=[write("calc/__init__.py", ""), write("calc/add.py", ADD_OK)])
     h.scenario(implementer_t1=[bad, bad, good])
+    h.cfg["escalate_on_retry"]["enabled"] = False
     o, reason = h.run()
     assert reason == "completed_with_blocked" and h.task("T1")["status"] == "blocked"
     o, reason = h.resume()

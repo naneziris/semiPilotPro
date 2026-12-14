@@ -152,13 +152,29 @@ def cmd_doctor(a) -> int:
         harness = None
     for n in legacy_config_notes(cfg):
         info(n)
+    if harness and shutil.which(harness.executable[0]):
+        flag = harness.hcfg.get("effort_flag", "--effort")
+        uses_effort = any(str(v or "").lower() not in ("", "none", "null") for v in (cfg.get("effort") or {}).values())
+        if flag and uses_effort:
+            try:
+                r = subprocess.run(harness.executable + ["--help"], capture_output=True, text=True, timeout=30)
+                knows = flag in (r.stdout + r.stderr)
+            except Exception:  # noqa: BLE001
+                knows = True  # cannot tell: say nothing
+            check(f"{harness.label} understands {flag} (effort per role)", knows,
+                  f"update the CLI, or set `harnesses.{harness.name}.effort_flag: null` in .semipilot/config.yaml")
+        shown = ", ".join("{}={}".format(r, harness.base_model_for(r) or "CLI default")
+                          for r in ("planner", "implementer", "reviewer"))
+        info(f"models: {shown}"
+             f"; effort: {cfg.get('effort', {}).get('implementer')}; escalation on retry: "
+             f"{'on' if (cfg.get('escalate_on_retry') or {}).get('enabled') else 'off'}")
     for d in (lay.custom_roles, lay.custom_prompts):
         if (d / "spec-critic.md").exists():
             info(f"{lay.rel(d / 'spec-critic.md')} overrides the loop's plan-fidelity critic (still honoured) — "
                  "rename it to plan-fidelity-critic.md")
     installed = [h for h, d in SKILL_DIRS.items() if all((repo / d / s / "SKILL.md").exists() for s in SKILLS)]
     if harness:
-        check(f"skill pack in {SKILL_DIRS[harness.name]}/ (semipilot-spec-critic, -run, -scribe, -knowledge, -refine)",
+        check(f"skill pack in {SKILL_DIRS[harness.name]}/ (semipilot, semipilot-spec-critic, -run, -scribe, -knowledge, -refine)",
               harness.name in installed, f"run `semipilot init --harness {harness.name}` (or --skills both)")
     for h in installed:
         if not harness or h != harness.name:
@@ -306,7 +322,7 @@ def cmd_doctor(a) -> int:
     if not ok:
         say("\nFix the [!!] lines, then run `semipilot doctor` again.")
     else:
-        say("\nAll good. Next: /openspec-propose in your agent's chat, then /semipilot-spec-critic <id>, then `semipilot run <id>`.")
+        say("\nAll good. Next: tell /semipilot in your agent's chat what you want; then `semipilot go` in a terminal.")
     return 0 if ok else 1
 
 
@@ -379,7 +395,7 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
         if ticked:
             return ("tasks ticked without a run or a verification",
                     f"built in a chat? `semipilot verify {slug} --interactive` — else `semipilot run {slug}`")
-        return "change approved", f"semipilot preflight {slug}  /  semipilot run {slug}"
+        return "change approved", f"semipilot go {slug}"
     if lay.requirements(slug).exists():
         fm = parse_frontmatter(lay.requirements(slug).read_text(encoding="utf-8"))
         if str(fm.get("status", "")).lower() == "approved":
@@ -398,6 +414,11 @@ def cmd_status(a) -> int:
     if not feats:
         say("no changes yet — start with `/openspec-propose <idea>` in your agent's chat")
         return 0
+    from . import goal as gm
+    for gid in gm.list_goals(repo):
+        g = gm.load(repo, gid)
+        for line in gm.summary_lines(repo, cfg, g, gm.load_state(cfg, repo, gid))[:2]:
+            say(line)
     say(f"changes and features in {repo.name}:")
     for slug in feats:
         stage, hint = feature_state(lay, slug, cfg)
@@ -625,6 +646,20 @@ def cmd_spec(a) -> int:
 
     repo = find_repo(a.repo)
     cfg = load_config(repo)
+    if a.spec_cmd == "critique":
+        from .changes import critique
+        from .runner import HaltRun as _Halt
+        try:
+            verdict, text, path = critique(repo, cfg, a.change, log=say)
+        except ChangeError as e:
+            say(f"No critique: {e}")
+            return 1
+        except _Halt as h:
+            say_stop(h.reason, a.change, h.detail)
+            return 2
+        say(text)
+        say(f"\n(saved to {_rel(path, repo)})")
+        return 0 if verdict == "APPROVED" else 1
     if a.spec_cmd == "approve":
         try:
             path, notes = approve(repo, cfg, a.change, by=a.by, verdict=a.verdict, note=a.note or "")
@@ -634,7 +669,7 @@ def cmd_spec(a) -> int:
         say(f"approved: {_rel(path, repo)} (content hash pinned — an edit to the change needs a new approval)")
         for n in notes:
             say(f"  note: {n}")
-        say(f"Next, in a plain terminal tab on your base branch:  semipilot run {a.change}")
+        say(f"Next, in a plain terminal tab on your base branch:  semipilot go {a.change}")
         return 0
     ok, msg = approval_status(repo, a.change)
     say(f"{a.change}: {msg}")
@@ -942,6 +977,205 @@ def cmd_config(a) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- goals and `go` (0.6)
+def _ask(prompt: str) -> str:
+    try:
+        return input(prompt)
+    except EOFError:
+        return ""
+
+
+def _interactive() -> bool:
+    return sys.stdin.isatty() and not os.environ.get("SEMIPILOT_GOAL")
+
+
+def cmd_goal(a) -> int:
+    from . import goal as gm
+
+    repo = find_repo(a.repo)
+    cfg = load_config(repo)
+    if a.goal_cmd == "list" or not a.goal:
+        ids = gm.list_goals(repo)
+        if not ids:
+            say("no goals yet — describe one with /semipilot in your agent's chat")
+            return 0
+        for gid in ids:
+            g = gm.load(repo, gid)
+            st = gm.load_state(cfg, repo, gid)
+            done = sum(1 for c in g.changes if st.of(c["id"]).get("status") == gm.DONE)
+            appr = "approved" if not g.approval_problems() else "not approved"
+            say(f"  {gid:<32} {done}/{len(g.changes)} done, {appr}  — {g.title}")
+        return 0
+    try:
+        g = gm.load(repo, a.goal)
+        if a.goal_cmd == "check":
+            errors, notes = gm.check(g, need_approved_changes=not a.draft)
+            for e in errors:
+                say(f"  [!!] {e}")
+            for n in notes:
+                say(f"  note: {n}")
+            if not errors:
+                say(f"{a.goal}: ok" + ("" if not g.approval_problems() else f" — approve it: `semipilot goal approve {a.goal}`"))
+            return 1 if errors else 0
+        if a.goal_cmd == "approve":
+            rec = gm.approve(g)
+            rel = g.rel()
+            gm.git(repo, "add", "--", rel)
+            if gm.git(repo, "diff", "--cached", "--name-only", "--", rel):
+                gm.git(repo, "commit", "-m", f"chore(goal): approve {a.goal}", "--", rel)
+            _, notes = gm.check(g)
+            say(f"approved goal {a.goal} ({len(rec['changes'])} change(s), hash {rec['hash']}) and committed {rel}")
+            for n in notes:
+                say(f"  note: {n}")
+            say("Next, in a plain terminal tab of your own:  semipilot go")
+            return 0
+        if a.goal_cmd == "status":
+            for line in gm.summary_lines(repo, cfg, g, gm.load_state(cfg, repo, a.goal)):
+                say(line)
+            return 0
+        if a.goal_cmd == "clean":
+            gm.clean(repo, cfg, g, say=say)
+            return 0
+        if a.goal_cmd == "run":
+            if a.parallel:
+                g.data["parallel"] = a.parallel
+            warn_if_inside_agent()
+            sched = gm.Scheduler(repo, cfg, g, say=say, ask=_ask if _interactive() else None,
+                                 poll_seconds=float(a.poll or 15))
+            return sched.run()
+    except gm.GoalError as e:
+        say(f"\nGoal {a.goal}: {e}")
+        return 1
+    return 0
+
+
+def _merged(repo: Path, branch: str) -> bool:
+    r = subprocess.run(["git", "branch", "--merged", "HEAD", "--format=%(refname:short)"], cwd=repo,
+                       capture_output=True, text=True)
+    return branch in r.stdout.split()
+
+
+def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
+    """Do the next step of one change — the one `semipilot status` would name — or say what it is when it is a
+    person's step in the chat."""
+    from . import goal as gm
+
+    wt = gm.worktree_of(cfg, repo, cid)
+    if wt and wt != repo:
+        repo = wt
+        cfg = load_config(repo)
+    lay = Layout(repo)
+    ns = argparse.Namespace(repo=str(repo), feature=cid, change=cid, no_questions=False, branch=None, stack=False,
+                            preflight_only=False, no_run=False, dry_run=False, force=False, agent=False, plain=False,
+                            no_eval=False, no_hidden_test=False, base=None, interactive=False, reason=None)
+    if lay.progress(cid).exists():
+        p = Progress.load(lay.progress(cid))
+        r = p.stop_reason
+        if r is None:
+            say(f"{cid}: a run was interrupted mid-way — resuming it")
+            return cmd_resume(ns)
+        if r == "plan_approval":
+            say(f"{cid}: the plan waits for you — {lay.rel(lay.implementation_plan(cid))}")
+            if _interactive() and _ask("Approve it and continue? [y/N] ").strip().lower().startswith("y"):
+                return cmd_approve(ns)
+            say(f"When you have read it: `semipilot go {cid}` (or `semipilot replan {cid} -m \"<what to change>\"`)")
+            return 3
+        if r == "task_review":
+            say_stop(r, cid, p.stop_detail)
+            if _interactive() and _ask("Accept that task and continue? [y/N] ").strip().lower().startswith("y"):
+                return cmd_resume(ns)
+            return 3
+        if r == "completed":
+            if (p.mr or {}).get("url"):
+                base = p.base_branch or "main"
+                if Git(repo).current_branch() == base and _merged(repo, p.branch):
+                    say(f"{cid}: merged — archiving it")
+                    ns.change = cid
+                    return cmd_archive(ns)
+                say(f"{cid}: done, request open: {p.mr['url']} — merge it, then `semipilot go {cid}` on {base} archives it")
+                return 0
+            provider = str((cfg.get("forge") or {}).get("provider") or "auto").lower()
+            if provider != "none":
+                say(f"{cid}: done — opening the draft request (the review is still yours)")
+                return cmd_mr(ns)
+            say(f"{cid}: done — read `semipilot review {cid}`, then merge {p.branch}")
+            return 0
+        if r in ("quota_exhausted", "auth_failure", "agent_unavailable", "copilot_unavailable", "rolled_back",
+                 "replan_requested", "budget_exhausted"):
+            say_stop(r, cid, p.stop_detail)
+            if r in ("auth_failure", "budget_exhausted") and not (_interactive() and _ask("Fixed it? Resume now? [y/N] ")
+                                                                    .strip().lower().startswith("y")):
+                return 3
+            return cmd_resume(ns)
+        say_stop(r, cid, p.stop_detail, lay.rel(lay.report(cid)))
+        if _interactive() and _ask("Resume now (after you answered or fixed it)? [y/N] ").strip().lower().startswith("y"):
+            return cmd_resume(ns)
+        return 3
+    stage, hint = feature_state(lay, cid, cfg)
+    if stage == "change approved" or stage == "questions answered" or stage == "requirements approved":
+        return cmd_run(ns)
+    if stage.startswith("built interactively, verified") and lay.is_change(cid):
+        from . import openspec as osm
+        ch = osm.find(repo, cid)
+        if ch and ch.archived():
+            say(f"{cid}: archived — nothing left to do")
+            return 0
+    say(f"{cid}: {stage}")
+    if hint.startswith("/") or "agent's chat" in hint:
+        say(f"Next, in your agent's chat:  /semipilot {cid}")
+    else:
+        say(f"Next:  {hint}")
+    return 3
+
+
+def cmd_go(a) -> int:
+    """The one command for the terminal: does the next step of a goal or a change."""
+    from . import goal as gm
+
+    repo = find_repo(a.repo)
+    cfg = load_config(repo)
+    target = a.target
+    if target and gm.is_goal(repo, target):
+        a.goal, a.goal_cmd, a.parallel, a.poll = target, "run", None, None
+        return cmd_goal(a)
+    if target:
+        return go_change(repo, cfg, target, a)
+    # nothing named: the one goal that is not finished, else the one change that has a next step
+    open_goals = []
+    for gid in gm.list_goals(repo):
+        g = gm.load(repo, gid)
+        st = gm.load_state(cfg, repo, gid)
+        if not g.approval_problems() and any(st.of(c["id"]).get("status") != gm.DONE for c in g.changes):
+            open_goals.append(gid)
+    if len(open_goals) == 1:
+        say(f"goal {open_goals[0]}")
+        a.goal, a.goal_cmd, a.parallel, a.poll = open_goals[0], "run", None, None
+        return cmd_goal(a)
+    in_goals = {c["id"] for gid in gm.list_goals(repo) for c in gm.load(repo, gid).changes}
+    lay = Layout(repo)
+    actionable = []
+    for slug in lay.list_features():
+        if slug in in_goals or not lay.is_change(slug):
+            continue
+        stage, hint = feature_state(lay, slug, cfg)
+        if stage.startswith(("plain OpenSpec", "built interactively")):
+            continue
+        actionable.append((slug, stage, hint))
+    if len(open_goals) > 1:
+        say("more than one goal is open — name one:  " + ", ".join(f"semipilot go {g}" for g in open_goals))
+        return 1
+    if len(actionable) == 1:
+        say(f"change {actionable[0][0]}")
+        return go_change(repo, cfg, actionable[0][0], a)
+    if not actionable:
+        say("nothing to do — describe what you want with /semipilot in your agent's chat")
+        return 0
+    say("more than one change has a next step — name one:")
+    for slug, stage, _ in actionable:
+        say(f"  semipilot go {slug:<32} {stage}")
+    return 1
+
+
 # --------------------------------------------------------------------------- main
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="semipilot", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -959,13 +1193,14 @@ def main(argv=None) -> int:
     p.add_argument("--per-change", action="store_true", help="install the semipilot OpenSpec schema but keep OpenSpec's default schema (opt changes in one by one)")
     p.set_defaults(fn=cmd_init)
 
-    p = sub.add_parser("spec", help="the approval gate of an OpenSpec change: approve (after the critic) | status",
+    p = sub.add_parser("spec", help="the approval gate of an OpenSpec change: critique (Gate 1 in a fresh read-only "
+                                    "agent) | approve (after the critic and your yes) | status",
                        description="`semipilot spec approve <id>` is what /semipilot-spec-critic runs after its APPROVED "
                                    "verdict and your `approve`: it refuses an untagged or unvalidated change, then "
                                    "writes openspec/changes/<id>/semipilot/approval.json with a content hash of the "
                                    "proposal, spec deltas, design and tasks. `semipilot spec status <id>` says whether "
                                    "the approval still holds.")
-    p.add_argument("spec_cmd", choices=["approve", "status"])
+    p.add_argument("spec_cmd", choices=["approve", "status", "critique"])
     p.add_argument("change")
     p.add_argument("--by", help="who approves (default: git user.name <user.email>)")
     p.add_argument("--verdict", default="APPROVED", help="the critic's verdict (only APPROVED is accepted)")
@@ -1134,8 +1369,40 @@ def main(argv=None) -> int:
     p = sub.add_parser("config", help="print the effective configuration")
     p.set_defaults(fn=cmd_config)
 
+    p = sub.add_parser("go", help="do the next step: of a goal (runs its changes side by side), of a change, or of the "
+                                  "one thing that has a next step")
+    p.add_argument("target", nargs="?", help="a goal or change id (default: the one goal or change with a next step)")
+    p.set_defaults(fn=cmd_go)
+    p = sub.add_parser("goal", help="a goal: one outcome split into changes that run side by side — "
+                                    "list | check | approve | run | status | clean")
+    p.add_argument("goal_cmd", choices=["list", "check", "approve", "run", "status", "clean"])
+    p.add_argument("goal", nargs="?")
+    p.add_argument("--draft", action="store_true", help="check: do not require the changes to be approved yet")
+    p.add_argument("--parallel", type=int, help="run: changes at once (overrides goal.yaml, capped by goals.max_parallel)")
+    p.add_argument("--poll", type=float, help=argparse.SUPPRESS)
+    p.set_defaults(fn=cmd_goal)
+
     a = ap.parse_args(argv)
+    redirect_to_goal_worktree(a)
     return a.fn(a)
+
+
+GOAL_AWARE = ("resume", "approve", "replan", "review", "rollback", "mr", "pr")
+
+
+def redirect_to_goal_worktree(a) -> None:
+    """A change that a goal runs lives in its own worktree: `semipilot approve/resume/review/… <id>` act there."""
+    if a.cmd not in GOAL_AWARE or not getattr(a, "feature", None) or os.environ.get("SEMIPILOT_GOAL"):
+        return
+    try:
+        from . import goal as gm
+        repo = find_repo(a.repo)
+        wt = gm.worktree_of(load_config(repo), repo, a.feature)
+    except SystemExit:
+        return
+    if wt and wt.resolve() != repo.resolve():
+        say(f"({a.feature} runs in its goal worktree {wt})")
+        a.repo = str(wt)
 
 
 if __name__ == "__main__":

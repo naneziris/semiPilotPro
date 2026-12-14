@@ -2,7 +2,48 @@
 
 All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
-[docs/upgrading.md](docs/upgrading.md)). Branches: `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+[docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.6.0] — 2026-12-14
+
+One entry point, one command, and goals that run changes side by side. 0.5 made the specs a standard; 0.6 makes the
+flow something nobody has to remember: say what you want with `/semipilot`, reply `approve`, run `semipilot go`.
+
+### Added
+- **`/semipilot` — the one chat entry point** (new skill). It triages any request — direct edit, small change built
+  in the chat, bug fix, feature, or goal — drafts the OpenSpec change(s), has them reviewed in a fresh process, shows
+  one summary, and after your `approve` records the approvals and names the one next command. Called with an id it
+  picks up where a change or goal stands.
+- **`semipilot go [goal|change]` — the one terminal command.** Does the next step: preflight and run, resume after
+  an infrastructure stop, ask you to approve a waiting plan or accept a waiting task, open the draft request when a
+  run is done, archive once merged; for a goal, all of that for every change.
+- **Goals** (`semipilot goal list|check|approve|run|status|clean`, [docs/goals.md](docs/goals.md)):
+  `.semipilot/goals/<id>/goal.md` + `goal.yaml` split an outcome into OpenSpec changes with `depends_on` and
+  `touches`. The scheduler asks every planner's questions first, then runs up to `parallel` changes at once (default
+  2, at most `goals.max_parallel` 3), each in its own git worktree and process; never two whose `touches` overlap;
+  never tasks inside a change. A plan reaching outside its change's `touches` is rejected. Dependent changes stack on
+  their dependency's branch. One shared budget (premium requests, dollars, wall clock) split among the changes; quota,
+  login and outage stops pause the whole goal. `semipilot approve/resume/review/rollback/replan/mr <id>` act in the
+  change's worktree by themselves.
+- **`semipilot spec critique <id>`** — Gate 1 in a fresh, read-only agent process (role `gate-critic`) with the
+  spec-critic checklist and the `openspec validate` output; saves `semipilot/critique.md`. The chat that wrote a
+  change never grades it, on Copilot CLI as on Claude Code.
+- **Reasoning effort per role** (`effort:`): a level, or `auto` from the role and the risk tier (planning, critique
+  and review high/xhigh; building medium/high), passed as `--effort` (`harnesses.<name>.effort_flag`).
+- **`model_preset: auto`**: on Claude Code, `opus` for the deciding roles and `sonnet` for the building roles when
+  no model is set. Copilot CLI keeps the CLI's default.
+- **Escalation on retry** (`escalate_on_retry`): a task's last attempt — and the attempt after the same error came
+  back twice — runs on the planner's model with one level more effort, once per task; listed in the report.
+- `doctor`: whether the CLI understands the effort flag; the models, effort and escalation in force.
+- `shortcut.md`: every flow (feature, bug, small change, trivial edit, goal) on one page.
+
+### Changed
+- The same error twice no longer stops a task at once when escalation is on: it gets one escalated attempt first.
+- `semipilot status` starts with the goals' board lines.
+- The doctor's closing line and the skills' next steps point to `/semipilot` and `semipilot go`.
+
+### Deprecated
+- v7 `requirements.md` features and `/semipilot-refine` stay deprecated; their removal moves to 0.7.
 
 ## [0.5.0] — 2026-12-01
 

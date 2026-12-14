@@ -45,7 +45,29 @@ def load_config(repo: Path, path: Optional[Path] = None) -> dict:
             cfg[section]["plan-fidelity-critic"] = old["spec-critic"]
     cfg["_path"] = str(user_path)
     cfg["_user"] = user
+    apply_goal_env(cfg)
     return cfg
+
+
+def apply_goal_env(cfg: dict) -> None:
+    """A run started by a goal's scheduler (goal.py) gets the goal in $SEMIPILOT_GOAL: its id, the paths the change
+    may touch, the branch its request targets, and its share of the goal's budget (only ever lowers a cap)."""
+    import json
+    import os
+    raw = os.environ.get("SEMIPILOT_GOAL")
+    if not raw:
+        return
+    try:
+        g = json.loads(raw)
+    except ValueError:
+        return
+    if not isinstance(g, dict):
+        return
+    cfg["_goal"] = {k: g.get(k) for k in ("id", "scope", "base") if g.get(k)}
+    for key, cap in (g.get("budget") or {}).items():
+        if key in ("max_cost_usd", "max_premium_requests") and cap:
+            mine = cfg["budget"].get(key)
+            cfg["budget"][key] = min(float(mine), float(cap)) if mine else float(cap)
 
 
 class Layout:
