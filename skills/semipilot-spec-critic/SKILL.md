@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[change-id] | approve"
 metadata:
   author: Nikos Aneziris
-  version: "0.5.0"
+  version: "0.6.0"
   suite: semipilot
 ---
 
@@ -101,7 +101,7 @@ Only after an APPROVED verdict **and** an explicit yes from the user (`approve`,
 3. Tell the user the next step. `Delivery: interactive`: build it on a branch of its own with
    `/openspec-apply-change <id>` (the schema's apply instruction covers how), commit, then `semipilot verify <id>`
    in a terminal; after the merge, `semipilot archive <id>`. Otherwise, in a plain terminal tab on their base branch:
-   `semipilot preflight <id>` (answers the planner's questions first), then `semipilot run <id>`. For `medium` or `high`, add that the run stops for them —
+   `semipilot go <id>` (it asks the planner's questions first, then runs; run it again whenever it stops). For `medium` or `high`, add that the run stops for them —
    once to approve the plan (`semipilot approve`), and at `high` after every task (`semipilot resume`). Any edit to the
    change after this needs a new approval: preflight compares the hash.
 

@@ -122,8 +122,11 @@ writes to cards or instructions — `semipilot-scribe` does, after your review. 
 - Exploratory work where you do not yet know what "done" looks like.
 - Changes that are mostly judgement: UX polish, naming, architecture direction.
 - Very large changes. The schema asks for a first slice above ~8 tasks, and the critic rejects a change that ignores it; take it.
-- Faster than you can read. One reviewed feature at a time beats three unread ones; the loop has no parallel mode on
-  purpose — your review is the bottleneck, and running more loops only deepens the pile in front of it.
+- Faster than you can read. Your review is the bottleneck: running more loops only deepens the pile in front of it.
+  That is why parallelism is limited to whole changes of one approved [goal](goals.md) — never tasks inside a change,
+  never two changes that may touch the same files — and capped (`goals.parallel: 2`, at most `goals.max_parallel:
+  3`). Parallel runs finish sooner; they do not review faster. Keep the tiers honest so low-risk changes need only
+  a quick look, and keep the reviewer on a different model from the implementer.
 
 The skills are useful on their own in all of these cases: a tagged spec reviewed at Gate 1 makes interactive agent
 work better too.

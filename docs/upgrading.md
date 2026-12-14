@@ -1,5 +1,32 @@
 # Upgrading
 
+## From v8 (semipilot 0.5) to v9 (0.6)
+
+0.6 makes semiPilot one entry point and one command, and adds goals. Every 0.5 change, run and checkpoint carries
+over; a run interrupted on 0.5 resumes on 0.6.
+
+```bash
+pipx install --force git+https://github.com/naneziris/semiPilotPro.git@v9
+cd your-repo
+semipilot init            # installs the new /semipilot skill next to the others (0.6.0)
+semipilot doctor          # new lines: the effort flag, the models and effort in force
+```
+
+What behaves differently without you changing anything:
+
+| Change | Effect | To get the 0.5 behaviour |
+|---|---|---|
+| **`model_preset: auto`** | On Claude Code, roles with no model set get `opus` (planner, critics, reviewer, `spec critique`) or `sonnet` (test-writer, implementer, test-fixer, chore). Copilot CLI: no change. | `model_preset: none` |
+| **`effort: auto`** | Every call passes `--effort`: high for planning, critique and review (xhigh at high risk), medium for building (high at high risk). | `effort: {<role>: null, …}` or `harnesses.<name>.effort_flag: null` |
+| **`escalate_on_retry`** | A task's last attempt, or the attempt after the same error came back twice, runs on the planner's model with one level more effort — once per task. Before, the same error twice stopped the task at once; now it gets that one escalated attempt first. | `escalate_on_retry: {enabled: false}` |
+
+New: `/semipilot` (the one chat entry point), `semipilot go` (the one terminal command), `semipilot spec critique`
+(Gate 1 in a fresh read-only process), goals (`semipilot goal …`, [goals.md](goals.md)), and
+[shortcut.md](../shortcut.md). The 0.5 skills and commands all still work.
+
+**Still deprecated, not removed yet:** v7 `requirements.md` features and `/semipilot-refine`. 0.5 announced their
+removal for 0.6; it moves to 0.7 so that this release changes one thing at a time.
+
 ## From v7 (semipilot 0.4) to v8 (0.5)
 
 0.5 makes semiPilot an add-on to [OpenSpec](openspec.md): features become OpenSpec changes, written with

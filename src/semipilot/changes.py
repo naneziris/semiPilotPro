@@ -399,3 +399,56 @@ def migrate(repo: Path, cfg: dict, slug: str, force: bool = False, now: Optional
         (dest / osm.SP_SUBDIR).mkdir(exist_ok=True)
         shutil.copy2(v7 / "open-questions.md", dest / osm.SP_SUBDIR / "open-questions.md")
     return dest
+
+
+# ----------------------------------------------------------------------------- critique (0.6)
+def critique(repo: Path, cfg: dict, change_id: str, log=print) -> tuple[str, str, Path]:
+    """Gate 1 in a fresh, read-only agent process (role `gate-critic`): the author of a change never grades it,
+    whichever chat wrote it. Returns (APPROVED | REJECTED | UNKNOWN, the verdict block, where it was saved).
+
+    The critic gets the spec-critic skill's instructions and checklist, the `openspec validate` output (it may not
+    run commands itself) and the change id. It never records an approval: that stays `semipilot spec approve` after a
+    person's yes."""
+    from .runner import Runner
+    from .skills_pack import skill_path
+
+    c = osm.find(repo, change_id, archived_ok=False)
+    if not c:
+        raise ChangeError(f"no active OpenSpec change '{change_id}' (openspec/changes/{change_id}/)")
+    if not c.uses_semipilot():
+        raise ChangeError(f"{change_id} uses the {c.schema() or 'spec-driven'} schema: build it with "
+                          "/openspec-apply-change (semiPilot only reviews semipilot changes)")
+    validated = "(openspec validate not run: `openspec.validate: false`)"
+    if (cfg.get("openspec") or {}).get("validate", True) and osm.cli_available(cfg):
+        ok, out = osm.validate(cfg, repo, change_id)
+        validated = ("PASSED" if ok else "FAILED") + "\n" + out[-3000:]
+    skill = (skill_path("semipilot-spec-critic") / "SKILL.md").read_text(encoding="utf-8")
+    skill = skill.split("\n## Recording approval", 1)[0]
+    checklist = skill_path("semipilot-spec-critic") / "references" / "gate1-checklist.md"
+    prompt = "\n\n".join([
+        "# Role: Gate 1 critic (fresh, read-only)",
+        skill,
+        "## Gate 1 checklist\n" + (checklist.read_text(encoding="utf-8") if checklist.exists() else ""),
+        "# Your task",
+        f"Review the OpenSpec change `{change_id}` in `{c.rel()}/` against the checklist above. You may read and "
+        "search the repository; you cannot run commands, and you must not change any file.",
+        f"`openspec validate {change_id}` was run for you:\n```\n{validated}\n```",
+        "Answer with exactly one SPEC-CRITIC block (APPROVED or REJECTED) as specified under *Output*, and nothing "
+        "else. Do not ask the user to approve here and never mention `semipilot spec approve` — the person who reads "
+        "your verdict decides.",
+    ])
+    lay = Layout(repo)
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    runner = Runner(cfg, lay.runs / f"critique-{change_id}-{stamp}", cwd=repo)
+    try:
+        runner.harness.tier = c.risk()[0] or "low"
+    except Exception:  # noqa: BLE001
+        pass
+    log(f"Gate 1: a fresh {runner.harness.label} process reviews {change_id} (read-only)…")
+    res = runner.run("gate-critic", prompt, "gate-critic")
+    text = res.text.strip()
+    verdict = "APPROVED" if "SPEC-CRITIC: APPROVED" in text else "REJECTED" if "SPEC-CRITIC: REJECTED" in text else "UNKNOWN"
+    out = c.dir / osm.SP_SUBDIR / "critique.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(f"<!-- {stamp} · content hash {c.content_hash()} -->\n{text}\n", encoding="utf-8")
+    return verdict, text, out

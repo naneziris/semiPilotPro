@@ -6,7 +6,7 @@ compatibility: "Needs the semipilot CLI (pipx install, or the download with bin/
 argument-hint: "preflight|run|status|review|approve|replan|resume|rollback|mr|archive <change-id> [task]"
 metadata:
   author: Nikos Aneziris
-  version: "0.5.0"
+  version: "0.6.0"
   suite: semipilot
 ---
 
@@ -25,8 +25,13 @@ The CLI does the work; you run its commands, read its files, and explain what ha
 Your most useful job is at the end: the human's review is the one step that does not scale, so make it short and
 sharp. Lead them through the review packet; never tell them it looks fine so they can skip reading.
 
+Since 0.6 the user's one terminal command is `semipilot go [id]`: it does the next step of a change or a goal
+(preflight and run, resume, approve a waiting plan, accept a waiting task, open the request, archive once merged).
+Point them to it instead of the individual commands unless they ask for one; a goal's changes run in their own
+worktrees, and `semipilot goal status <goal>` shows the board.
+
 Check the CLI first: `semipilot --version`. Missing → tell the user how to install it (README of semiPilot:
-`pipx install git+https://github.com/naneziris/semiPilotPro.git@v6`, or download and run `bin/semipilot`) and stop.
+`pipx install git+https://github.com/naneziris/semiPilotPro.git@v9`, or download and run `bin/semipilot`) and stop.
 
 ## Commands you may run
 

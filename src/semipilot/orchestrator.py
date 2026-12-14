@@ -291,7 +291,8 @@ def load_schema() -> dict:
 
 
 def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, local=None,
-                  items: Optional[list] = None, forbidden: Optional[list[str]] = None) -> list[str]:
+                  items: Optional[list] = None, forbidden: Optional[list[str]] = None,
+                  scope: Optional[list[str]] = None) -> list[str]:
     """Schema, sizing and coverage. `items`: the open tasks.md items of an OpenSpec change (each must be covered by
     some task's `covers`); `forbidden`: path prefixes no task may plan to change (the change's own files)."""
     errors: list[str] = []
@@ -324,6 +325,17 @@ def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, 
         if bad:
             errors.append(f"{t['id']}: expected_files include {', '.join(bad)} — the OpenSpec change and the lasting "
                           "specs are not code: the loop never edits them (it ticks tasks.md itself)")
+        if scope:
+            tests = (cfg.get("tests") or {}).get("patterns") or []
+            def within(f: str, pats: list) -> bool:  # `a/**/b` also matches `a/b`
+                return any(risk_mod.path_matches(f, pat) or risk_mod.path_matches(f, pat.replace("/**/", "/"))
+                           for pat in pats)
+            outside = [f for f in t["expected_files"] if not within(f, scope) and not within(f, tests)]
+            if outside:
+                errors.append(f"{t['id']}: expected_files include {', '.join(outside)}, outside this change's share of "
+                              f"the goal ({', '.join(scope)}). Changes of one goal run side by side on the files they "
+                              "declared: plan inside them, or answer BLOCKED: <which file and why> so a person can "
+                              "widen the goal's `touches`")
         if len(t["expected_files"]) > g["max_expected_files_per_task"]:
             errors.append(f"{t['id']}: {len(t['expected_files'])} expected_files > max {g['max_expected_files_per_task']}; split it")
         for d in t["depends_on"]:
@@ -642,6 +654,9 @@ class Progress:
     protect: list = field(default_factory=list)       # findings of the change scan that stopped the run (guard.py)
     # ---- since 0.5
     openspec: dict = field(default_factory=dict)      # OpenSpec change: {"change", "hash", "initial_done": [ids]}
+    # ---- since 0.6
+    escalations: list = field(default_factory=list)   # [{"task", "attempt", "model", "effort", "why"}] (escalate_on_retry)
+    goal: dict = field(default_factory=dict)          # {"id", "scope"} when the run is part of a goal (goal.py)
 
     @classmethod
     def load(cls, path: Path) -> "Progress":
@@ -744,10 +759,41 @@ class Loop:
                              reset_tree_fn=lambda: self.reset_tree("infra failure"))
         self.runner.cost_usd = carried
         self.runner.cost_by_role = carried_roles
+        self.sync_tier()
         if previous is not None:
             self.runner.ledger = previous.ledger
             self.runner.denials = previous.denials
         return self.runner
+
+    def sync_tier(self) -> None:
+        """Tell the harness the change's risk tier (it picks `effort: auto` from it): the effective tier once the plan
+        was assessed, else the declared one, else the default."""
+        if not self.runner:
+            return
+        tier = (self.progress.risk or {}).get("effective") if self.progress else None
+        if not tier:
+            try:
+                tier = risk_mod.declared_risk(parse_frontmatter(self.spec_text())) or risk_mod.default_risk(self.cfg)
+            except Exception:  # noqa: BLE001 — a missing or broken spec is reported by the preflight, not here
+                tier = "low"
+        self.runner.harness.tier = tier
+
+    def goal_scope(self) -> Optional[list[str]]:
+        """The paths this change may plan to touch when it runs as part of a goal (`touches` in goal.yaml)."""
+        g = (self.progress.goal if self.progress else None) or self.cfg.get("_goal") or {}
+        return list(g.get("scope") or []) or None
+
+    def should_escalate(self, role: str, entry: dict, max_retries: int) -> Optional[str]:
+        """Why this attempt runs escalated (None = it doesn't): once per task, on its last attempt or right after the
+        same error came back twice (`escalate_on_retry`)."""
+        esc = self.cfg.get("escalate_on_retry") or {}
+        if not esc.get("enabled") or role not in (esc.get("roles") or []) or entry.get("escalated"):
+            return None
+        if entry.get("stuck"):
+            return "the same error came back twice"
+        if max_retries > 1 and entry["attempts"] >= max_retries:
+            return "last attempt"
+        return None
 
     def instructions(self) -> tuple[str, str]:
         """(main instructions file, the list of instruction files to name in prompts)."""
@@ -1340,13 +1386,15 @@ class Loop:
             raise PreflightError("working tree is dirty; commit or stash before a run")
 
         # the real run
-        base_branch = self.git.current_branch()
+        base_branch = (self.cfg.get("_goal") or {}).get("base") or self.git.current_branch()
         branch = self.branch_name()
         self.git.create_branch(branch)
         run_id = f"{self.feature}-{self.now().strftime('%Y%m%d-%H%M%S')}"
         self.progress = Progress(run_id=run_id, feature=self.feature, branch=branch,
                                  started_at=self.now().isoformat(), base_commit=self.git.head(),
                                  base_branch=base_branch)
+        if self.cfg.get("_goal"):
+            self.progress.goal = dict(self.cfg["_goal"])
         if self.change:
             self.progress.openspec = {"change": self.change.rel(), "hash": self.change.content_hash(),
                                       "initial_done": [it.id for it in self.change.task_items() if it.done]}
@@ -1428,7 +1476,7 @@ class Loop:
             elif t["status"] == "blocked":
                 # resume after answering the question / fixing the cause: the task gets a fresh set of attempts
                 t.update({"status": "pending", "attempts": 0, "blocked_reason": None, "contract_fixes": 0,
-                          "scope_violations": 0})
+                          "scope_violations": 0, "escalated": False, "stuck": False})
         try:
             crit = self.criteria()
             if self.plan is None:  # halted while planning (outage, quota, BLOCKED:, a human's replan): plan again
@@ -1528,7 +1576,8 @@ class Loop:
                 raise HaltRun("blocked", f"the planner needs an answer: {q}")
             plan = Runner.extract_json(res.text)
             errors = (validate_plan(plan, self.cfg, crit, self.git.local, items=self.change_items(),
-                                    forbidden=[openspec_mod.OPENSPEC_DIR + "/"] if self.change else None)
+                                    forbidden=[openspec_mod.OPENSPEC_DIR + "/"] if self.change else None,
+                                    scope=self.goal_scope())
                       if plan else ["no JSON object found in planner output"])
             if not errors:
                 return plan
@@ -1573,6 +1622,7 @@ class Loop:
         r = self.progress.risk
         if r.get("escalated_by"):
             self.log(f"risk tier raised to {r['effective']}: the plan touches {', '.join(r['escalated_by'][:4])}")
+        self.sync_tier()
         return r
 
     def gate_plan(self) -> None:
@@ -1835,7 +1885,19 @@ class Loop:
                                  locked_tests=sorted(self.lock.checksums), errors=last_errors or "(first attempt — no previous errors)",
                                  **self.kl_context())
             snap = self.local_snapshot()
-            res = self.runner.run("implementer", prompt, label)
+            why_esc = self.should_escalate("implementer", entry, max_retries)
+            h = self.runner.harness
+            h.escalated = bool(why_esc)
+            if why_esc:
+                entry["escalated"] = True
+                rec = {"task": task["id"], "attempt": entry["attempts"], "model": h.model_for("implementer") or "(CLI default)",
+                       "effort": h.effort_for("implementer") or "(CLI default)", "why": why_esc}
+                self.progress.escalations.append(rec)
+                self.log(f"{task['id']}: escalating ({why_esc}) → model {rec['model']}, effort {rec['effort']}")
+            try:
+                res = self.runner.run("implementer", prompt, label)
+            finally:
+                h.escalated = False
             self.save()
             self.guard_branch(f"the implementer ({task['id']})")
             touched_local = self.restore_local(snap, f"{task['id']}: the implementer")
@@ -1898,6 +1960,11 @@ class Loop:
             if g["stuck_detection"]:
                 sig = error_signature(errors)
                 if sig in seen:
+                    if entry["attempts"] < max_retries and self.should_escalate(
+                            "implementer", {**entry, "stuck": True}, max_retries):
+                        entry["stuck"] = True
+                        self.log(f"{task['id']}: same error twice → one escalated attempt")
+                        continue
                     self.log(f"{task['id']}: same error twice → stuck")
                     break
                 seen.add(sig)
@@ -2099,6 +2166,8 @@ class Loop:
         L += ["", "## 7. Infrastructure", f"- Harness: {i.get('harness', '?')}",
               f"- Transient agent failures: {i.get('transient_failures', 0)}",
               f"- Time lost to outages: {i.get('total_outage_minutes', 0)} min", f"- Circuit breaker tripped: {i.get('breaker_tripped', False)}"]
+        for e in p.escalations or []:
+            L += [f"- Escalated {e['task']} attempt {e['attempt']} ({e['why']}): model {e['model']}, effort {e['effort']}"]
         L += ["", "## 8. Critic rejections"]
         rej = [(c["round"], v) for c in p.critique for v in c["verdicts"] if v["verdict"] != "accept"]
         L += [f"- round {r}: {v['critic']}: " + "; ".join(v["issues"]) for r, v in rej] or ["_None._"]

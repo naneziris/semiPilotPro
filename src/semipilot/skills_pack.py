@@ -15,7 +15,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Optional
 
-SKILLS = ("semipilot-refine", "semipilot-spec-critic", "semipilot-run", "semipilot-scribe", "semipilot-knowledge")
+SKILLS = ("semipilot", "semipilot-refine", "semipilot-spec-critic", "semipilot-run", "semipilot-scribe", "semipilot-knowledge")
 
 # Project-level skill folders each harness's chat reads (and the CLI where it differs).
 #   GitHub Copilot — VS Code chat (Copilot harness) and Copilot CLI both read `.agents/skills/` (also `.github/skills/`);

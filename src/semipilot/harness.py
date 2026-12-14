@@ -30,8 +30,41 @@ from typing import Optional
 from . import guard
 from . import usage as usage_mod
 
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+# `effort: auto` — what a role gets, by the change's risk tier. Roles that decide what gets built (planner, critics,
+# reviewer) think hard at every tier; the roles that work against locked tests and your checks scale with the tier.
+AUTO_EFFORT = {
+    "planner":              {"low": "high",   "medium": "high",   "high": "xhigh"},
+    "plan-fidelity-critic": {"low": "high",   "medium": "high",   "high": "xhigh"},
+    "plan-critic":          {"low": "high",   "medium": "high",   "high": "xhigh"},
+    "reviewer":             {"low": "high",   "medium": "high",   "high": "xhigh"},
+    "gate-critic":          {"low": "high",   "medium": "high",   "high": "xhigh"},
+    "test-writer":          {"low": "medium", "medium": "medium", "high": "high"},
+    "test-fixer":           {"low": "medium", "medium": "medium", "high": "high"},
+    "implementer":          {"low": "medium", "medium": "medium", "high": "high"},
+    "chore":                {"low": "low",    "medium": "low",    "high": "low"},
+    "health":               {"low": "low",    "medium": "low",    "high": "low"},
+}
+# `model_preset: auto` — models per role where the CLI has stable names for them. Claude Code's aliases follow the
+# newest model of each family. Copilot CLI's model list depends on the seat and its policies, so there `auto` leaves
+# every role on the CLI's default (set `models:` yourself; docs/configuration.md#models has a starting point).
+MODEL_PRESETS = {
+    "claude": {"planner": "opus", "plan-fidelity-critic": "opus", "plan-critic": "opus", "reviewer": "opus", "gate-critic": "opus",
+               "test-writer": "sonnet", "test-fixer": "sonnet", "implementer": "sonnet", "chore": "sonnet",
+               "health": "haiku"},
+    "copilot": {},
+}
+
+
+def step_up(effort: str, steps: int = 1, floor: str = "high") -> str:
+    """`effort` raised by `steps` levels, never below `floor`, never above max."""
+    i = EFFORT_LEVELS.index(effort) if effort in EFFORT_LEVELS else EFFORT_LEVELS.index("medium")
+    i = max(i + steps, EFFORT_LEVELS.index(floor))
+    return EFFORT_LEVELS[min(i, len(EFFORT_LEVELS) - 1)]
+
+
 ROLES = ("planner", "plan-fidelity-critic", "plan-critic", "test-writer", "test-fixer", "implementer", "reviewer",
-         "chore", "health")
+         "chore", "health", "gate-critic")
 PROFILES = ("read", "write", "none")
 
 
@@ -66,6 +99,10 @@ class Harness:
         self.cfg = cfg
         self.rcfg = cfg.get("runner") or {}
         self.hcfg = (cfg.get("harnesses") or {}).get(self.name) or {}
+        # Set by the orchestrator: the change's risk tier (for `effort: auto`) and, for one call at a time, the
+        # escalated model/effort of a task's last attempt (`escalate_on_retry`).
+        self.tier: str = "low"
+        self.escalated: bool = False
 
     # ------------------------------------------------------------------ config helpers
     @property
@@ -101,9 +138,57 @@ class Harness:
         extra = self.cfg.get("failure_patterns") or {}
         return {k: list(own.get(k) or []) + list(extra.get(k) or []) for k in set(own) | set(extra)}
 
+    def base_model_for(self, role: str) -> str:
+        """`models.<role>` if set, else `runner.model`, else the `model_preset` (auto) for this harness, else ''
+        (the CLI's default)."""
+        explicit = (self.cfg.get("models") or {}).get(role) or self.rcfg.get("model")
+        if explicit:
+            return str(explicit)
+        if str(self.cfg.get("model_preset") or "none").lower() == "auto":
+            return str(MODEL_PRESETS.get(self.name, {}).get(role) or "")
+        return ""
+
     def model_for(self, role: str) -> str:
-        """`models.<role>` if set, else `runner.model`, else '' (the CLI's default)."""
-        return str((self.cfg.get("models") or {}).get(role) or self.rcfg.get("model") or "")
+        """The model of this call: the role's model, or — on an escalated attempt — the stronger one."""
+        if self.escalated:
+            return self.escalated_model_for(role)
+        return self.base_model_for(role)
+
+    def escalated_model_for(self, role: str) -> str:
+        """`escalate_on_retry.model.<role>` if set, else the planner's model (the strongest one you configured),
+        else the role's own model (then only the effort goes up)."""
+        esc = self.cfg.get("escalate_on_retry") or {}
+        return str((esc.get("model") or {}).get(role) or self.base_model_for("planner") or self.base_model_for(role))
+
+    def base_effort_for(self, role: str) -> str:
+        """`effort.<role>`: a level, `auto` (from the role and the risk tier), or null/'' (no flag)."""
+        raw = str((self.cfg.get("effort") or {}).get(role) or "").strip().lower()
+        if raw in ("", "none", "null", "default"):
+            return ""
+        if raw == "auto":
+            return AUTO_EFFORT.get(role, {}).get(self.tier if self.tier in ("low", "medium", "high") else "low", "")
+        if raw not in EFFORT_LEVELS:
+            raise ValueError(f"effort.{role}: {raw!r} is not one of {', '.join(EFFORT_LEVELS)}, auto or null")
+        return raw
+
+    def effort_for(self, role: str) -> str:
+        base = self.base_effort_for(role)
+        if self.escalated:
+            esc = self.cfg.get("escalate_on_retry") or {}
+            fixed = str(esc.get("effort") or "").strip().lower()
+            if fixed in EFFORT_LEVELS:
+                return fixed
+            return step_up(base or "medium")
+        return base
+
+    def effort_args(self, role: str) -> list:
+        """The effort flag for this call, or [] when no effort is set or the harness has no flag for it
+        (`harnesses.<name>.effort_flag: null`)."""
+        level = self.effort_for(role)
+        flag = self.hcfg.get("effort_flag", "--effort")
+        if not level or not flag:
+            return []
+        return [str(flag), level]
 
     def forbidden(self) -> set:
         return set(self.hard_forbidden) | set(self.rcfg.get("forbidden_flags") or []) | set(self.hcfg.get("forbidden_flags") or [])
@@ -206,6 +291,7 @@ class CopilotHarness(Harness):
         argv = self.executable + ["-p", arg] + (["-s"] if self.silent else []) + ["--no-ask-user"]
         if self.model_for(role):
             argv += ["--model", self.model_for(role)]
+        argv += self.effort_args(role)
         allow = self.allow(profile)
         if prompt_file and "read" not in allow:
             allow.append("read")  # it has to read its own instructions
@@ -271,6 +357,7 @@ class ClaudeCodeHarness(Harness):
             argv += ["--bare"]
         if self.model_for(role):
             argv += ["--model", self.model_for(role)]
+        argv += self.effort_args(role)
         max_turns = (self.hcfg.get("max_turns") or {}).get(profile)
         if max_turns:
             argv += ["--max-turns", str(max_turns)]
