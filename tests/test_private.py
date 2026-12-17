@@ -123,7 +123,7 @@ def test_private_resume_from_main_uses_the_local_checkpoint(tmp_path):
     o, reason = hs.run()
     assert reason == "auth_failure"
     hs.git("checkout", "-q", "main")
-    with pytest.raises(PreflightError, match="semipilot resume calc"):
+    with pytest.raises(PreflightError, match="semipilot go calc"):
         hs.run()
     hs.scenario()
     o, reason = hs.resume()

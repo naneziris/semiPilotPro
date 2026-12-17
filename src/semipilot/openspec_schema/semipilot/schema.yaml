@@ -304,11 +304,11 @@ artifacts:
     template: approval.md
     instruction: |
       This artifact is NOT part of proposing: when you propose or continue a change, stop once tasks.md exists
-      and tell the user the next step is `/semipilot-spec-critic <change-id>`. Do not invoke the critic yourself.
+      and tell the user the next step is `/semipilot <change-id>`. Do not invoke the critic yourself.
       Do NOT write this file and do not create it with any tool or command (never run `semipilot spec approve`
       yourself): it is the human gate.
-      Tell the user to run `/semipilot-spec-critic <change-id>` in the chat. The critic grades the change; on
-      APPROVED the user replies `approve`, and the critic records the approval with
+      Tell the user to run `/semipilot <change-id>` in the chat. It has a separate, fresh critic grade the change; on
+      APPROVED the user replies `approve`, and it records the approval with
       `semipilot spec approve <change-id>`, which pins a content hash of proposal.md, the spec deltas,
       design.md and tasks.md. An edit to any of them after approval needs a new approval.
     requires:
@@ -320,9 +320,9 @@ apply:
   instruction: |
     This change uses the semiPilot schema. First read the `Delivery:` line in proposal.md (absent = `loop`).
 
-    Delivery: loop — the change is built by `semipilot run <change-id>` in a plain terminal (not in this chat),
+    Delivery: loop — the change is built by `semipilot go <change-id>` in a plain terminal (not in this chat),
     which plans, locks tests before code, runs the checks after every task and ticks tasks.md as each task is
-    verified. Do not implement the tasks here. Tell the user to run `semipilot run <change-id>` in a terminal tab of
+    verified. Do not implement the tasks here. Tell the user to run `semipilot go <change-id>` in a terminal tab of
     their own, and stop. Only if the user explicitly insists on building it here: say that the record will show it
     was declared interactive after the build, that it can be accepted only if the risk tier allows it (never for
     high risk), and build it as below.

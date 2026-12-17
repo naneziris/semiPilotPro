@@ -1,22 +1,12 @@
-# Guide: the whole flow in a new (greenfield) project — first time through
+# Guide: your first change in a new (greenfield) project
 
-This walks one change from an empty folder to an archived OpenSpec change with an eval task, using every step of
-the semiPilot 0.5 flow once. It assumes nothing has been set up before: no OpenSpec, no semiPilot, no knowledge
-layer.
+From an empty folder to a merged, archived change. It assumes nothing has been set up before: no OpenSpec, no
+semiPilot, no knowledge layer. Steps 1–6 are setup, once per project. Step 7 is how you work from then on.
 
 The example is a small Python CLI called **shelf** (a reading list), and the first change is *"add books and list
 them"*. Swap in your own stack: only step 2 (the skeleton) and the `checks` in step 5 are stack-specific.
 
-**Time:** ~30 minutes of setup, ~15 minutes of your attention for the change, plus however long the unattended run
-takes (typically 15–60 minutes for a change this size).
-
-**Where each step happens:**
-
-| Steps | Where |
-|---|---|
-| 1–6, 9–10, 12–14 | a terminal in the project folder |
-| 7, 8, 11 | your agent's chat (Claude Code, or Copilot chat in VS Code / Copilot CLI), opened in the project folder |
-| 10 (the run) | **a plain terminal tab you opened yourself** — never inside an agent chat |
+Already set up? Go to [shortcut.md](../shortcut.md).
 
 ---
 
@@ -30,16 +20,16 @@ takes (typically 15–60 minutes for a change this size).
   - Claude Code: install it, run `claude`, then `/login` once; or
   - GitHub Copilot CLI: install it, run `copilot`, then `copilot login`.
 - **pipx** (`python3 -m pip install --user pipx`), or use the no-pip download ([getting-started.md](getting-started.md#install-without-pip)).
-- Optional: `gh` (GitHub) or `glab` (GitLab), logged in, for `semipilot mr` in step 13.
+- Optional: `gh` (GitHub) or `glab` (GitLab), logged in, so `semipilot go` can open the draft request.
 
 ## 1. Install the two tools
 
 ```bash
 npm i -g @fission-ai/openspec
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v8
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
 
-openspec --version          # 2.x — semiPilot 0.5 is tested with OpenSpec >=2.0 <3.0
-semipilot --version         # semipilot 0.5.0
+openspec --version          # 2.x — semiPilot 0.6 is tested with OpenSpec >=2.0 <3.0
+semipilot --version         # semipilot 0.6.1
 ```
 
 ## 2. Create the project skeleton — with a test runner
@@ -101,7 +91,7 @@ semipilot init --harness claude      # or: --harness copilot   (add --skills bot
 | Written | What it is |
 |---|---|
 | `.semipilot/config.yaml` | the one file you edit: harness, checks, test patterns (detected: python + pytest) |
-| `.claude/skills/semipilot-*/` or `.agents/skills/semipilot-*/` | the skills: `semipilot-spec-critic`, `-run`, `-scribe`, `-knowledge` (and the deprecated `-refine`) |
+| `.claude/skills/semipilot*/` or `.agents/skills/semipilot*/` | the skills: `semipilot` (the one you use), `semipilot-spec-critic`, `-run`, `-scribe`, `-knowledge` (and the deprecated `-refine`) |
 | `openspec/schemas/semipilot/` | the `semipilot` OpenSpec schema (check tags, `## Risk`, sizing, the approval artifact) |
 | `openspec/config.yaml` | its `schema:` line set to `semipilot`, so every new change uses it |
 | `AGENTS.md` | one page every agent reads — created because the project has no instructions file yet |
@@ -165,217 +155,76 @@ claude                    # Claude Code, in the shelf folder
 # or open the folder in VS Code and use Copilot chat (agent mode), or run `copilot` in the folder
 ```
 
-Type `/` and check that `openspec-propose` and `semipilot-spec-critic` are listed. Missing → restart the chat (skills
+Type `/` and check that `semipilot` is listed. Missing → restart the chat (skills
 load at start) and re-run `semipilot doctor`.
 
-## 7. Propose the change (OpenSpec)
+## 7. Build the first change
 
 In the chat:
 
 ```
-/openspec-propose add-books: let me add a book (title, author) to my reading list and list the books in the order I added them. Reject an empty title.
+You: /semipilot let me add a book (title, author) to my reading list and list the books in the order I added them. Reject an empty title.
+AI:  Feature, low risk: one change, run by the loop.
+     Drafted openspec/changes/add-books/
+     ✓ proposal.md, specs/, design.md, tasks.md
+     ✓ reviewed by a fresh critic: APPROVED
+     What will be true when it is done:
+       • an added book shows up in the list   → test_add_book_stores_title_and_author
+       • books are listed in the order added  → test_list_keeps_insertion_order
+       • an empty title is rejected           → test_add_book_rejects_empty_title
+     Reply `approve` to approve, or tell me what to change.
 ```
 
-OpenSpec writes `openspec/changes/add-books/` using the `semipilot` schema:
-
-- `proposal.md` — Why, What Changes, Capabilities (a new capability, e.g. `books`), Impact, and **`## Risk`**:
-  `low — the tests would not catch a confusing error message wording.` (an ordinary feature, revertible: `low`)
-- `specs/books/spec.md` — `## Purpose`, then requirements, each with scenarios whose headings carry check tags:
-
-  ```markdown
-  ### Requirement: Add a book
-  The system SHALL store a book's title and author when the user adds it.
-
-  #### Scenario: Book is stored [check: test_add_book_stores_title_and_author]
-  - **WHEN** the user runs `shelf add "Dune" "Frank Herbert"`
-  - **THEN** `shelf list` shows "Dune — Frank Herbert"
-
-  #### Scenario: Empty title is rejected [check: test_add_book_rejects_empty_title]
-  - **WHEN** the user runs `shelf add "" "Anyone"`
-  - **THEN** the command exits with a non-zero status and the message "title is required"
-  ```
-- `design.md` (how: e.g. a JSON file in the user's home directory) and `tasks.md` (a checklist, ≤ ~8 items).
-
-**Read all four now.** This is the cheapest moment to fix a misread idea. In particular:
-
-- every scenario is something you can *observe*, and names a test (`[check: …]`);
-- the risk tier fits (auth, money, migrations, data deletion, public contracts → at least `medium`);
-- nothing is in scope that you did not ask for.
-
-Ask the chat to change anything you disagree with, or edit the files yourself. Then confirm OpenSpec is happy:
-
-```bash
-openspec validate add-books          # Change 'add-books' is valid
-openspec status --change add-books   # proposal, specs, design, tasks: done — approval: ready (not written yet)
-```
-
-## 8. Gate 1: the spec critic and your approval
-
-In the chat:
+**Read that list before you approve.** It is the cheapest moment to fix a misread idea. Is anything missing? Is
+anything there that you did not ask for?
 
 ```
-/semipilot-spec-critic add-books
+You: approve
+AI:  Approved. In a plain terminal tab of your own: semipilot go
 ```
 
-The critic — a separate reviewer, not the author — checks the change against eight items (observable tagged
-scenarios, coverage, consistency, impact, edge cases, open design questions, size, risk tier) and answers:
-
-- `### SPEC-CRITIC: REJECTED` with a *Required fix* → revise the change (ask `/openspec-propose` or edit the file),
-  then run the critic again; or
-- `### SPEC-CRITIC: APPROVED` with the risk tier and the list *scenario → check*.
-
-On APPROVED, read the scenario list once more and reply:
+In a terminal tab you opened yourself (not inside the agent chat), on `main`:
 
 ```
-approve
+$ semipilot go
+The planner has 1 question(s) before it can start:
+  openspec/changes/add-books/semipilot/open-questions.md
+
+  ← open the file, fill in each `Answer:` line (copying the recommended default is fine), save
+
+$ semipilot go
+plan accepted by critics (round 1, 2 tasks)
+red check: every task's locked tests fail before the implementation, as they should
+T1 done → 2c699abd (tasks.md 1.1 ticked)
+T2 done → 3722839b (tasks.md 1.2 ticked)
+reviewer: ship — 0 finding(s), 0 blocker(s)
+Stopped: finished, every task done  [completed]
+
+$ semipilot review add-books        # what to read first; then read the diff
+
+$ semipilot go
+Opened: https://github.com/you/shelf/pull/1
+
+  ← merge it
+
+$ git checkout main && git pull
+$ semipilot go
+add-books: merged — archiving it
+archived → openspec/changes/archive/2026-12-17-add-books (openspec/specs/ updated)
+$ git add openspec/ harness-evals/ && git commit -m "chore(add-books): archive the change"
 ```
 
-The critic runs `semipilot spec approve add-books`, which refuses an untagged or invalid change and otherwise writes
-`openspec/changes/add-books/semipilot/approval.json` — who approved, when, the risk tier and a **hash** of the
-proposal, specs, design and tasks. From now on, any edit to those files needs a new approval (preflight compares the
-hash and names the file that changed). You can check it any time:
+**No remote yet?** Skip the `semipilot go` that opens the request and merge the run branch yourself:
+`git checkout main && git merge --no-ff feat/add-books`, then `semipilot go add-books` archives it.
 
-```bash
-semipilot spec status add-books      # add-books: approved by You <you@…> at … (risk low, hash 3f2a…)
-```
+**Something wrong in the result?** `semipilot rollback add-books T2` undoes that task and what depends on it. Fix the
+cause, then `semipilot go add-books`.
 
-## 9. Preflight and the planner's questions
+`openspec/specs/books/spec.md` now describes how shelf behaves. The next change that touches books will modify it.
 
-In a terminal, on `main`:
+## What next
 
-```bash
-git checkout main
-semipilot preflight add-books
-```
-
-Preflight commits the change folder for you if it is the only thing uncommitted, then checks — before any model call
-— that the change validates, every scenario has a unique tag, the approval hash matches, the tree is clean and the
-agent CLI is installed. Then the planner reads the change and the repository and writes what it would otherwise have
-to guess into `openspec/changes/add-books/semipilot/open-questions.md`:
-
-```markdown
-## Q1 — Where is the list stored?
-- Question: …
-- Recommended default: ~/.shelf.json
-- Answer:
-```
-
-Fill in every `Answer:` line (copying the recommended default is fine), save, and run `semipilot preflight add-books`
-again until it prints **Ready**. Five minutes here is the best-leveraged time of the whole run.
-
-## 10. Run the loop
-
-In **a terminal tab you opened yourself** (not in the agent chat), on `main`:
-
-```bash
-semipilot run add-books              # macOS: caffeinate -i semipilot run add-books   (keeps the machine awake)
-```
-
-It creates `feat/add-books` from `main` and works unattended:
-
-1. **Plan** from the specs, `design.md` and `tasks.md`: files per task, interfaces, and which `tasks.md` items each
-   task `covers`. A plan that leaves an item uncovered, or plans to touch `openspec/`, is rejected and redone.
-2. **Two critics** (plan fidelity, plan quality) must accept it.
-3. **Locked tests first**: one test per scenario, named after its check ref — and they must **fail** before any code
-   exists (the red check).
-4. **One task at a time**, each in a fresh agent process: scope, lock and diff checks, then your `checks`. A pass →
-   one commit, with that task's `tasks.md` boxes ticked in the same commit.
-5. **Final full-suite run**, then a read-only **reviewer** grades the diff, then the **report**.
-
-At `low` risk it does not stop for you. (At `medium` it stops once — `Your turn: … plan_approval` — read
-`semipilot/implementation-plan.md`, then `semipilot approve add-books`. At `high` it also stops after every task:
-read the commit it names, then `semipilot resume add-books`.)
-
-Every stop prints `Stopped: <what>` or `Your turn: <what>` and a `Next:` command. **If anything interrupts the run**
-(closed laptop, outage, quota), nothing is lost: `semipilot resume add-books`. Never `run` again.
-
-While it runs, OpenSpec sees the progress:
-
-```bash
-openspec list                         # add-books  1/3 tasks …
-```
-
-## 11. Review
-
-```bash
-semipilot review add-books
-```
-
-The report (`openspec/changes/add-books/semipilot/report.md`) opens with the **review packet**:
-
-- the risk tier and the reviewer agent's verdict (advice, not a decision);
-- **Read first** — assumptions the loop made, the reviewer's blockers/majors, anything mechanical that stands out;
-- **Evidence per scenario** — `books › Add a book › Book is stored` → `test_add_book_stores_title_and_author` →
-  test file → task → commit, and whether that test was red before the code;
-- where the change is (files, each with the task that planned it) and a reading order, one commit at a time.
-
-Then read the commits (`git log --oneline main..feat/add-books`, `git show <sha>`). If something is wrong:
-
-| Situation | Do |
-|---|---|
-| A task built on a wrong assumption | `semipilot rollback add-books T2` — reverts T2 and everything depending on it and unticks their boxes; fix the cause, `semipilot resume add-books` |
-| The *change* itself was wrong | fix it with OpenSpec on the run branch, `/semipilot-spec-critic add-books` → `approve` again, `semipilot resume add-books` |
-| A task is blocked with a question | answer it (in `semipilot/decisions.md`, or by fixing the change and re-approving), `semipilot resume add-books` |
-
-The `semipilot-run` skill walks you through the report in chat: `/semipilot-run review add-books`.
-
-(With a knowledge layer you would now run `/semipilot-scribe add-books` on `feat/add-books` to update the cards.)
-
-## 12. Check what OpenSpec sees
-
-```bash
-openspec status --change add-books   # every artifact done, tasks ticked
-cat openspec/changes/add-books/tasks.md
-```
-
-Every `- [x]` was ticked in the commit of the task that delivered it, after your checks passed.
-
-## 13. Ship: the merge request
-
-With a GitHub/GitLab remote and `gh`/`glab` logged in:
-
-```bash
-semipilot mr add-books --dry-run     # shows the push and the description; pushes nothing
-semipilot mr add-books               # pushes feat/add-books, opens a draft request
-```
-
-The description has the tasks, **Spec changes** (requirements added/modified/removed, from the deltas), what the
-reviewer should know, the scenario checklist with commits, and the checks' output as proof. No remote yet? Merge
-locally after your review:
-
-```bash
-git checkout main && git merge --no-ff feat/add-books
-```
-
-## 14. After the merge: archive
-
-On `main`, with the merge in it:
-
-```bash
-git checkout main && git pull        # if you merged on the forge
-semipilot archive add-books
-```
-
-1. It refuses unless the change has a **completed** semiPilot run on this branch — or, for a change built with
-   `Delivery: interactive`, a holding `semipilot verify` record (unverified work never becomes part of the specs this
-   way; `--plain` overrides).
-2. It runs `openspec archive add-books`: the deltas merge into `openspec/specs/books/spec.md` (check tags included),
-   and the change moves to `openspec/changes/archive/<date>-add-books/` — with its `semipilot/` folder, so the
-   decisions and the evidence stay next to the specs they delivered.
-3. It makes an **eval task** in `harness-evals/add-books/`: the change is the input, the run's base commit is the
-   starting code, and an independent agent writes a hidden acceptance test that is kept only if it passes on the
-   merged code and fails on the base commit. (One model call; `--no-hidden-test` skips it and saves a draft.)
-4. It prints what to commit:
-
-```bash
-git add openspec/ harness-evals/ && git commit -m "chore(add-books): archive the change"
-```
-
-`openspec/specs/books/spec.md` now describes how shelf behaves — the next change that touches books will **modify**
-that capability instead of adding it.
-
-## You are done — what next
-
+- The next feature, bug or goal: [shortcut.md](../shortcut.md).
 - `semipilot status` — every change and where it stands.
 - `semipilot metrics` — first pass, rework, drift, plan → MR time, cost per change.
 - `semipilot eval --list` — the eval tasks; when you change your setup (AGENTS.md, models, harness), `semipilot eval`
@@ -386,13 +235,13 @@ that capability instead of adding it.
 
 | Message | Cause and fix |
 |---|---|
-| `not approved: …/approval.json is missing` | Step 8 was skipped or answered without `approve` — run the critic, reply `approve` |
-| `changed after approval: design.md` | A file changed after approval — `/semipilot-spec-critic add-books` → `approve` again |
+| `not approved: …/approval.json is missing` | The change was never approved: `/semipilot add-books` in the chat, then `approve` |
+| `changed after approval: design.md` | A file changed after approval: `/semipilot add-books` in the chat, then `approve` again |
 | `scenarios without a machine-checkable [check: ...] tag` | Add `[check: <test name>]` to that scenario heading, re-approve |
 | `` `openspec validate add-books` failed `` | Fix what OpenSpec reports (e.g. a scenario with 3 `#`), re-approve |
 | `the OpenSpec CLI (openspec) is not installed` | Install it, or set `openspec.command` / `openspec.validate: false` in `.semipilot/config.yaml` |
 | `AGENTS.md … {{TODO}}` / every plan rejected | Fill in AGENTS.md (step 5.2) |
-| `tests_not_red` | A locked test passed before any code existed — read it: it probably proves nothing; `semipilot resume` to go on anyway |
-| `auth_failure` / `quota_exhausted` | Log the agent CLI in again / wait for the quota; `semipilot resume add-books` |
+| `tests_not_red` | A locked test passed before any code existed — read it: it probably proves nothing; `semipilot go` to go on anyway |
+| `auth_failure` / `quota_exhausted` | Log the agent CLI in again / wait for the quota; `semipilot go add-books` |
 
 More in [troubleshooting.md](troubleshooting.md).

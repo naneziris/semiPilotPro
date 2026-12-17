@@ -229,7 +229,7 @@ def test_status_states_for_interactive_changes(hsc):
     assert change_attention(lay, FEATURE) is None  # declared: not a surprise
     verify(hsc)
     assert feature_state(lay, FEATURE, hsc.cfg) == ("built interactively, verified",
-                                                    f"merge, then `semipilot archive {FEATURE}` on the base branch")
+                                                    f"merge, then `semipilot go {FEATURE}` on the base branch")
 
 
 def test_doctor_does_not_fail_on_change_state(hsc, capsys, monkeypatch):

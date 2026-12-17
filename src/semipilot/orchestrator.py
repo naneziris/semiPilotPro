@@ -660,7 +660,10 @@ class Progress:
 
     @classmethod
     def load(cls, path: Path) -> "Progress":
-        data = json.loads(path.read_text(encoding="utf-8"))
+        return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Progress":
         known = {f for f in cls.__dataclass_fields__}  # a checkpoint from a newer semipilot may carry more
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -851,7 +854,7 @@ class Loop:
         self.progress.protect = findings
         self.reset_tree(f"{who} made a protected change")
         raise HaltRun("protected_change", f"{who}: {guard.describe(findings)} Nothing was committed; the attempt was "
-                                          f"discarded. Then `semipilot resume {self.feature}`.")
+                                          f"discarded. Then `semipilot go {self.feature}`.")
 
     def elapsed_min(self) -> float:
         return (time.monotonic() - self.t_start) / 60 + float(self.progress.budget.get("elapsed_min_before_resume", 0))
@@ -990,11 +993,11 @@ class Loop:
         if stopped == "completed":
             return (f"'{self.feature}' was already built on branch {branch} (completed).\n"
                     f"  Review it:     semipilot review {self.feature}\n"
-                    f"  Build again:   git branch -D {branch}, then semipilot run {self.feature}")
+                    f"  Build again:   git branch -D {branch}, then semipilot go {self.feature}")
         return (f"'{self.feature}' already has a run on branch {branch} (stopped: {stopped}).\n"
-                f"  Continue it:  semipilot resume {self.feature}\n"
+                f"  Continue it:  semipilot go {self.feature}\n"
                 f"  Start over:   git branch -D {branch}   (from {base if base != branch else 'your base branch'}), "
-                f"then semipilot run {self.feature}")
+                f"then semipilot go {self.feature}")
 
     def ensure_gitignore(self) -> None:
         gi = self.lay.root / ".gitignore"
@@ -1010,10 +1013,10 @@ class Loop:
         if not self.spec_path.exists():
             if openspec_mod.project_has_openspec(self.repo):
                 raise PreflightError(f"no OpenSpec change '{self.feature}' (openspec/changes/{self.feature}/). In your "
-                                     f"agent's chat run `/openspec-propose <your idea>`, then "
-                                     f"`/semipilot-spec-critic <change-id>`; `semipilot status` lists the changes.")
+                                     f"agent's chat run `/semipilot <what you want>`; "
+                                     f"`semipilot status` lists the changes.")
             raise PreflightError(f"{self.spec_rel} not found. Set up OpenSpec (`openspec init`, then `semipilot init`) "
-                                 "and write the change with `/openspec-propose`; the deprecated flow is "
+                                 "and write the change with `/semipilot`; the deprecated flow is "
                                  "`/semipilot-refine <your idea>`, then `/semipilot-spec-critic`.")
         text = self.spec_text()
         fm = parse_frontmatter(text)
@@ -1058,9 +1061,9 @@ class Loop:
                 f"{rel} uses the OpenSpec schema '{c.schema() or 'spec-driven'}', not 'semipilot': it is a plain "
                 f"OpenSpec change, so build it with /openspec-apply-change. To build it with semipilot, set "
                 f"`schema: semipilot` in {rel}/.openspec.yaml, tag every scenario with [check: <test>] and approve it "
-                f"with /semipilot-spec-critic {self.feature}.")
+                f"with /semipilot {self.feature}.")
         if not (c.dir / "proposal.md").exists():
-            raise PreflightError(f"{rel}/proposal.md not found — write the change with /openspec-propose first")
+            raise PreflightError(f"{rel}/proposal.md not found — write the change with /semipilot {self.feature} first")
         if osc.get("validate", True):
             if not openspec_mod.cli_available(self.cfg):
                 raise PreflightError(f"the OpenSpec CLI (`{openspec_mod.cli(self.cfg)[0]}`) is not installed: "
@@ -1090,7 +1093,7 @@ class Loop:
                                  "its own test, so the evidence names one scenario per test")
         problems = c.approval_problems()
         if problems:
-            raise PreflightError(f"{rel}: {problems[0]}. In your agent's chat run `/semipilot-spec-critic {self.feature}` "
+            raise PreflightError(f"{rel}: {problems[0]}. In your agent's chat run `/semipilot {self.feature}` "
                                  f"and reply `approve` (it records the approval with `semipilot spec approve {self.feature}`).")
         declared, _ = c.risk()
         try:
@@ -1131,7 +1134,7 @@ class Loop:
             where = f" on {branch}"
         if problems:
             raise PreflightError(f"{rel}{where}: {problems[0]}. Approve it again on the run branch "
-                                 f"(`/semipilot-spec-critic {self.feature}` → `approve`), then `semipilot resume {self.feature}`.")
+                                 f"(`/semipilot {self.feature}` → `approve`), then `semipilot go {self.feature}`.")
 
     def check_knowledge_layer(self) -> None:
         if not self.kl:
@@ -1233,7 +1236,7 @@ class Loop:
         if r.get("effective"):
             why = f" (raised because the plan touches {', '.join(r['escalated_by'][:4])})" if r.get("escalated_by") else ""
             gates = r.get("gates") or {}
-            asks = ("this plan waits for your approval before anything is built: `semipilot approve "
+            asks = ("this plan waits for your approval before anything is built: `semipilot go "
                     f"{self.feature}`, or `semipilot replan {self.feature} -m \"<what to change>\"`"
                     + (" — and the run stops after every task for you to read its commit" if gates.get("task_review") else "")
                     ) if gates.get("plan_approval") else "the run does not stop for a human; the review is at the end"
@@ -1436,13 +1439,13 @@ class Loop:
         cp = self.find_checkpoint()
         if not cp or not self.git.branch_exists(cp[0]):
             raise PreflightError(f"nothing to resume for '{self.feature}': no run has started yet (no checkpoint on "
-                                 f"any local branch). Start one with `semipilot run {self.feature}`.")
+                                 f"any local branch). Start one with `semipilot go {self.feature}`.")
         branch = cp[0]
         self.check_approval_still_holds(branch)
         if self.git.current_branch() != branch:
             if self.git.is_dirty():
                 raise PreflightError(f"the run is on branch {branch}, but you are on {self.git.current_branch()} with "
-                                     "uncommitted changes; commit or stash them, then `semipilot resume "
+                                     "uncommitted changes; commit or stash them, then `semipilot go "
                                      f"{self.feature}` again (it switches to {branch} itself)")
             self.git.checkout(branch)
             self.log(f"switched to the run branch {branch}")
@@ -1639,7 +1642,7 @@ class Loop:
             return
         plan_rel = self.lay.rel(self.lay.implementation_plan(self.feature))
         raise HaltRun("plan_approval", f"risk tier {self.progress.risk['effective']}: read {plan_rel}, then "
-                                       f"`semipilot approve {self.feature}` (or `semipilot replan {self.feature} -m "
+                                       f"`semipilot go {self.feature}` (or `semipilot replan {self.feature} -m "
                                        f"\"<what to change>\"`)")
 
     def _load_for_gate(self, wanted: Optional[tuple], hint: str = "") -> None:
@@ -1647,7 +1650,7 @@ class Loop:
         caller can act on (None = any)."""
         cp = self.find_checkpoint()
         if not cp or not self.git.branch_exists(cp[0]):
-            raise PreflightError(f"'{self.feature}' has no run to act on. Start one with `semipilot run {self.feature}`.")
+            raise PreflightError(f"'{self.feature}' has no run to act on. Start one with `semipilot go {self.feature}`.")
         branch = cp[0]
         if self.git.current_branch() != branch:
             if self.git.is_dirty():
@@ -1802,7 +1805,7 @@ class Loop:
             self.log(f"red check: tests of {', '.join(green)} pass before any implementation")
             if mode == "halt":
                 raise HaltRun("tests_not_red", f"the locked tests of {', '.join(green)} pass before any implementation; "
-                                               "read them, sharpen the criteria, then `semipilot resume`")
+                                               "read them, sharpen the criteria, then `semipilot go`")
         else:
             self.log("red check: every task's locked tests fail before the implementation, as they should")
 
@@ -1861,7 +1864,7 @@ class Loop:
         entry["review"] = "pending"
         self.progress.stop_reason = "task_review"
         self.progress.stop_detail = (f"risk tier {self.progress.risk['effective']}: {entry['id']} is done — read "
-                                     f"`git show {(entry.get('commit') or '')[:8]}`, then `semipilot resume {self.feature}` "
+                                     f"`git show {(entry.get('commit') or '')[:8]}`, then `semipilot go {self.feature}` "
                                      f"(or `semipilot rollback {self.feature} {entry['id']}`)")
         self.log(f"stopping for your review of {entry['id']}")
         return True
@@ -2179,11 +2182,11 @@ class Loop:
                         "yourself, or widen `harnesses.<harness>.allow` / narrow `protect`)")
         L += ["", "## 9. Warnings"] + ([f"- {w}" for w in warn] or ["_None._"])
         L += ["", "## 10. Next steps", "",
-              f"- Wrong assumption? `semipilot rollback {p.feature} T<n>` then fix the spec and `semipilot resume {p.feature}`"
-              + (" (an edit to the change needs a new approval: `/semipilot-spec-critic`)" if self.change else ""),
-              f"- Blocked or interrupted? answer in the spec / decisions, then `semipilot resume {p.feature}`",
+              f"- Wrong assumption? `semipilot rollback {p.feature} T<n>` then fix the spec and `semipilot go {p.feature}`"
+              + (f" (an edit to the change needs a new approval: `/semipilot {p.feature}`)" if self.change else ""),
+              f"- Blocked or interrupted? answer in the spec / decisions, then `semipilot go {p.feature}`",
               "- Happy? review the diff" + (", run the semipilot-scribe skill with implementation-plan.md (cards, ADRs, changelog)" if self.kl else "")
-              + f", then `semipilot mr {p.feature}` pushes the branch and opens a draft merge request (or open it "
+              + f", then `semipilot go {p.feature}` pushes the branch and opens a draft merge request (or open it "
                 "yourself; the loop never pushes on its own). Draft below.", ""]
         if p.mr.get("url"):
             L[-2:-2] = [f"- Merge request: {p.mr['url']}"]

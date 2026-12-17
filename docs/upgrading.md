@@ -8,7 +8,7 @@ over; a run interrupted on 0.5 resumes on 0.6.
 ```bash
 pipx install --force git+https://github.com/naneziris/semiPilotPro.git@v9
 cd your-repo
-semipilot init            # installs the new /semipilot skill next to the others (0.6.0)
+semipilot init            # installs the new /semipilot skill next to the others
 semipilot doctor          # new lines: the effort flag, the models and effort in force
 ```
 

@@ -23,8 +23,8 @@ VS Code: `chat.useAgentSkills` must be on (default). Restart the chat session af
 | Message | Fix |
 |---|---|
 | `no OpenSpec change '<id>'` | `/openspec-propose <idea>` in chat; `semipilot status` lists the changes |
-| `not approved: …/semipilot/approval.json is missing` | `/semipilot-spec-critic <id>`, reply `approve` |
-| `declares Delivery: loop — build it with semipilot run` (verify) | The change was not declared interactive. Run the loop, or — if it was already built in a chat — `semipilot verify <id> --interactive` (recorded as declared after the build) |
+| `not approved: …/semipilot/approval.json is missing` | `/semipilot <id>` in the chat, reply `approve` |
+| `declares Delivery: loop — build it with semipilot go` (verify) | The change was not declared interactive. Run the loop, or — if it was already built in a chat — `semipilot verify <id> --interactive` (recorded as declared after the build) |
 | `interactive delivery is not allowed for a high-risk change` / `the change is high risk (raised by …)` | The declared tier, or sensitive paths in the diff (`autonomy.escalate`), make it high: roll the work back and `semipilot run <id>` |
 | `… needs a reason` / `needs --reason` | Interactive at medium risk: give the reason on the `Delivery:` line (then approve again) or pass `--reason "<why>"` to `verify` |
 | `no test names the check ref(s) <refs>` | Every scenario's check needs a committed test whose file (matching `tests.patterns`) contains the ref — name the test after it |
@@ -32,7 +32,7 @@ VS Code: `chat.useAgentSkills` must be on (default). Restart the chat session af
 | `nothing to verify` | No diff against the base: run `verify` on the work branch before the merge, or pass `--base` |
 | `the change was edited after semipilot verify` (archive) | Approve the change again, then `semipilot verify` again on a branch, merge, archive |
 | `tasks ticked without a run or a verification` (status) | Built with `/openspec-apply-change` although the change says loop: `semipilot verify <id> --interactive`, or roll back and `semipilot run <id>` |
-| `changed after approval: <files>` | A file of the change was edited after the approval (on this branch, or on the run branch for `resume`). Re-run the critic and `approve` |
+| `changed after approval: <files>` | A file of the change was edited after the approval (on this branch, or on the run branch for `resume`). `/semipilot <id>` in the chat, then `approve` again |
 | `scenarios without a machine-checkable [check: ...] tag` / `check ref(s) used by more than one scenario` | Tag each scenario heading with its own `[check: <test name>]`, then re-approve |
 | `` `openspec validate <id>` failed `` | Fix what OpenSpec reports, re-approve. On a machine where the CLI cannot be installed: `openspec.validate: false` |
 | `the OpenSpec CLI (openspec) is not installed` | `npm i -g @fission-ai/openspec`, or the standalone binary in `openspec.command` |
@@ -43,7 +43,7 @@ VS Code: `chat.useAgentSkills` must be on (default). Restart the chat session af
 | `acceptance criteria without a machine-checkable [check: …] tag` | Tag each criterion (the refiner's acceptance-criteria guide) |
 | `working tree is dirty` | Commit or stash. The check is repository-wide on purpose: rollbacks use `git reset --hard`. Changes you want to keep uncommitted (agent files, local scripts): list them under `git.local_paths` — they are then ignored, never committed and kept through resets |
 | `expected_files include …, which the user keeps local` / `BLOCKED: needs package.json` | The feature needs a file in `git.local_paths`: commit your local change to it, or take it out of `local_paths`, then `resume` |
-| `'<feature>' already has a run on branch …` | An earlier run was interrupted or stopped: `semipilot resume <feature>`. To start over instead: `git branch -D <branch>`, then `run` |
+| `'<feature>' already has a run on branch …` | An earlier run was interrupted or stopped: `semipilot go <feature>` continues it. To start over instead: `git branch -D <branch>`, then `run` |
 | `branch … already exists` | A branch of that name exists that no semipilot run made: delete it, or `--branch other-name` |
 | `you are on <branch>, the branch of an earlier semipilot run` | `git checkout main`, or `--stack` to build on top of it |
 | `knowledge layer unhealthy` | `semipilot kb validate` and fix what it reports |
@@ -57,7 +57,7 @@ VS Code: `chat.useAgentSkills` must be on (default). Restart the chat session af
 `harnesses.copilot.prompt_file_threshold` (96 KiB) are written to a file in the run folder that the agent reads,
 and failing check output pasted into the next prompt is capped (`check_output_max_bytes`, colour codes stripped,
 long lines cut). If it still happens, your shell environment itself is very large (`env | wc -c`); lower the
-threshold. Then `semipilot resume <feature>`.
+threshold. Then `semipilot go <feature>`.
 
 **`nothing to resume`.** No run of the feature has started yet (no checkpoint on any local branch) — use `run`.
 Since 0.2.2 `resume` finds the checkpoint on the run branch from whatever branch you are on.
@@ -77,7 +77,7 @@ fix (a missing service, a flaky test).
 **A locked test was changed by the test-fixer.** It may only change imports, names and signatures. The report lists
 the edit under *Warnings* — review it like any other diff.
 
-**`auth_failure` mid-run.** The login expired. Log in again and `semipilot resume <feature>`. For long runs on
+**`auth_failure` mid-run.** The login expired. Log in again and `semipilot go <feature>`. For long runs on
 tokens with a known expiry, set `SEMIPILOT_TOKEN_EXPIRES_AT` so preflight warns you.
 
 **`quota_exhausted`.** Premium requests, usage limit or credit balance ran out. Wait for the reset (or raise the
@@ -112,7 +112,7 @@ name the files. Read `implementation-plan.md` and `semipilot approve <feature>`;
 `autonomy.escalate.medium` to your own list (`[]` for none).
 
 **`semipilot approve` says "not ready for that".** The run is not stopped at a plan-approval gate — `semipilot status`
-shows where it is. After a `task_review` stop the command is `semipilot resume`.
+shows where it is. After a `task_review` stop the command is `semipilot go`.
 
 **I approved the plan and it asks again.** The plan changed after the approval (a `replan`, or a run that had to
 plan again). An approval covers one plan, identified by its hash.

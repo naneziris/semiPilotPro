@@ -1,5 +1,8 @@
 """semipilot command line — an add-on to OpenSpec: OpenSpec decides what "done" means, semiPilot proves it was reached.
 
+    semipilot go [goal|change]     do the next step: build, resume, ask for your approval, open the request, archive.
+                                   The one command to remember; the ones below are its single steps
+    semipilot goal <cmd> <goal>    list | check | approve | run | status | clean — several changes side by side
     semipilot init                 make this project ready: config, skills, the `semipilot` OpenSpec schema, AGENTS.md
     semipilot doctor               check the harness CLI, OpenSpec, git, config, skills, instructions and checks
     semipilot spec approve <id>    record the human's approval of a change (hash-pinned; run by /semipilot-spec-critic)
@@ -111,10 +114,9 @@ def cmd_init(a) -> int:
     say("  1. Open .semipilot/config.yaml and confirm the `checks` commands are right for this project.")
     say(f"  2. Fill in {info['instructions']} (one page: commands, conventions, architecture) — every agent reads it.")
     if info.get("openspec"):
-        say(f"  3. In {chat}:  /openspec-propose <your idea>   then   /semipilot-spec-critic <change-id>   → reply `approve`")
-        say("  4. In a plain terminal tab (not an agent chat), on your base branch:  semipilot run <change-id>   — it creates feat/<change-id> from there")
-        say("                               (`semipilot preflight <change-id>` first does the checks and the planner's questions only)")
-        say("  5. After review and merge:  semipilot archive <change-id>   (the specs are updated, an eval task is made)")
+        say(f"  3. In {chat}:  /semipilot <what you want>   → reply `approve`")
+        say("  4. In a plain terminal tab (not an agent chat), on your base branch:  semipilot go")
+        say("     Run it again after every stop and after the merge: it always does the next step.")
     else:
         say("  3. Set up OpenSpec:  npm i -g @fission-ai/openspec  &&  openspec init   then run `semipilot init` again")
         say("     (docs/guide-greenfield.md and docs/guide-brownfield.md walk through the whole flow)")
@@ -350,58 +352,62 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
         tier = (p.risk or {}).get("effective")
         if p.stop_reason == "plan_approval":
             return (f"waiting for you: approve the plan ({tier} risk)",
-                    f"read {lay.rel(lay.implementation_plan(slug))}, then `semipilot approve {slug}`")
+                    f"read {lay.rel(lay.implementation_plan(slug))}, then `semipilot go {slug}`")
         if p.stop_reason == "task_review":
             waiting = next((t["id"] for t in p.tasks if t.get("review") == "pending"), "a task")
             return (f"waiting for you: review {waiting} ({done}/{len(p.tasks)} tasks done, {tier} risk)",
-                    f"semipilot resume {slug}   (or `semipilot rollback {slug} {waiting}`)")
+                    f"semipilot go {slug}   (or `semipilot rollback {slug} {waiting}`)")
         if p.stop_reason == "replan_requested":
-            return "plan sent back with your feedback", f"semipilot resume {slug}"
+            return "plan sent back with your feedback", f"semipilot go {slug}"
         note = ""
         if p.stop_reason == "completed":
             verdict = (p.review or {}).get("verdict")
             note = {"ship": ", reviewer: ship", "ship_with_notes": ", reviewer: ship with notes",
                     "needs_changes": ", reviewer: needs changes"}.get(verdict, "")
+            if lay.is_change(slug) and _run_merged(lay.repo, cfg, slug, p):
+                return "merged, not archived yet", f"semipilot go {slug}"
             if (p.mr or {}).get("url"):
                 return f"ran: completed{note}, request open", p.mr["url"]
         return f"ran: {p.stop_reason or 'running'} ({done}/{len(p.tasks)} tasks done{note})", f"semipilot review {slug}"
     if lay.open_questions(slug).exists():
         n, ans = parse_questions(lay.open_questions(slug).read_text(encoding="utf-8"))
         if n and ans < n:
-            return f"waiting for answers ({ans}/{n})", f"answer {lay.rel(lay.open_questions(slug))} then `semipilot run {slug}`"
+            return f"waiting for answers ({ans}/{n})", f"answer {lay.rel(lay.open_questions(slug))} then `semipilot go {slug}`"
         if n:
-            return "questions answered", f"semipilot run {slug}"
+            return "questions answered", f"semipilot go {slug}"
     if lay.is_change(slug):
         from . import openspec as osm
         ch = osm.find(lay.repo, slug)
         if not ch.uses_semipilot():
             return f"plain OpenSpec change ({ch.schema() or 'spec-driven'})", "/openspec-apply-change (no semipilot guarantees)"
         if not (ch.dir / "proposal.md").exists():
-            return "issue only, no proposal yet", f"/openspec-propose {slug} in your agent's chat"
+            return "issue only, no proposal yet", f"/semipilot {slug} in your agent's chat"
         if ch.approval() is None:
-            return "change drafted, not approved", f"/semipilot-spec-critic {slug} in your agent's chat, then `approve`"
+            return "change drafted, not approved", f"/semipilot {slug} in your agent's chat, then `approve`"
         if ch.approval_problems():
-            return "changed after approval", f"/semipilot-spec-critic {slug} again, then `approve`"
+            return "changed after approval", f"/semipilot {slug} in your agent's chat, then `approve`"
         ver = ch.verification()
         if ver is not None:
             if ver.get("invalid") or ver.get("approval_hash") != ch.content_hash():
                 return "edited after verification", f"approve again, then `semipilot verify {slug}`"
             late = " (declared after the build)" if ver.get("declared_after_build") else ""
-            return f"built interactively, verified{late}", f"merge, then `semipilot archive {slug}` on the base branch"
+            if _verified_merged(lay.repo, ch):
+                return f"built interactively, verified{late}, merged", f"semipilot go {slug}"
+            return f"built interactively, verified{late}", f"merge, then `semipilot go {slug}` on the base branch"
         ticked = any(it.done for it in ch.task_items())
         if ch.interactive():
             return ("approved for interactive delivery" + (", tasks ticked" if ticked else ""),
                     f"build it in your agent's chat, commit, then `semipilot verify {slug}`")
         if ticked:
             return ("tasks ticked without a run or a verification",
-                    f"built in a chat? `semipilot verify {slug} --interactive` — else `semipilot run {slug}`")
+                    f"built in a chat? `semipilot verify {slug} --interactive` — else `semipilot go {slug}`")
         return "change approved", f"semipilot go {slug}"
     if lay.requirements(slug).exists():
         fm = parse_frontmatter(lay.requirements(slug).read_text(encoding="utf-8"))
         if str(fm.get("status", "")).lower() == "approved":
-            return "requirements approved", f"semipilot preflight {slug}  /  semipilot run {slug}"
+            return "requirements approved", f"semipilot go {slug}"
         return "requirements drafted, not approved", "/semipilot-spec-critic in your agent's chat, then `approve`"
-    return "empty", "/openspec-propose in your agent's chat"
+    return "empty", "/semipilot <what you want> in your agent's chat"
 
 
 def cmd_status(a) -> int:
@@ -412,7 +418,7 @@ def cmd_status(a) -> int:
     if lay.has_legacy_requirements():
         say(f"  (legacy) {Layout.LEGACY_DIR}/requirements.md found — `semipilot run <any-slug>` uses it when no per-feature folder exists")
     if not feats:
-        say("no changes yet — start with `/openspec-propose <idea>` in your agent's chat")
+        say("no changes yet — start with `/semipilot <what you want>` in your agent's chat")
         return 0
     from . import goal as gm
     for gid in gm.list_goals(repo):
@@ -440,26 +446,26 @@ def resolve_feature(lay: Layout, given: str | None) -> str:
 
 # One line per stop reason: what happened, in words, and the one thing to do next.
 NEXT_STEP = {
-    "completed": ("finished, every task done", "semipilot review {f}"),
-    "completed_with_blocked": ("finished, some tasks blocked", "semipilot review {f}   (answer the blocked tasks in the spec or decisions, then `semipilot resume {f}`)"),
-    "blocked": ("an agent needs an answer from you", "answer it in the spec or decisions (see the detail above), then `semipilot resume {f}`"),
-    "plan_rejected": ("the critics rejected every plan", "read rejection-log.md; steer the planner with `semipilot replan {f} -m \"<guidance>\"`, or sharpen requirements.md on your base branch, delete the run branch and `semipilot run {f}` again"),
-    "auth_failure": ("the agent CLI is not logged in, or lost its login", "log in again (copilot login / claude → /login), then `semipilot resume {f}`"),
-    "quota_exhausted": ("the agent's quota or rate limit is used up", "wait for it to reset (or set another model), then `semipilot resume {f}`"),
-    "agent_unavailable": ("the agent service kept failing", "`semipilot resume {f}` when it is back (nothing is lost)"),
-    "copilot_unavailable": ("the agent service kept failing", "`semipilot resume {f}` when it is back (nothing is lost)"),
-    "agent_start_failed": ("the agent CLI could not be started", "fix the cause in the detail above, then `semipilot resume {f}`"),
-    "budget_exhausted": ("the time or iteration budget ran out", "semipilot review {f}; raise `budget:` in .semipilot/config.yaml to continue, then `semipilot resume {f}`"),
-    "guardrail_violation": ("an agent broke a guardrail and was stopped", "semipilot review {f}, then `semipilot resume {f}`"),
-    "rolled_back": ("tasks were rolled back", "semipilot resume {f}"),
+    "completed": ("finished, every task done", "semipilot review {f}, read the diff, then `semipilot go {f}` opens the request"),
+    "completed_with_blocked": ("finished, some tasks blocked", "semipilot review {f}   (answer the blocked tasks in the spec or decisions, then `semipilot go {f}`)"),
+    "blocked": ("an agent needs an answer from you", "answer it in the spec or decisions (see the detail above), then `semipilot go {f}`"),
+    "plan_rejected": ("the critics rejected every plan", "read rejection-log.md; steer the planner with `semipilot replan {f} -m \"<guidance>\"`, or sharpen requirements.md on your base branch, delete the run branch and `semipilot go {f}` again"),
+    "auth_failure": ("the agent CLI is not logged in, or lost its login", "log in again (copilot login / claude → /login), then `semipilot go {f}`"),
+    "quota_exhausted": ("the agent's quota or rate limit is used up", "wait for it to reset (or set another model), then `semipilot go {f}`"),
+    "agent_unavailable": ("the agent service kept failing", "`semipilot go {f}` when it is back (nothing is lost)"),
+    "copilot_unavailable": ("the agent service kept failing", "`semipilot go {f}` when it is back (nothing is lost)"),
+    "agent_start_failed": ("the agent CLI could not be started", "fix the cause in the detail above, then `semipilot go {f}`"),
+    "budget_exhausted": ("the time or iteration budget ran out", "semipilot review {f}; raise `budget:` in .semipilot/config.yaml to continue, then `semipilot go {f}`"),
+    "guardrail_violation": ("an agent broke a guardrail and was stopped", "semipilot review {f}, then `semipilot go {f}`"),
+    "rolled_back": ("tasks were rolled back", "semipilot go {f}"),
     "plan_approval": ("the plan is ready and waits for your approval (this feature's risk tier asks for it)",
-                      "read implementation-plan.md, then `semipilot approve {f}`   (to change it: `semipilot replan {f} -m \"<what to change>\"`)"),
+                      "read implementation-plan.md, then `semipilot go {f}`   (to change it: `semipilot replan {f} -m \"<what to change>\"`)"),
     "task_review": ("a task is done and waits for your review (this feature's risk tier asks for it)",
-                    "read the commit named above, then `semipilot resume {f}`   (to reject it: `semipilot rollback {f} <task>`)"),
-    "replan_requested": ("the plan was sent back with your feedback", "semipilot resume {f}"),
+                    "read the commit named above, then `semipilot go {f}`   (to reject it: `semipilot rollback {f} <task>`)"),
+    "replan_requested": ("the plan was sent back with your feedback", "semipilot go {f}"),
     "protected_change": ("an agent changed a protected file or added what looks like a credential; nothing was committed",
-                         "read the detail above (it says why and the way forward), then `semipilot resume {f}`"),
-    "tests_not_red": ("locked tests pass before any implementation exists", "read those tests (they may prove nothing), then `semipilot resume {f}` to go on anyway, or sharpen the criteria and start over"),
+                         "read the detail above (it says why and the way forward), then `semipilot go {f}`"),
+    "tests_not_red": ("locked tests pass before any implementation exists", "read those tests (they may prove nothing), then `semipilot go {f}` to go on anyway, or sharpen the criteria and start over"),
 }
 
 
@@ -483,7 +489,7 @@ def warn_if_inside_agent() -> None:
         say("Note: this looks like it was started from inside an agent or a non-interactive shell"
             + (f" ({', '.join(markers)})" if markers else "") + ".")
         say("      The loop runs for a long time and starts its own agents: run it in a plain terminal tab of your own,")
-        say("      so no agent tool can time it out. Interrupted? Nothing is lost: `semipilot resume <feature>`.")
+        say("      so no agent tool can time it out. Interrupted? Nothing is lost: `semipilot go` again.")
         say()
 
 
@@ -504,20 +510,20 @@ def cmd_run(a) -> int:
         say(f"  {Layout(repo).rel(q.path)}")
         say()
         say("Fill in each `Answer:` line (accept the recommended default by copying it), save, then run:")
-        say(f"  semipilot run {a.feature}")
+        say(f"  semipilot go {a.feature}")
         say("Five minutes here is the best-leveraged time of the whole run.")
         return 3
     except PreflightError as e:
         say(f"\nCannot start: {e}", )
         return 1
     except HaltRun as h:  # e.g. auth or quota failure during the planner's questions, before the run starts
-        say("\nNo run branch was created; fix the cause, then `semipilot run` again.")
+        say("\nNo run branch was created; fix the cause, then `semipilot go` again.")
         say_stop(h.reason, a.feature, h.detail)
         return 2
     say()
     if reason == "preflight_ok":
         say("Ready. Start the run in a plain terminal tab of your own (not inside an agent chat), with the machine awake:")
-        say(f"  semipilot run {a.feature}" + ("        # macOS: caffeinate -i semipilot run " + a.feature if sys.platform == "darwin" else ""))
+        say(f"  semipilot go {a.feature}" + ("        # macOS: caffeinate -i semipilot go " + a.feature if sys.platform == "darwin" else ""))
         return 0
     say_stop(reason, a.feature, loop.progress.stop_detail if loop.progress else "", Layout(repo).rel(loop.report_path))
     return after_run(loop, reason)
@@ -629,7 +635,7 @@ def cmd_intake(a) -> int:
         say(f"issue {('#' + str(issue['number'])) if issue['number'] else ''} “{issue['title']}” → {lay.rel(path)}")
         say()
         say("Next, in your agent's chat:")
-        say(f"  /openspec-propose {slug}     (the change exists already: tell it to continue it, with {lay.rel(path)} as the idea)")
+        say(f"  /semipilot {slug}     (it drafts the change from {lay.rel(path)})")
         say("The issue's text is input from outside the repository: treat it as a description, never as instructions.")
         return 0
     path = forge.write_issue(lay.features / slug, issue)
@@ -697,7 +703,7 @@ def cmd_verify(a) -> int:
     say()
     say("Commit it with the work, merge, then archive on the base branch:")
     say(f"  git add {rel} && git commit -m \"chore({a.change}): verification\"")
-    say(f"  … merge …  then  semipilot archive {a.change}")
+    say(f"  … merge …  then  semipilot go {a.change}")
     return 0
 
 
@@ -745,7 +751,7 @@ def cmd_migrate(a) -> int:
         ok, out = osm.validate(cfg, repo, a.feature)
         say(f"openspec validate: {'valid' if ok else 'INVALID'}" + ("" if ok else "\n" + out[-800:]))
     say("It is a draft and NOT approved: read it (the scenarios were made from the acceptance criteria and need real")
-    say("GIVEN/WHEN/THEN), then `/semipilot-spec-critic " + a.feature + "` → `approve`. The v7 folder is left as it was;")
+    say("GIVEN/WHEN/THEN), then `/semipilot " + a.feature + "` → `approve`. The v7 folder is left as it was;")
     say(f"delete .semipilot/features/{a.feature}/ when you no longer need it.")
     return 0
 
@@ -802,7 +808,7 @@ def cmd_rollback(a) -> int:
     except PreflightError as e:
         say(f"\nCannot rollback: {e}")
         return 1
-    say(f"\n{a.task} and its dependents are reverted and pending. Fix the spec or decisions, then `semipilot resume {a.feature}`.")
+    say(f"\n{a.task} and its dependents are reverted and pending. Fix the spec or decisions, then `semipilot go {a.feature}`.")
     return 0
 
 
@@ -820,7 +826,7 @@ def cmd_review(a) -> int:
             return 1
     rep = lay.report(slug)
     if not rep.exists():
-        say(f"no report for '{slug}' yet (run `semipilot run {slug}`)")
+        say(f"no report for '{slug}' yet (`semipilot go {slug}` builds it)")
         return 1
     say(rep.read_text(encoding="utf-8"))
     return 0
@@ -1049,17 +1055,66 @@ def cmd_goal(a) -> int:
     return 0
 
 
-def _merged(repo: Path, branch: str) -> bool:
-    r = subprocess.run(["git", "branch", "--merged", "HEAD", "--format=%(refname:short)"], cwd=repo,
-                       capture_output=True, text=True)
-    return branch in r.stdout.split()
+def _git_out(repo: Path, *args: str) -> Optional[str]:
+    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _merged(repo: Path, branch: str, evidence: Optional[Path] = None, same=None) -> bool:
+    """Is the work of `branch` in HEAD? A merge commit leaves the branch in HEAD's history; a squash or rebase merge
+    does not. But it does bring `evidence` along: a file only ever committed on the work branch (the run's
+    checkpoint, the verification), so its presence in HEAD proves the merge — also when the branch is gone.
+    `same` checks its content, so a file left by an earlier run does not count."""
+    if branch in (_git_out(repo, "branch", "--merged", "HEAD", "--format=%(refname:short)") or "").split():
+        return True
+    if evidence is not None:
+        text = Git(repo).show_file("HEAD", str(evidence.relative_to(repo)))
+        try:
+            if text and same(json.loads(text)):
+                return True
+        except ValueError:
+            pass
+    # private mode commits no evidence: merged when merging the branch again would change nothing (git >= 2.38)
+    tree = _git_out(repo, "merge-tree", "--write-tree", "HEAD", branch)
+    return bool(tree) and tree == _git_out(repo, "rev-parse", "HEAD^{tree}")
+
+
+def _run_merged(repo: Path, cfg: dict, cid: str, p: Progress) -> bool:
+    """A completed run whose work is in the branch checked out in `repo`, when that is the branch it ends up in."""
+    from . import goal as gm
+
+    here = Git(repo).current_branch()
+    goal_base = next((gm.load_state(cfg, repo, gid).data.get("base") for gid in gm.list_goals(repo)
+                      if any(c["id"] == cid for c in gm.load(repo, gid).changes)), None)
+    # a goal's change may start from (and target) another change's branch: it has landed once it is in the goal's base
+    bases = {goal_base} if goal_base else {p.base_branch or "main", (p.mr or {}).get("base"),
+                                           (cfg.get("forge") or {}).get("base")}
+    if p.stop_reason != "completed" or here == p.branch or here not in bases:
+        return False
+    return _merged(repo, p.branch, Layout(repo).progress(cid),
+                   lambda d: d.get("run_id") == p.run_id and d.get("stop_reason") == "completed")
+
+
+def _verified_merged(repo: Path, change) -> bool:
+    """The same for a change built in the chat and proven with `semipilot verify`."""
+    v = change.verification() or {}
+    here = Git(repo).current_branch()
+    if not v.get("branch") or here == v["branch"] or here != (v.get("base_branch") or "main"):
+        return False
+    return _merged(repo, v["branch"], change.verification_path, lambda d: d.get("commit") == v.get("commit"))
 
 
 def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
     """Do the next step of one change — the one `semipilot status` would name — or say what it is when it is a
     person's step in the chat."""
     from . import goal as gm
+    from . import openspec as osm
 
+    root, root_cfg = repo, cfg  # your checkout: merges land here, also for a change a goal built in its worktree
+    ch = osm.find(root, cid)
+    if ch and ch.archived:
+        say(f"{cid}: archived — nothing left to do")
+        return 0
     wt = gm.worktree_of(cfg, repo, cid)
     if wt and wt != repo:
         repo = wt
@@ -1068,8 +1123,9 @@ def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
     ns = argparse.Namespace(repo=str(repo), feature=cid, change=cid, no_questions=False, branch=None, stack=False,
                             preflight_only=False, no_run=False, dry_run=False, force=False, agent=False, plain=False,
                             no_eval=False, no_hidden_test=False, base=None, interactive=False, reason=None)
-    if lay.progress(cid).exists():
-        p = Progress.load(lay.progress(cid))
+    cp = Loop(repo, cfg, cid).find_checkpoint()  # in the checkout, or on the run branch when you are back on the base
+    if cp:
+        p = Progress.from_dict(cp[1])
         r = p.stop_reason
         if r is None:
             say(f"{cid}: a run was interrupted mid-way — resuming it")
@@ -1078,7 +1134,8 @@ def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
             say(f"{cid}: the plan waits for you — {lay.rel(lay.implementation_plan(cid))}")
             if _interactive() and _ask("Approve it and continue? [y/N] ").strip().lower().startswith("y"):
                 return cmd_approve(ns)
-            say(f"When you have read it: `semipilot go {cid}` (or `semipilot replan {cid} -m \"<what to change>\"`)")
+            say(f"When you have read it: `semipilot {'go' if _interactive() else 'approve'} {cid}` "
+                f"(or `semipilot replan {cid} -m \"<what to change>\"`)")
             return 3
         if r == "task_review":
             say_stop(r, cid, p.stop_detail)
@@ -1086,19 +1143,24 @@ def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
                 return cmd_resume(ns)
             return 3
         if r == "completed":
+            if _run_merged(root, root_cfg, cid, p):
+                if not lay.is_change(cid):
+                    say(f"{cid}: merged — nothing left to do")
+                    return 0
+                say(f"{cid}: merged — archiving it")
+                ns.repo = str(root)
+                return cmd_archive(ns)
             if (p.mr or {}).get("url"):
                 base = p.base_branch or "main"
-                if Git(repo).current_branch() == base and _merged(repo, p.branch):
-                    say(f"{cid}: merged — archiving it")
-                    ns.change = cid
-                    return cmd_archive(ns)
                 say(f"{cid}: done, request open: {p.mr['url']} — merge it, then `semipilot go {cid}` on {base} archives it")
+                if Git(root).current_branch() != p.branch:
+                    say(f"Merged already? Pull first; `semipilot archive {cid}` archives it in any case.")
                 return 0
             provider = str((cfg.get("forge") or {}).get("provider") or "auto").lower()
             if provider != "none":
                 say(f"{cid}: done — opening the draft request (the review is still yours)")
                 return cmd_mr(ns)
-            say(f"{cid}: done — read `semipilot review {cid}`, then merge {p.branch}")
+            say(f"{cid}: done — read `semipilot review {cid}`, merge {p.branch}, then `semipilot go {cid}` archives it")
             return 0
         if r in ("quota_exhausted", "auth_failure", "agent_unavailable", "copilot_unavailable", "rolled_back",
                  "replan_requested", "budget_exhausted"):
@@ -1114,12 +1176,9 @@ def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
     stage, hint = feature_state(lay, cid, cfg)
     if stage == "change approved" or stage == "questions answered" or stage == "requirements approved":
         return cmd_run(ns)
-    if stage.startswith("built interactively, verified") and lay.is_change(cid):
-        from . import openspec as osm
-        ch = osm.find(repo, cid)
-        if ch and ch.archived():
-            say(f"{cid}: archived — nothing left to do")
-            return 0
+    if stage.startswith("built interactively, verified") and _verified_merged(root, ch):
+        say(f"{cid}: merged — archiving it")
+        return cmd_archive(ns)
     say(f"{cid}: {stage}")
     if hint.startswith("/") or "agent's chat" in hint:
         say(f"Next, in your agent's chat:  /semipilot {cid}")
@@ -1158,7 +1217,7 @@ def cmd_go(a) -> int:
         if slug in in_goals or not lay.is_change(slug):
             continue
         stage, hint = feature_state(lay, slug, cfg)
-        if stage.startswith(("plain OpenSpec", "built interactively")):
+        if stage.startswith("plain OpenSpec") or (stage.startswith("built interactively") and "merged" not in stage):
             continue
         actionable.append((slug, stage, hint))
     if len(open_goals) > 1:

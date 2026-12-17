@@ -247,7 +247,7 @@ hand thus becomes a task the loop is measured against.
 
 1. refuses a semipilot change without a completed run or a holding verification on this branch (both arrive with the
    merge), and refuses on the run or work branch itself — unless `--plain`, which archives without the steps below.
-   A verification holds when the change was not edited after it and its commit is part of this branch; files it
+   A verification holds when the change was not edited after it and its work is part of this branch (a squash or rebase merge counts); files it
    covered that changed after it are a warning, not a refusal (on the base branch that can be someone else's merge);
 2. runs `openspec archive <id> --yes`: the deltas merge into `openspec/specs/`, the folder moves to
    `openspec/changes/archive/<date>-<id>/` with `semipilot/` inside;

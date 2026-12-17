@@ -1,18 +1,19 @@
 # The skill pack
 
-semiPilot's interactive half is five skills (four current, one deprecated) next to OpenSpec's own (`/openspec-propose`, …) in the open [Agent Skills](https://agentskills.io) format — a folder
+semiPilot's interactive half is six skills (five current, one deprecated) next to OpenSpec's own (`/openspec-propose`, …) in the open [Agent Skills](https://agentskills.io) format — a folder
 with a `SKILL.md` (YAML frontmatter + instructions) and supporting `references/`, `examples/`, `scripts/` and
 `assets/`. The same folders work in VS Code Copilot chat, Copilot CLI and Claude Code.
 
 | Skill | Use it to | Invoke |
 |---|---|---|
+| [`semipilot`](../skills/semipilot/) | **start here**: say what you want; it picks the path, drafts the change or goal, has it reviewed and records your `approve`. With an id, it picks up where that change stands | `/semipilot <what you want>` |
 | [`semipilot-spec-critic`](../skills/semipilot-spec-critic/) | Gate 1: review an OpenSpec change (tagged scenarios, coverage, impact, size, risk tier); on your `approve`, record the hash-pinned approval with `semipilot spec approve` | `/semipilot-spec-critic [change-id]`, then `approve` |
 | [`semipilot-run`](../skills/semipilot-run/) | preflight, the planner's questions, plan approval and task review, status, the review packet walk-through, rollback/resume, the merge request | `/semipilot-run review <feature>` |
 | [`semipilot-scribe`](../skills/semipilot-scribe/) | after review: update cards, ADRs, dependencies, changelog from the plan's list | `/semipilot-scribe <feature>` |
 | [`semipilot-knowledge`](../skills/semipilot-knowledge/) | bootstrap and maintain the knowledge layer; impact analysis; AGENTS.md | `/semipilot-knowledge bootstrap` |
-| [`semipilot-refine`](../skills/semipilot-refine/) — **deprecated** | the v7 front end (`requirements.md`); replaced by `/openspec-propose` with the `semipilot` schema; removed in 0.6 | `/semipilot-refine <idea>` |
+| [`semipilot-refine`](../skills/semipilot-refine/) — **deprecated** | the v7 front end (`requirements.md`); replaced by `/openspec-propose` with the `semipilot` schema; removed in 0.7 | `/semipilot-refine <idea>` |
 
-To write a change, use OpenSpec's `/openspec-propose` (installed by `openspec init`). Use `/openspec-apply-change`
+To write a change, use `/semipilot`, or OpenSpec's `/openspec-propose` (installed by `openspec init`) to do it by hand. Use `/openspec-apply-change`
 on a semipilot change only when its proposal says `Delivery: interactive` (then prove it with `semipilot verify`);
 otherwise `semipilot run` replaces it.
 

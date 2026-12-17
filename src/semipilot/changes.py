@@ -145,13 +145,13 @@ def verify(repo: Path, cfg: dict, change_id: str, base: Optional[str] = None, de
     late = False
     if mode != "interactive":
         if not declare:
-            raise ChangeError(f"'{change_id}' declares Delivery: {mode} — build it with `semipilot run {change_id}`. "
+            raise ChangeError(f"'{change_id}' declares Delivery: {mode} — build it with `semipilot go {change_id}`. "
                               "If it was already built in a chat, pass --interactive: the record then says the "
                               "delivery mode was declared after the build")
         late = True
         if tier == "high":
             raise ChangeError("interactive delivery is not allowed for a high-risk change — roll the work back and "
-                              f"build it with `semipilot run {change_id}`")
+                              f"build it with `semipilot go {change_id}`")
         if tier == "medium" and not reason:
             raise ChangeError("a medium-risk change built interactively needs --reason \"<why the loop was not worth it>\"")
     git = Git(repo)
@@ -175,11 +175,11 @@ def verify(repo: Path, cfg: dict, change_id: str, base: Optional[str] = None, de
     if assessed["effective"] == "high":
         by_paths = f" (raised by {', '.join(assessed['escalated_by'][:5])})" if assessed["escalated_by"] else ""
         raise ChangeError(f"the change is high risk{by_paths}: interactive delivery is not allowed — build it with "
-                          f"`semipilot run {change_id}`")
+                          f"`semipilot go {change_id}`")
     if assessed["effective"] == "medium" and not (reason or declared_reason):
         raise ChangeError(f"the change is medium risk (raised by {', '.join(assessed['escalated_by'][:5]) or 'its tier'}): "
                           "interactive delivery needs a reason — pass --reason \"<why the loop was not worth it>\", or "
-                          f"build it with `semipilot run {change_id}`")
+                          f"build it with `semipilot go {change_id}`")
     regex = cfg["preflight"]["criterion_tag_regex"]
     refs = [s.ref for s in c.scenarios(regex) if s.ref]
     tests = ref_tests(repo, cfg, refs)
@@ -214,9 +214,26 @@ def verify(repo: Path, cfg: dict, change_id: str, base: Optional[str] = None, de
     return data
 
 
+def _landed_without_history(repo: Path, c: "osm.Change", v: dict, covered: list) -> bool:
+    """A squash or rebase merge leaves the verified commit out of the history. The work is here all the same when the
+    verification record is committed in HEAD and every file it covers differs from the commit the work started from."""
+    from .orchestrator import Git
+
+    text = Git(repo).show_file("HEAD", c.rel(c.verification_path))
+    try:
+        if not text or json.loads(text).get("commit") != v["commit"]:
+            return False
+    except ValueError:
+        return False
+    if not covered or not v.get("base_commit"):
+        return False
+    here = _git(repo, "diff", "--name-only", "--relative", v["base_commit"], "HEAD", "--", *covered).splitlines()
+    return set(covered) <= set(here)
+
+
 def verification_problems(repo: Path, c: "osm.Change") -> tuple[list[str], list[str]]:
     """(problems, warnings) of a change's verification on the current branch. Problems: missing or unreadable; the
-    change was edited after it; the verified commit is not part of this branch. Warning: files the verification
+    change was edited after it; the verified work is not part of this branch (by history, or squashed). Warning: files the verification
     covered changed after it (on the base branch that may be someone else's merge, so it does not refuse)."""
     v = c.verification()
     if v is None:
@@ -225,10 +242,13 @@ def verification_problems(repo: Path, c: "osm.Change") -> tuple[list[str], list[
         return [f"{c.rel(c.verification_path)} is not a valid verification (`semipilot verify {c.id}`)"], []
     if v.get("approval_hash") != c.content_hash():
         return [f"the change was edited after `semipilot verify` — approve it again, then verify again"], []
-    r = subprocess.run(["git", "merge-base", "--is-ancestor", v["commit"], "HEAD"], cwd=repo, capture_output=True)
-    if r.returncode != 0:
-        return [f"the verified commit {v['commit'][:8]} is not part of this branch — merge the work first"], []
     covered = [f for f in v.get("changed_files") or [] if not f.startswith(osm.OPENSPEC_DIR + "/")]
+    r = subprocess.run(["git", "merge-base", "--is-ancestor", v["commit"], "HEAD"], cwd=repo, capture_output=True)
+    if r.returncode != 0 and not _landed_without_history(repo, c, v, covered):
+        return [f"the verified commit {v['commit'][:8]} is not part of this branch — merge the work first"], []
+    if not _git(repo, "rev-parse", "--verify", "--quiet", v["commit"] + "^{commit}"):
+        return [], [f"the verified commit {v['commit'][:8]} is not in this clone (squashed or rebased), so later "
+                    "changes to its files cannot be listed"]
     later = _git(repo, "diff", "--name-only", "--relative", v["commit"], "HEAD", "--", *covered).splitlines() if covered else []
     warn = [f"changed after verification: {', '.join(later[:6])}" + (" …" if len(later) > 6 else "")] if later else []
     return [], warn
