@@ -78,7 +78,7 @@ def draft(*changes, area=None):
 
 def plan(fn, files=None):
     return step(stdout=json.dumps({"feature": f"add-{fn}", "tasks": [
-        {"id": "T1", "title": f"{fn} function", "description": "x", "depends_on": [], "expected_files": files or [f"calc/{fn}.py"],
+        {"id": "T1", "title": f"{fn} function", "description": f"Add {fn}(a, b) to the calculator package.", "depends_on": [], "expected_files": files or [f"calc/{fn}.py"],
          "acceptance_checks": [f"test_{fn}"], "size": "S", "interfaces": [f"calc.{fn}:{fn}(a, b)"], "covers": ["1.1"]}]}))
 
 
@@ -643,3 +643,69 @@ def test_a_later_stage_may_name_what_an_earlier_one_built(sh):
     sh.merge()
     code_, out = sh.say(None, "y")
     assert code_ == 0 and "1 of 1 change built" in out, out
+
+
+# ---------------------------------------------------------------- stopped before the approval (0.7.2)
+def drafts(sh):
+    return [c["prompt"] for c in sh.calls() if "SEMIPILOT DRAFT" in c["prompt"]]
+
+
+def stopped(*a, **kw):
+    raise KeyboardInterrupt
+
+
+def test_stopping_during_the_review_does_not_write_the_specs_again(sh, monkeypatch):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    with monkeypatch.context() as m:
+        m.setattr(st.changes_mod, "critique", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            sh.say("add numbers")
+    assert sh.current().status == "drafting" and len(drafts(sh)) == 1
+    code_, out = sh.say(None, "y")
+    assert code_ == 0 and "Already written down" in out and "1 of 1 change built" in out
+    assert len(drafts(sh)) == 1
+    assert "written" not in sh.current().data and "draft_errors" not in sh.current().data
+
+
+def test_stopping_while_planning_keeps_the_specs_and_the_passed_review(sh, monkeypatch):
+    a = change("add", risk="medium")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    with monkeypatch.context() as m:
+        m.setattr(st.Pilot, "plan", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            sh.say("add numbers")
+    sh.say(None, "y")
+    assert len(drafts(sh)) == 1
+    assert sum("Review the OpenSpec change" in c["prompt"] for c in sh.calls()) == 1
+
+
+def test_specs_that_were_edited_or_half_written_are_written_again(sh, monkeypatch):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    with monkeypatch.context() as m:
+        m.setattr(st.changes_mod, "critique", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            sh.say("add numbers")
+    with open(sh.repo / "openspec/changes/add-add/proposal.md", "a") as f:
+        f.write("\nMore.\n")
+    sh.say(None, "y")
+    assert len(drafts(sh)) == 2
+
+
+def test_an_interrupted_rewrite_still_knows_the_objection(sh, monkeypatch):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"],
+              critic=[step(stdout="### SPEC-CRITIC: REJECTED\nOverflow is missing\n"), step(stdout="### SPEC-CRITIC: APPROVED\n")])
+    real, n = st.Pilot.write_drafts, []
+
+    def second_stops(self, *args):
+        n.append(1)
+        return stopped() if len(n) == 2 else real(self, *args)
+    with monkeypatch.context() as m:
+        m.setattr(st.Pilot, "write_drafts", second_stops)
+        with pytest.raises(KeyboardInterrupt):
+            sh.say("add numbers")
+    code_, out = sh.say(None, "y")
+    assert code_ == 0, out
+    assert len(drafts(sh)) == 2 and "Overflow is missing" in drafts(sh)[1]

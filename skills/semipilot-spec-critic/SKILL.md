@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[change-id] | approve"
 metadata:
   author: Nikos Aneziris
-  version: "0.7.1"
+  version: "0.7.2"
   suite: semipilot
 ---
 
