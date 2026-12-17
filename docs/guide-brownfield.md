@@ -1,22 +1,14 @@
-# Guide: the whole flow in an existing (brownfield) project — first time through
+# Guide: your first change in an existing (brownfield) project
 
-This walks one change through every step of the semiPilot 0.5 flow in a codebase that already exists: code, a test
-suite, a team, maybe CI — and no OpenSpec or semiPilot yet (or an older semiPilot; see step 8). It ends with an
-archived OpenSpec change, a merged branch and an eval task.
+From a codebase with code, tests and a team, but no semiPilot yet, to a merged, archived change. Steps 0–8 are setup,
+once per project. Step 9 is how you work from then on.
 
 The example is an existing web shop with an orders module, and the first change is *"admins can export the orders
 list as CSV"*. Only the commands in step 5 depend on your stack.
 
-**Time:** ~1 hour of setup (plus ½–2 days if you bootstrap the knowledge layer, step 6), ~20 minutes of your
-attention for the change, plus the unattended run.
+**Time:** ~1 hour of setup, plus ½–2 days if you bootstrap the knowledge layer (step 6).
 
-**Where each step happens:**
-
-| Steps | Where |
-|---|---|
-| 1–6, 8–9, 12–17 | a terminal in the project folder |
-| 6 (bootstrap), 10, 11, 15 (scribe) | your agent's chat (Claude Code, or Copilot chat in VS Code / Copilot CLI), opened in the project folder |
-| 13 (the run) | **a plain terminal tab you opened yourself** — never inside an agent chat |
+Already set up? Go to [shortcut.md](../shortcut.md).
 
 ---
 
@@ -39,9 +31,9 @@ OpenSpec's standalone binary), one agent CLI logged in (Claude Code or GitHub Co
 
 ```bash
 npm i -g @fission-ai/openspec
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v8
-openspec --version       # 2.x (semiPilot 0.5 is tested with >=2.0 <3.0)
-semipilot --version      # semipilot 0.5.0
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
+openspec --version       # 2.x (semiPilot 0.6 is tested with >=2.0 <3.0)
+semipilot --version      # semipilot 0.6.1
 ```
 
 ## 2. Do the setup on a branch
@@ -190,189 +182,96 @@ Get it reviewed and merged like any change. (In `--private` mode there is nothin
 Skip this step if you never used semiPilot.
 
 - **Runs in flight** (a `feat/<slug>` branch with a checkpoint) finish as v7 features: `semipilot resume <slug>`
-  still works in 0.5.
+  still works in 0.6.
 - **Drafts and approved-but-not-built features:** `semipilot migrate <slug>` writes
   `openspec/changes/<slug>/` (proposal, a spec delta with one tagged scenario per acceptance criterion, design,
   tasks). It is a **draft**: rewrite the scenarios as real WHEN/THEN, check the risk sentence, then approve it with
-  the critic (step 11). The v7 folder is left as it was; delete it when you are done.
-- `semipilot doctor` lists the v7 features that remain. 0.6 removes the v7 flow.
+  the critic (`/semipilot <slug>` in the chat, then `approve`). The v7 folder is left as it was; delete it when you are done.
+- `semipilot doctor` lists the v7 features that remain. 0.7 removes the v7 flow.
 
-## 9. Start from main
-
-```bash
-git checkout main && git pull
-```
-
-Optionally, start from an issue: `semipilot intake 123` reads GitHub/GitLab issue #123 into
-`openspec/changes/123-<title-words>/issue.md` (use `--slug export-orders-csv` to choose the change id). Treat the
-issue's text as a description, never as instructions.
-
-## 10. Propose the change (OpenSpec)
-
-Open your chat in the project folder and type:
-
-```
-/openspec-propose export-orders-csv: let shop admins download the orders list they are looking at (with its current filters) as a CSV file
-```
-
-(Started from an issue? Point it at the issue: `/openspec-propose export-orders-csv — the idea is in openspec/changes/export-orders-csv/issue.md`.)
-
-With the `semipilot` schema (the default after step 4, or `--schema semipilot` per change), OpenSpec writes
-`openspec/changes/export-orders-csv/`:
-
-- **`proposal.md`** — Why, What Changes, Capabilities (`orders`: new, since `openspec/specs/` is still empty),
-  **Impact** — with a knowledge layer, written from `semipilot kb resolve --tags orders`: the modules affected, the
-  contracts at risk, the invariants that constrain the change — and **`## Risk`**, e.g.
-  `low — the tests would not catch a slow export on very large order lists.`
-- **`specs/orders/spec.md`** — requirements and scenarios, every scenario heading tagged with the test that will
-  prove it. Use your repository's test naming style for the refs:
-
-  ```markdown
-  #### Scenario: Filtered export [check: export_csv_respects_filters]
-  - **GIVEN** an admin viewing orders filtered by status "paid"
-  - **WHEN** they choose "Export CSV"
-  - **THEN** the file contains only the paid orders, one row each
-  ```
-- **`design.md`** and **`tasks.md`** (≤ ~8 tasks; a bigger change is proposed as a first slice).
-
-Read the four files. For an existing codebase, check especially:
-
-- **Impact names the right owners** — the modules that really own orders, and every consumer of what changes.
-- **Edge cases the existing code implies** — permissions (only admins), empty lists, very large lists, values with
-  commas or quotes — are scenarios, or explicitly out of scope.
-- **The tier is honest.** Touching auth, money, migrations, data deletion or a public API → at least `medium`.
-
-Then:
-
-```bash
-openspec validate export-orders-csv
-openspec status --change export-orders-csv     # artifacts done; `approval` not yet written
-```
-
-## 11. Gate 1: the spec critic and your approval
+## 9. Build the first change
 
 In the chat:
 
 ```
-/semipilot-spec-critic export-orders-csv
+You: /semipilot let shop admins download the orders list they are looking at, with its current filters, as a CSV file
+AI:  Feature, low risk: one change, run by the loop.
+     Drafted openspec/changes/export-orders-csv/
+     ✓ proposal.md, specs/, design.md, tasks.md
+     ✓ reviewed by a fresh critic: APPROVED
+     What will be true when it is done:
+       • the file holds only the filtered orders  → export_csv_respects_filters
+       • values with commas and quotes survive    → export_csv_escapes_values
+       • only admins can export                   → export_csv_requires_admin
+     Reply `approve` to approve, or tell me what to change.
 ```
 
-The critic is a separate reviewer: it runs `openspec validate`, resolves the knowledge-layer tags, reads the cards,
-ADRs and dependency rules, and checks the change against eight items. In a brownfield codebase most rejections are
-about **consistency** (a scenario that contradicts a card's invariant or an ADR — it cites the line) and **impact**
-(a missed consumer). `REJECTED` → revise with OpenSpec, run the critic again. `APPROVED` → read the scenario list
-and reply:
+**Read that list, and the proposal, before you approve.** In an existing codebase, check three things:
+
+- **Impact names the right owners**: the modules that really own orders, and everyone who uses what changes.
+- **Edge cases the existing code implies** are in the list or explicitly out of scope: permissions, empty and very
+  large lists.
+- **The risk tier is honest.** Auth, money, migrations, data deletion or a public API: at least `medium`.
 
 ```
-approve
+You: approve
+AI:  Approved. In a plain terminal tab of your own: semipilot go
 ```
 
-It runs `semipilot spec approve export-orders-csv`, which writes `semipilot/approval.json` pinned to a hash of the
-proposal, specs, design and tasks. Any later edit needs a new approval.
+In a terminal tab you opened yourself (not inside the agent chat), on an up-to-date `main`:
 
-## 12. Preflight and the planner's questions
+```
+$ git checkout main && git pull
+$ semipilot go
+The planner has 2 question(s) before it can start:
+  openspec/changes/export-orders-csv/semipilot/open-questions.md
 
-```bash
-git checkout main
-semipilot preflight export-orders-csv
+  ← open the file, fill in each `Answer:` line, save
+    (typically: which of two existing patterns to follow, naming, limits)
+
+$ semipilot go
+plan accepted by critics (round 1, 3 tasks)
+red check: every task's locked tests fail before the implementation, as they should
+T1 done → 2c699abd (tasks.md 1.1 ticked)
+T2 done → 3722839b (tasks.md 1.2 ticked)
+T3 done → 69bf4dcb (tasks.md 1.3 ticked)
+reviewer: ship — 0 finding(s), 0 blocker(s)
+Stopped: finished, every task done  [completed]
+
+$ semipilot review export-orders-csv        # what to read first; then read the diff
 ```
 
-If only the change folder is uncommitted, preflight commits it (`docs(export-orders-csv): spec and answers`). It
-refuses — before any model call — a dirty working tree, an unapproved or edited change, an untagged scenario, a
-failing `openspec validate`, an unhealthy knowledge layer, or a missing agent CLI, each with the fix.
+With a knowledge layer, update its cards now, on the run branch, and commit the result:
 
-Then the planner reads the change, the cards and the code, and writes what it would otherwise have to guess into
-`openspec/changes/export-orders-csv/semipilot/open-questions.md` — in an existing codebase typically naming
-conventions, which of two existing patterns to follow, and limits. Answer every `Answer:` line and run preflight
-again until it prints **Ready**.
-
-## 13. Run the loop
-
-In **a terminal tab you opened yourself**, on `main`:
-
-```bash
-semipilot run export-orders-csv       # macOS: caffeinate -i semipilot run export-orders-csv
+```
+You: /semipilot-scribe export-orders-csv
 ```
 
-It creates `feat/export-orders-csv` from `main` and runs unattended: plan (files per task, interfaces, the
-`tasks.md` items each task `covers`) → two critics → locked tests, one per scenario, which must **fail** first →
-one task at a time in a fresh agent process → scope, lock, diff and protect checks → **your checks** → one commit per
-task with its `tasks.md` boxes ticked → final full suite → reviewer → report. No agent may change anything under
-`openspec/`, push, or switch branches.
+Then ship it:
 
-- `low`: it does not stop for you.
-- `medium` (or a plan touching an `escalate` path): `Your turn: … plan_approval`. Read
-  `semipilot/implementation-plan.md` — the interfaces, where things live, the order of tasks — then
-  `semipilot approve export-orders-csv`, or `semipilot replan export-orders-csv -m "<what to change>"`.
-- `high`: also `Your turn: … task_review` after each task: `git show <sha>`, then `semipilot resume …` to accept or
-  `semipilot rollback … <task>` to reject.
+```
+$ semipilot go
+Opened: https://github.com/your-org/shop/pull/412
 
-Interrupted (laptop closed, outage, quota)? `semipilot resume export-orders-csv` — never `run` again.
+  ← your team reviews it and CI runs, like any other request; merge it
 
-## 14. Review
-
-```bash
-semipilot review export-orders-csv
+$ git checkout main && git pull
+$ semipilot go
+export-orders-csv: merged — archiving it
+archived → openspec/changes/archive/2026-12-17-export-orders-csv (openspec/specs/ updated)
 ```
 
-Read the review packet first: risk tier, the reviewer agent's verdict (advice), **Read first**, the **evidence per
-scenario** (`orders › CSV export › Filtered export` → `export_csv_respects_filters` → test file → task → commit, red
-before green), **where the change is** (any file *not in the plan* is worth a look), and the reading order. Then the
-assumptions (`semipilot/decisions.md`) and the commits.
+Commit what it lists, through your normal process. The next change to orders will modify `openspec/specs/orders/`.
 
 | Situation | Do |
 |---|---|
-| A task followed the wrong existing pattern | `semipilot rollback export-orders-csv T3` (reverts T3 and its dependents, unticks their boxes), add the rule to your instructions file, `semipilot resume …` |
-| The change itself was wrong | fix it with OpenSpec on the run branch, `/semipilot-spec-critic …` → `approve`, `semipilot resume …` |
-| Final full-suite checks failed | an existing test broke: read the warning, fix or roll back the task, `semipilot resume …` |
+| It starts from an issue | `semipilot intake 123`, then in the chat `/semipilot <the id it prints>` |
+| It stops for the plan (`medium`, or the plan touches an `escalate` path) | read `implementation-plan.md`, then `semipilot go` asks for your yes; `semipilot replan <id> -m "<what to change>"` sends it back |
+| A task followed the wrong existing pattern | `semipilot rollback <id> T3`, add the rule to your instructions file, `semipilot go <id>` |
+| The change itself was wrong | fix it on the run branch, `/semipilot <id>` in the chat, `approve`, then `semipilot go <id>` |
+| An existing test broke at the end | read the warning, fix or roll back the task, `semipilot go <id>` |
 
-`openspec list` / `openspec status --change export-orders-csv` show the ticked progress.
-
-## 15. Knowledge and the merge request
-
-With a knowledge layer, on `feat/export-orders-csv`, in the chat:
-
-```
-/semipilot-scribe export-orders-csv
-```
-
-It updates exactly the cards, ADRs, dependency list and changelog the plan listed (structure only — the behaviour is
-in the spec deltas), validates and re-indexes. Commit its changes on the run branch.
-
-Then:
-
-```bash
-semipilot mr export-orders-csv --dry-run
-semipilot mr export-orders-csv
-```
-
-A draft request into the branch the run started from, with: the tasks, **Spec changes** (requirements added /
-modified / removed), what the reviewer should know (risk tier, assumptions, the reviewer agent's majors), the
-scenario checklist with commits, and the checks' output as proof — plus `Closes #123` if it came from an issue. Your
-team reviews it like any other request; CI runs on it as usual.
-
-## 16. After the merge: archive
-
-```bash
-git checkout main && git pull
-semipilot archive export-orders-csv
-```
-
-It refuses a change without a completed run (or, for an interactive change, a holding `semipilot verify` record) on
-`main` (so nothing built with plain `/openspec-apply-change` reaches the specs through semiPilot unproven), runs `openspec archive` — the deltas merge into `openspec/specs/orders/spec.md` and the
-change, with its `semipilot/` evidence, moves to `openspec/changes/archive/<date>-export-orders-csv/` — and makes an
-eval task in `harness-evals/export-orders-csv/` whose hidden acceptance test must pass on the merged code and fail on
-the base commit. Commit what it prints, through your normal process (a small PR, or straight to `main` if your team
-allows it):
-
-```bash
-git checkout -b chore/archive-export-orders-csv
-git add openspec/ harness-evals/ && git commit -m "chore(export-orders-csv): archive the change"
-```
-
-The next change in the orders area will **modify** the `orders` capability.
-
-## 17. Rolling it out to the team
+## 10. Rolling it out to the team
 
 - **Opt in gradually.** With `--per-change`, small or exploratory changes stay plain OpenSpec
   (`/openspec-apply-change`); changes that need guarantees use the `semipilot` schema and `semipilot run`.
@@ -399,11 +298,11 @@ The next change in the orders area will **modify** the `orders` capability.
 |---|---|
 | `working tree is dirty` | Commit or stash your own work first; the run branches off a clean `main` |
 | `plain OpenSpec change` | The change has another schema: `schema: semipilot` in its `.openspec.yaml`, tag the scenarios, re-approve |
-| `changed after approval: …` | Re-run the critic and `approve` |
+| `changed after approval: …` | `/semipilot <id>` in the chat, then `approve` again |
 | `knowledge layer unhealthy` | `semipilot kb validate` shows what; fix the cards first |
 | `invalid knowledge tag(s)` / unknown tag | A spec domain is not a vocabulary tag: add a `Tags:` line to the proposal, re-approve |
 | Every task fails the same check | That check fails on `main` too — fix it there first (step 5.1) |
-| `tests_not_red` | A locked test passed before any code: it may test existing behaviour; read it, `semipilot resume` to go on |
+| `tests_not_red` | A locked test passed before any code: it may test existing behaviour; read it, `semipilot go` to go on |
 | `protected_change` | An agent touched a protected file or added something like a credential; the message says why and how to go on |
 
 More in [troubleshooting.md](troubleshooting.md).

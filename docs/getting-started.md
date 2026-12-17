@@ -1,9 +1,10 @@
 # Getting started
 
-From nothing to a reviewed, archived OpenSpec change. Allow 15 minutes for setup, then the per-change flow.
+The reference page: install options, what `init` writes, and every step as a separate command.
 
-First time through? The two guides walk the whole flow step by step: **[greenfield](guide-greenfield.md)** (a new
-project) and **[brownfield](guide-brownfield.md)** (an existing one). This page is the reference version.
+Just want to build something? **[shortcut.md](../shortcut.md)** shows each flow as a short conversation. First time
+through, setup included: **[greenfield](guide-greenfield.md)** (a new project) or **[brownfield](guide-brownfield.md)**
+(an existing one).
 
 ## Prerequisites
 
@@ -21,7 +22,7 @@ project) and **[brownfield](guide-brownfield.md)** (an existing one). This page 
 ## Install
 
 ```bash
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v8
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
 semipilot --version
 ```
 
@@ -29,12 +30,12 @@ semipilot --version
 
 The tool is pure Python and bundles its one runtime dependency, so a plain copy of the files runs as-is:
 
-1. Download the `v8` branch as a ZIP (GitHub → Code → Download ZIP, or
-   `https://github.com/naneziris/semiPilotPro/archive/refs/heads/v8.zip`) and unzip it anywhere. Keep the folder
+1. Download the `v9` branch as a ZIP (GitHub → Code → Download ZIP, or
+   `https://github.com/naneziris/semiPilotPro/archive/refs/heads/v9.zip`) and unzip it anywhere. Keep the folder
    whole: `bin/`, `src/` and `skills/` belong together.
 2. Run `bin/semipilot` (macOS/Linux) or `bin\semipilot.cmd` (Windows). Put `bin/` on your PATH if you can. If you
-   cannot change PATH, call the launcher by its full path (`~/tools/semiPilotPro-v8/bin/semipilot doctor`) or add a
-   shell alias (`alias semipilot=~/tools/semiPilotPro-v8/bin/semipilot`).
+   cannot change PATH, call the launcher by its full path (`~/tools/semiPilotPro-v9/bin/semipilot doctor`) or add a
+   shell alias (`alias semipilot=~/tools/semiPilotPro-v9/bin/semipilot`).
 
 Nothing is installed and nothing is written outside the folder; deleting the folder uninstalls it. Without the
 `jsonschema` package the plan is validated by shape only; pip/pipx installs get the full JSON-schema check.
@@ -104,6 +105,14 @@ searching the code. See [knowledge-layer.md](knowledge-layer.md).
 
 ## Build a change
 
+In the chat, `/semipilot <what you want>`, then `approve`. In a terminal tab of your own, `semipilot go`, again after
+each stop and after the merge. [shortcut.md](../shortcut.md) shows the whole exchange.
+
+## The same flow by hand
+
+`/semipilot` and `semipilot go` run these steps for you. Use them one at a time when you want control over a single
+step.
+
 | # | Step | Command | Where |
 |---|---|---|---|
 | 1 | Propose | `/openspec-propose let shop admins export the orders list as CSV` | agent chat |
@@ -172,7 +181,7 @@ openspec/changes/archive/<date>-<id>/   the same, after `semipilot archive` (sem
 harness-evals/<id>/                the eval task made from an archived change
 ```
 
-The deprecated v7 layout (`.semipilot/features/<slug>/requirements.md` and friends) still works in 0.5;
+The deprecated v7 layout (`.semipilot/features/<slug>/requirements.md` and friends) still works in 0.6;
 `semipilot migrate <slug>` converts a feature.
 
 Next: [concepts.md](concepts.md) for how and why it works this way, [autonomy.md](autonomy.md) for risk tiers and

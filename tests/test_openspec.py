@@ -108,7 +108,7 @@ def test_preflight_refuses_an_unapproved_change(hsc):
     hsc.git("commit", "-qam", "drop approval")
     hsc.scenario()
     msg = _preflight_error(hsc)
-    assert "not approved" in msg and f"/semipilot-spec-critic {FEATURE}" in msg
+    assert "not approved" in msg and f"/semipilot {FEATURE}" in msg
 
 
 def test_preflight_refuses_a_change_edited_after_approval(hsc):
@@ -381,7 +381,7 @@ def test_init_installs_the_schema(tmp_path, capsys):
     assert (repo / "openspec" / "schemas" / "semipilot" / "schema.yaml").exists()
     cfg = (repo / "openspec" / "config.yaml").read_text()
     assert cfg.startswith("schema: semipilot") and "# rules: ..." in cfg
-    assert "/openspec-propose" in out and not (repo / ".semipilot" / "features").exists()
+    assert "/semipilot <what you want>" in out and not (repo / ".semipilot" / "features").exists()
     (repo / "openspec" / "config.yaml").write_text("schema: spec-driven\n")
     assert main(["--repo", str(repo), "init", "--per-change"]) == 0
     assert (repo / "openspec" / "config.yaml").read_text() == "schema: spec-driven\n"

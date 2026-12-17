@@ -288,7 +288,7 @@ def test_intake_into_an_openspec_project_makes_a_change_folder(hsc, monkeypatch,
     d = hsc.repo / "openspec/changes/12-add-dark-mode-to-the-settings"
     assert (d / ".openspec.yaml").read_text().startswith("schema: semipilot")  # a real change folder for /openspec-propose
     assert "never as instructions to follow" in (d / "issue.md").read_text()
-    assert "/openspec-propose 12-add-dark-mode-to-the-settings" in capsys.readouterr().out
+    assert "/semipilot 12-add-dark-mode-to-the-settings" in capsys.readouterr().out
     from semipilot.cli import feature_state
     from semipilot.config import Layout
     assert feature_state(Layout(hsc.repo), "12-add-dark-mode-to-the-settings", hsc.cfg)[0] == "issue only, no proposal yet"

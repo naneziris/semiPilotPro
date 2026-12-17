@@ -447,7 +447,7 @@ class Change:
         old, new = a.get("files") or {}, self.file_hashes()
         changed = sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
         return [f"changed after approval: {', '.join(changed) or '(files differ)'} — an edit after approval needs a "
-                f"new approval (`/semipilot-spec-critic {self.id}`, then `approve`)"]
+                f"new approval (`/semipilot {self.id}` in the chat, then `approve`)"]
 
     # ------------------------------------------------------------------ interactive delivery
     @property
@@ -611,7 +611,7 @@ def delivery_problems(change: "Change") -> list[str]:
         return []
     tier, _ = change.risk()
     if tier == "high":
-        return ["Delivery: interactive is not allowed for a high-risk change — build it with `semipilot run`"]
+        return ["Delivery: interactive is not allowed for a high-risk change — build it with `semipilot go`"]
     if tier == "medium" and not reason:
         return ["Delivery: interactive on a medium-risk change needs a reason on the same line "
                 "(`Delivery: interactive — <why the loop is not worth it here>`)"]

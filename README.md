@@ -74,43 +74,35 @@ semipilot doctor                                     # tells you what is still m
 Then, for anything you want built:
 
 ```
-chat:      /semipilot <what you want, in your words>     → it drafts, gets it reviewed, shows you one summary
-chat:      approve
-terminal:  semipilot go                                  → run it again whenever it stops
+You: /semipilot let users export their workout history as CSV
+AI:  Feature, low risk: one change, run by the loop.
+     ✓ drafted openspec/changes/export-history-csv/
+     ✓ reviewed by a fresh critic: APPROVED
+     Reply `approve` to approve, or tell me what to change.
+
+You: approve
+AI:  Approved. In a plain terminal tab of your own: semipilot go
+
+$ semipilot go                                # asks the planner's questions; answer them in the file it names
+$ semipilot go                                # builds it: tests first, one commit per task
+$ semipilot review export-history-csv         # what to read first; then read the diff
+$ semipilot go                                # opens the draft request; you merge it
+$ git checkout main && git pull
+$ semipilot go                                # archives it: the specs are updated. Ready for the next one.
 ```
 
-What that does underneath, per change (you can still run every step by hand):
+A bug, a small change, a typo or a big goal starts the same way: **[shortcut.md](shortcut.md)** shows each one as a
+conversation. Every step as a separate command: [getting started](docs/getting-started.md#the-same-flow-by-hand).
 
-1. **Propose** — in your agent's chat: `/openspec-propose let admins export orders as CSV`. With the `semipilot`
-   schema it writes `proposal.md` (with `## Risk`), spec deltas whose every scenario names its test
-   (`#### Scenario: Filtered export [check: export_csv_respects_filters]`), `design.md` and `tasks.md`.
-2. **Gate 1** — `/semipilot-spec-critic <id>`; on APPROVED reply `approve`. It runs `semipilot spec approve <id>`,
-   which pins your approval to a hash of the change. Any later edit needs a new approval.
-3. **Run** — in a terminal tab of your own, on your base branch: `semipilot run <id>`. It validates the change with
-   OpenSpec, asks the planner's questions (answer inline, run again), then builds on `feat/<id>`. At `medium` or
-   `high` risk it stops for you (`semipilot approve <id>`; at `high` also `semipilot resume <id>` after each task).
-   Interrupted? `semipilot resume <id>` — never `run` again.
-4. **Review** — `semipilot review <id>`: what to read first, evidence per scenario (scenario → test → task →
-   commit, red before green), the reviewer's rubric. Wrong assumption → `semipilot rollback <id> T3` (its tasks.md
-   boxes are unticked too), then `semipilot resume <id>`.
-5. **Ship** — `/semipilot-scribe <id>` if you keep a knowledge layer, then `semipilot mr <id>`: a draft request with
-   the spec changes, the packet and the checks' output as proof.
-6. **Archive** — after the merge, on the base branch: `semipilot archive <id>`.
-
-Small, low-risk change? Add `Delivery: interactive` to the proposal's Risk section: steps 1–2 stay, you build it in
-the chat with `/openspec-apply-change <id>`, prove it with `semipilot verify <id>` (every check ref has a test, the
-checks pass, protect is clean), merge and archive. Never for high risk; medium needs a reason
-([details](docs/openspec.md#interactive-delivery)).
-
-Step-by-step, first time through: **[greenfield project](docs/guide-greenfield.md)** ·
+First time, including the setup: **[greenfield project](docs/guide-greenfield.md)** ·
 **[existing (brownfield) project](docs/guide-brownfield.md)**. How the integration works:
 **[docs/openspec.md](docs/openspec.md)**.
 
 | Step | Where |
 |---|---|
-| `/openspec-propose`, `/semipilot-spec-critic`, `/semipilot-scribe` | your agent's chat |
+| `/semipilot`, `/openspec-propose`, `/semipilot-spec-critic`, `/semipilot-scribe` | your agent's chat |
 | `spec`, `preflight`, `status`, `review`, `rollback`, `intake`, `mr`, `verify`, `archive`, `metrics`, `hooks` | chat or terminal |
-| `run`, `resume`, `approve`, `replan`, `chore`, `eval` | **a plain terminal tab** — they run for a long time and start their own agents |
+| `go`, `run`, `resume`, `approve`, `replan`, `chore`, `eval` | **a plain terminal tab** — they run for a long time and start their own agents |
 
 No pip on the machine? Download the branch as a ZIP, unzip, and run `bin/semipilot` (or `bin\semipilot.cmd`) —
 details in [getting started](docs/getting-started.md#install-without-pip).
@@ -156,18 +148,18 @@ Verified by the orchestrator after every agent call, or built into the command l
 
 | | |
 |---|---|
-| [Shortcut](shortcut.md) | Every flow on one page: feature, bug, small change, trivial edit, goal |
+| [**Start here**](shortcut.md) | Every flow as a conversation: feature, bug, small change, typo, goal |
 | [Goals](docs/goals.md) | Big outcomes as several changes side by side: the split, the scheduler, its guarantees |
-| [Greenfield guide](docs/guide-greenfield.md) | The whole flow, step by step, in a new project — first time through |
-| [Brownfield guide](docs/guide-brownfield.md) | The whole flow, step by step, in an existing project — first time through |
+| [Greenfield guide](docs/guide-greenfield.md) | From an empty folder to the first merged change |
+| [Brownfield guide](docs/guide-brownfield.md) | Setting it up in an existing codebase, then the first merged change |
 | [OpenSpec integration](docs/openspec.md) | The schema, check tags, the approval hash, tasks.md ticking, archive, guarding against plain apply |
-| [Getting started](docs/getting-started.md) | Install, set up a project, build the first change |
+| [Getting started](docs/getting-started.md) | Reference: install options, what `init` writes, every step by hand |
 | [Concepts](docs/concepts.md) | The flow, the gates, the artifacts, the guarantees, and when not to use it |
 | [Autonomy](docs/autonomy.md) | Risk tiers, plan approval and per-task review, the red check, the reviewer agent, the review packet |
 | [Chores](docs/chores.md) | One small unattended fix per run: setup, the gate, scheduling |
 | [Issues and merge requests](docs/forge.md) | `semipilot intake` and `semipilot mr` with `gh` / `glab` |
 | [Harnesses](docs/harnesses.md) | Copilot CLI vs Claude Code: setup, permissions, errors, cost, switching |
-| [Skills](docs/skills.md) | The five skills, how each harness loads them, plugin install |
+| [Skills](docs/skills.md) | The six skills, how each harness loads them, plugin install |
 | [Knowledge layer](docs/knowledge-layer.md) | Cards, vocabulary, `kb.py`, bootstrap, enforcement |
 | [Configuration](docs/configuration.md) | Every key in `.semipilot/config.yaml` |
 | [CLI reference](docs/cli.md) | Every command, flag and exit code |

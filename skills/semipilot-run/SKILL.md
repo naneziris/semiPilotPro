@@ -6,7 +6,7 @@ compatibility: "Needs the semipilot CLI (pipx install, or the download with bin/
 argument-hint: "preflight|run|status|review|approve|replan|resume|rollback|mr|archive <change-id> [task]"
 metadata:
   author: Nikos Aneziris
-  version: "0.6.0"
+  version: "0.6.1"
   suite: semipilot
 ---
 

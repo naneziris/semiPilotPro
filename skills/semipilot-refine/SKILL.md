@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "<the feature idea in plain words> | <slug of a feature folder with an issue.md>"
 metadata:
   author: Nikos Aneziris
-  version: "0.6.0"
+  version: "0.6.1"
   suite: semipilot
 ---
 

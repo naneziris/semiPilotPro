@@ -4,6 +4,32 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.6.1] — 2026-12-17
+
+`semipilot go` now really finishes every flow. Run `semipilot init` after upgrading: it refreshes the skills and the
+schema.
+
+### Fixed
+- `semipilot go <id>` crashed on a change built in the chat and verified (`'bool' object is not callable`). It now says
+  to merge it, and archives it after the merge.
+- `semipilot go` did not notice a squash or rebase merge and kept asking you to merge. It now recognises the merge by
+  the run's checkpoint (or the verification) in the base branch, also when the work branch is deleted.
+- `semipilot archive` refused a change built in the chat after a squash or rebase merge. It now accepts it when the
+  verification is committed there and every file it covers has landed.
+- `semipilot go <id>` never archived a change built by a goal: it looked in the goal's worktree, not in your checkout.
+- `semipilot go` from the base branch refused to continue a stopped run (`already has a run on branch …`).
+
+### Changed
+- `semipilot init`, `status`, every stop and every refusal name `/semipilot` and `semipilot go` as the next step. The
+  single commands (`run`, `resume`, `approve`, `mr`, `archive`, `/semipilot-spec-critic`) all still work.
+- `semipilot status` shows `merged, not archived yet`.
+- `/semipilot <id>` drafts a change that `semipilot intake` made from an issue.
+
+### Documentation
+- `shortcut.md`, the README quick start and both guides show each flow as a conversation (what you type, what you get
+  back) around `/semipilot` and `semipilot go`. The steps by hand are in [getting-started.md](docs/getting-started.md).
+- Install commands point to `v9`; some still installed `v8`, which has neither `/semipilot` nor `semipilot go`.
+
 ## [0.6.0] — 2026-12-14
 
 One entry point, one command, and goals that run changes side by side. 0.5 made the specs a standard; 0.6 makes the

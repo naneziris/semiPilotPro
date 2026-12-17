@@ -77,7 +77,7 @@ def test_medium_risk_stops_for_plan_approval_then_continues(h):
     assert reason == "plan_approval"
     p = h.progress()
     assert p["tests_commit"] is None and [t["status"] for t in p["tasks"]] == ["pending", "pending"]
-    assert "semipilot approve calc" in p["stop_detail"]
+    assert "semipilot go calc" in p["stop_detail"]
     assert (h.feat / "implementation-plan.md").exists()          # the thing the human reads
     assert not any("You are the test-writer" in c["prompt"] for c in h.calls())  # no code, no tests yet
     # resuming without approving stops at the same place, at no cost
@@ -193,7 +193,7 @@ def test_cli_gates_exit_3_and_say_whose_turn_it_is(hc, capsys, monkeypatch):
     hc.scenario()
     assert run_cli(hc, "run", "calc") == 3
     out = capsys.readouterr().out
-    assert "Your turn:" in out and "[plan_approval]" in out and "semipilot approve calc" in out
+    assert "Your turn:" in out and "[plan_approval]" in out and "semipilot go calc" in out
     assert run_cli(hc, "status") == 0
     assert "waiting for you: approve the plan (medium risk)" in capsys.readouterr().out
     assert run_cli(hc, "approve", "calc") == 0                 # records the approval and continues to the end

@@ -133,7 +133,7 @@ def test_implementer_adding_a_credential_stops_the_run_before_any_commit(h):
     p = h.progress()
     assert p["tasks"][0]["status"] == "pending" and p["tasks"][0]["attempts"] == 0
     assert p["protect"][0]["file"] == "calc/add.py" and p["protect"][0]["rule"] == "an AWS access key"
-    assert "Way forward:" in p["stop_detail"] and "semipilot resume calc" in p["stop_detail"]
+    assert "Way forward:" in p["stop_detail"] and "semipilot go calc" in p["stop_detail"]
     assert AWS_KEY not in p["stop_detail"] and AWS_KEY not in h.report()
     assert len([c for c in h.calls() if "Implement **only task T1**" in c["prompt"]]) == 1   # no retry
 

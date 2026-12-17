@@ -276,7 +276,7 @@ def check(goal: Goal, need_approved_changes: bool = True) -> tuple[list[str], li
             errors.append(f"{cid}: says `Delivery: interactive` — a goal runs its changes in the loop")
         elif need_approved_changes:
             if ch.approval() is None:
-                errors.append(f"{cid}: not approved at Gate 1 yet (`/semipilot-spec-critic {cid}`, then approve)")
+                errors.append(f"{cid}: not approved at Gate 1 yet (`/semipilot {cid}` in the chat, then `approve`)")
             elif ch.approval_problems():
                 errors.append(f"{cid}: edited after its approval — run the critic again and approve it")
         if not c["touches"]:

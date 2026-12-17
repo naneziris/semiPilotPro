@@ -89,7 +89,7 @@ def test_run_again_after_an_interruption_points_to_resume(tmp_path, harness):
     with pytest.raises(PreflightError) as e:
         hs.run()
     msg = str(e.value)
-    assert f"semipilot resume {FEATURE}" in msg and "already has a run on branch feat/calc" in msg
+    assert f"semipilot go {FEATURE}" in msg and "already has a run on branch feat/calc" in msg
     assert "auth_failure" in msg
     assert "run state" not in hs.git("log", "--oneline", "main")  # nothing of the run was committed onto main
 
@@ -109,7 +109,7 @@ def test_resume_without_any_run_says_to_run(tmp_path):
     hs = Harness(tmp_path)
     with pytest.raises(PreflightError) as e:
         hs.resume()
-    assert f"semipilot run {FEATURE}" in str(e.value)
+    assert f"semipilot go {FEATURE}" in str(e.value)
 
 
 def test_not_approved_names_the_branch_and_where_it_is_approved(tmp_path):
@@ -137,4 +137,4 @@ def test_say_stop_prints_what_and_next(capsys):
     cli.say_stop("auth_failure", "calc", "HTTP 401 Unauthorized", ".semipilot/features/calc/report.md")
     out = capsys.readouterr().out
     assert "Stopped: the agent CLI is not logged in" in out
-    assert "Next:" in out and "semipilot resume calc" in out
+    assert "Next:" in out and "semipilot go calc" in out
