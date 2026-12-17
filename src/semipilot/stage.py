@@ -368,7 +368,7 @@ class Pilot:
         if s.status == "built":
             return self.open_request()
         if s.status == "drafting":  # interrupted while it was written down
-            self.draft("(none)")
+            self.draft("(none)", resume=True)
             self.ready()
         return self.propose()
 
@@ -622,16 +622,29 @@ class Pilot:
         self.draft(feedback or "(none)")
         self.ready()
 
-    def draft(self, errors: str) -> None:
-        """One agent writes the changes of this round; scripts check the files, a fresh critic each change."""
+    def hashes(self, todo: list[dict]) -> dict:
+        return {c["id"]: osm.find(self.repo, c["id"], archived_ok=False).content_hash() for c in todo}
+
+    def draft(self, errors: str, resume: bool = False) -> None:
+        """One agent writes the changes of this round; scripts check the files, a fresh critic each change. What is written
+        is recorded before it is reviewed (`written`), so `resume` goes on with the review instead of paying for it twice."""
         s, todo = self.s, self.s.todo()
         for c in todo:
             osm.new_change(self.cfg, self.repo, c["id"])
         names = ", ".join(c["title"] for c in todo)
-        self.say(f"Writing it down: {names}…")
+        kept = resume and bool(todo) and s.data.get("written") == self.hashes(todo)
+        if resume:
+            errors = s.data.get("draft_errors") or errors
+        self.say(f"Already written down: {names}" if kept else f"Writing it down: {names}…")
         r = self.runner("medium" if any(c["risk"] in RISKY for c in todo) else "low")
         for attempt in range(3):
-            self.write_drafts(r, todo, errors)
+            if not kept:
+                s.data.update(written={}, draft_errors=errors)
+                s.save()
+                self.write_drafts(r, todo, errors)
+                s.data["written"] = self.hashes(todo)
+                s.save()
+            kept = False
             problems = self.draft_problems(todo) or self.criticise(todo)
             for c in todo:
                 c["objection"] = problems.get(c["id"], "")
@@ -644,7 +657,7 @@ class Pilot:
     def write_drafts(self, r: Runner, todo: list[dict], errors: str) -> None:
         s = self.s
         folders = [f"{osm.CHANGES_DIR}/{c['id']}/" for c in todo]
-        before = {c["id"]: osm.find(self.repo, c["id"], archived_ok=False).content_hash() for c in todo}
+        before = self.hashes(todo)
         base = self.commit("draft")  # an agent's stray edits can then be told from what was there
         shape = {"title": s.title, "changes": [{k: c.get(k) for k in ("id", "title", "kind", "summary", "risk", "risk_note", "build", "needs")}
                                               for c in todo]}
@@ -697,6 +710,7 @@ class Pilot:
             verdict, text, _ = changes_mod.critique(self.repo, self.cfg, c["id"], log=lambda *_: None, sleep_fn=self.sleep)
             if verdict == "APPROVED":
                 c["critic"] = ch.content_hash()
+                self.s.save()
             else:
                 out[c["id"]] = text or "the critic gave no verdict"
         return out
@@ -708,6 +722,8 @@ class Pilot:
         for c in s.todo():
             if c["risk"] in RISKY and not c.get("objection") and not self.has_plan(c["id"]):
                 self.plan(c)
+        for k in ("written", "draft_errors"):
+            s.data.pop(k, None)
         s.data["status"] = "proposed"
         s.write()
         self.commit("proposal")

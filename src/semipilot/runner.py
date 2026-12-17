@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from .activity import Activity, describe, limit, spent
 from .harness import ForbiddenFlagError, Harness, get_harness, role_profile  # noqa: F401  (re-exported)
 from .usage import Ledger
 
@@ -34,6 +35,8 @@ TRANSIENT = "transient"
 FATAL = "fatal"
 QUOTA = "quota_exhausted"
 UNKNOWN = "unknown"
+# What the live line says about a call that did not end well.
+KIND_WORDS = {TRANSIENT: "the agent service was busy", FATAL: "not logged in", QUOTA: "usage limit reached"}
 
 AGENT_UNAVAILABLE = "agent_unavailable"
 
@@ -215,8 +218,18 @@ class Runner:
 
     # ------------------------------------------------------------------ invoke
     def invoke(self, role: str, prompt: str, attempt_label: str, extra: Optional[list] = None) -> CallResult:
-        inv = self.build(role, prompt, extra)
         timeout = float(self.rcfg["call_timeout_seconds"])
+        with Activity(describe(role, attempt_label, self.harness.model_for(role) or self.harness.name), timeout) as live:
+            res = self._invoke(role, prompt, attempt_label, extra, timeout)
+            cost = res.meta.get("total_cost_usd")
+            cost = float(cost) if isinstance(cost, (int, float)) else None
+            spent(cost)
+            live.done("✓" if res.kind == OK else "!", cost, "" if res.kind == OK else KIND_WORDS.get(res.kind, "failed")
+                      if not res.timed_out else "stopped: it took too long")
+        return res
+
+    def _invoke(self, role: str, prompt: str, attempt_label: str, extra: Optional[list], timeout: float) -> CallResult:
+        inv = self.build(role, prompt, extra)
         log_path = self.log_dir / f"{attempt_label}.log"
         t0 = time.monotonic()
         started = time.time()
@@ -324,7 +337,8 @@ class Runner:
             if self.outage.tripped():
                 raise HaltRun(AGENT_UNAVAILABLE, f"{self.harness.label}: outage breaker tripped after "
                                                  f"{self.outage.transient_count} transient failures")
-            self.sleep(wait)
+            with Activity(f"the agent service is busy, trying again in {limit(wait)}"):
+                self.sleep(wait)
             delay = min(delay * 2, cap)
             infra_try += 1
 

@@ -65,6 +65,18 @@ notify:
   command: 'curl -s -d "$SEMIPILOT_MESSAGE" ntfy.sh/my-secret-topic'
 ```
 
+**What you see meanwhile.** One line says which agent is working, and leaves a trace when it is done:
+
+```
+  ✓ writing the specs · drafter · opus · 4m 06s · $1.81
+  reviewing the specs · critic · opus · 1m 40s (stopped at 20m) · $2.62 so far
+```
+
+The costs are what the agent CLI reports: list prices, also when a subscription pays. The line appears only in a terminal. Once
+*writing the specs* has begun you can stop with Ctrl-C: `semipilot` continues, and only the call that was running is lost. The exception
+is the plan of a risky change, which is made again from its first call. Before that, while it reads the project and asks its questions,
+nothing is saved yet: say what you want again.
+
 ## New packages
 
 Agents cannot install anything. If a stage needs a package, the proposal names it (*New packages, installed when you
