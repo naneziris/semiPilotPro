@@ -87,13 +87,3 @@ def test_step_up():
     assert step_up("low") == "high"          # never below high
     assert step_up("high") == "xhigh"
     assert step_up("max") == "max"
-
-
-def test_goal_env_lowers_budget_caps(monkeypatch, tmp_path):
-    import json
-    from semipilot.config import load_config
-    monkeypatch.setenv("SEMIPILOT_GOAL", json.dumps({"id": "g", "scope": ["src/**"], "base": "main",
-                                                    "budget": {"max_cost_usd": 3.5}}))
-    cfg = load_config(tmp_path)
-    assert cfg["_goal"] == {"id": "g", "scope": ["src/**"], "base": "main"}
-    assert cfg["budget"]["max_cost_usd"] == 3.5

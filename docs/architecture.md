@@ -3,15 +3,17 @@
 ```
 src/semipilot/
   cli.py            commands; finds the project; init/doctor/status/review output
-  orchestrator.py   the loop: preflight, plan + critique, the tier's gates, locked tests + red check, per-task
+  stage.py          the flow of `semipilot "…"`: scope, questions, drafts, critics, the approval, changes one after another on
+                    one branch, undo, archive, the request; light builds and edits; waiting, notifying, keeping awake
+  orchestrator.py   the full build of one change: preflight, plan + critique, the tier's gates, locked tests + red check, per-task
                     implement/verify, reviewer stage, report, rollback
   risk.py           risk tiers: declared tier, escalation by the plan's paths, which gates a tier adds
   review.py         the reviewer call, its verdict normalised, the report's review packet, the MR description
   usage.py          what a call cost: parsers for each CLI's usage output, the per-role ledger
-  forge.py          `intake` and `mr`: provider detection, gh/glab command lines, push + open request
+  forge.py          issues in, requests out: provider detection, gh/glab command lines, push + open request
   openspec.py       the OpenSpec adapter: find a change (active or archived), read proposal / deltas / tasks, render
                     it as the loop's in-memory spec, tick tasks.md, the content hash and approval, the CLI wrapper
-  changes.py        `spec approve`, `archive`, `migrate` — the change lifecycle around the loop
+  changes.py        `critique`, `approve`, `verify`, `archive` — the life of a change around its build
   openspec_schema/  the `semipilot` OpenSpec schema installed by `init` (fork of spec-driven)
   evals.py          `eval`: trials, variants, the comparison; `--from-change` with the hidden-test gate
   chore.py          `chore`: pick a finding, one agent call, the mechanical gate, memory outside the repo
@@ -19,7 +21,7 @@ src/semipilot/
   harness.py        adapters: role + permission profile + prompt → argv/stdin; output → answer + metadata + usage
   roles/            role definitions inlined before the task prompt (planner, plan-fidelity-critic, plan-critic,
                     reviewer — the rubric)
-  prompts/          task prompts with {placeholders} (planner-questions, planner-plan, critics, test-writer,
+  prompts/          task prompts with {placeholders} (stage-scope, stage-draft, light-build, direct-edit, planner-questions, planner-plan, critics, test-writer,
                     reviewer, chore, …)
   config.py         defaults + project config; layout; knowledge-layer and instructions-file detection
   defaults.yaml     every default, including each harness's allow/deny rules and failure patterns
@@ -50,13 +52,15 @@ skills/             the Agent Skills pack — also the source of kb.py and the k
 
 ## State
 
-- `implementation-progress.json` (in the feature folder) is the checkpoint: tasks with status, attempts, commit,
+- `implementation-progress.json` (in the change's `semipilot/` folder) is the checkpoint: tasks with status, attempts, commit,
   blocked reason, diff stats; budget used; infra summary; the test lock's checksums; critique history.
-- `plan.json` lives in `state_dir` during the run (outside the repository) and is copied into the feature folder at
+- `plan.json` lives in `state_dir` during the run (outside the repository) and is copied into that folder at
   the end, so `resume` and `rollback` work after the state dir is gone.
-- Orchestrator-managed paths (the feature folder, `runs/`) are preserved across tree resets, excluded from task
-  commits, and committed separately as `chore(<feature>): run state (…)`.
-- Every task commit contains only that task's code: `feat(<feature>): <title> (T<n>)`. The loop commits with
+- Orchestrator-managed paths (that folder, `runs/`) are preserved across tree resets, excluded from task
+  commits, and committed separately as `chore(<id>): run state (…)`.
+- A stage's state is `.semipilot/stages/<id>/stage.json` (committed on its branch, so finding it in the base proves the merge) and
+  `.semipilot/runs/stage-<id>.json` (live).
+- Every task commit contains only that task's code: `feat(<id>): <title> (T<n>)`. The loop commits with
   `--no-verify` (reverts too), so project hooks cannot crash a run.
 - `resume` continues at the stage that stopped: no plan yet → plan; tests not locked yet → write them; then the
   tasks, with blocked tasks given a fresh set of attempts.

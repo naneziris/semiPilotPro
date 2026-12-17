@@ -1,0 +1,645 @@
+"""Stages: `semipilot "what I want"` and `semipilot` — one conversation, one approval, changes one after another on one
+branch, one draft request."""
+import datetime as dt
+import json
+import subprocess
+import sys
+
+import pytest
+import yaml
+
+from conftest import ACCEPT, OpenSpecHarness, REVIEW_OK, step, write
+from semipilot import cli, stage as st
+from semipilot.config import load_config
+from semipilot.runner import quota_reset
+from test_forge import FAKE_FORGE, forge_calls
+
+PROPOSAL = """# Proposal: {title}
+
+## Why
+
+People asked for it.
+
+## What Changes
+
+- {title}
+
+## Capabilities
+
+### New Capabilities
+- `{area}`: {title}
+
+## Impact
+
+- calc
+
+## Risk
+
+{risk} — the tests would not catch overflow.
+{extra}"""
+SPEC = """# Spec Delta
+
+## Purpose
+
+What {area} does for the people who use this project every day.
+
+## ADDED Requirements
+
+### Requirement: {title}
+The system SHALL do it.
+
+#### Scenario: {title} works [check: test_{fn}]
+- **WHEN** {fn} is called with 2 and 3
+- **THEN** the result is right
+"""
+OPS = {"add": ("+", 5), "mul": ("*", 6), "sub": ("-", -1)}
+
+
+def change(fn, risk="low", build="full", needs=(), **kw):
+    return {"id": f"add-{fn}", "title": f"{fn} two numbers", "kind": "feat", "summary": fn, "risk": risk, "build": build,
+            "needs": [f"add-{n}" for n in needs], **kw}
+
+
+def scope(*changes, **kw):
+    return step(stdout=json.dumps({"kind": "stage", "title": "Calculator basics", "why": "Small and useful on its own.",
+                                   "questions": [], "changes": list(changes), "packages": [], "later": [], **kw}))
+
+
+def draft(*changes, area=None):
+    acts = []
+    for c in changes:
+        fn, d = c["id"][4:], f"openspec/changes/{c['id']}"
+        kw = {"title": c["title"], "area": area or fn, "fn": fn, "risk": c["risk"],
+              "extra": "\nDelivery: interactive — one function\n" if c["build"] == "light" else ""}
+        acts += [write(f"{d}/proposal.md", PROPOSAL.format(**kw)), write(f"{d}/specs/{kw['area']}/spec.md", SPEC.format(**kw)),
+                 write(f"{d}/tasks.md", f"# Tasks\n\n- [ ] 1.1 Add {fn}; verify test_{fn} passes\n")]
+    return step(stdout="DRAFTED", actions=acts)
+
+
+def plan(fn, files=None):
+    return step(stdout=json.dumps({"feature": f"add-{fn}", "tasks": [
+        {"id": "T1", "title": f"{fn} function", "description": "x", "depends_on": [], "expected_files": files or [f"calc/{fn}.py"],
+         "acceptance_checks": [f"test_{fn}"], "size": "S", "interfaces": [f"calc.{fn}:{fn}(a, b)"], "covers": ["1.1"]}]}))
+
+
+def a_test(fn):
+    return write(f"tests/test_{fn}.py", f"from calc.{fn} import {fn}\n\ndef test_{fn}():\n    assert {fn}(2, 3) == {OPS[fn][1]}\n")
+
+
+def code(fn, ok=True):
+    return write(f"calc/{fn}.py", f"def {fn}(a, b):\n    return a {OPS[fn][0] if ok else '//'} b\n")
+
+
+def on(fn, phrase):
+    """A fake-agent pattern: this phrase, in a prompt about the change that adds `fn`."""
+    return f"(?=.*{phrase})(?=.*openspec/changes/add-{fn}/)"
+
+
+PLANNER, WRITER, T1 = "Output \\*\\*only\\*\\* a JSON object matching", "You are the test-writer", "Implement \\*\\*only task T1\\*\\*"
+
+
+class StageHarness(OpenSpecHarness):
+    def __init__(self, tmp_path, **kw):
+        import shutil
+        super().__init__(tmp_path, **kw)
+        shutil.rmtree(self.change_dir)
+        (self.repo / "AGENTS.md").write_text("# calc\nTests: pytest\n")
+        (self.repo / "calc").mkdir()
+        (self.repo / "calc" / "__init__.py").write_text("")
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests" / "test_smoke.py").write_text("def test_smoke():\n    import calc\n")
+        self.cfg["notify"] = {"desktop": False, "command": f"echo \"$SEMIPILOT_TITLE|$SEMIPILOT_MESSAGE\" >> {tmp_path}/notes"}
+        self.cfg["forge"]["provider"] = "gitlab"
+        self.cfg["forge"]["commands"] = {
+            "issue_view": [sys.executable, FAKE_FORGE, "issue", "view", "{ref}"],
+            "mr_create": [sys.executable, FAKE_FORGE, "mr", "create", "--title", "{title}", "--body-file", "{body_file}",
+                          "--base", "{base}", "--head", "{branch}"],
+            "mr_update": [sys.executable, FAKE_FORGE, "mr", "create", "--update", "{url}"]}
+        self.save_cfg()
+        self.bare = tmp_path / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.bare)], check=True)
+        self.git("remote", "add", "origin", str(self.bare))
+        self.commit("setup")
+        self.git("push", "-q", "-u", "origin", "main")
+        self.notes, self.slept, self.asked = tmp_path / "notes", [], []
+
+    def save_cfg(self):
+        (self.repo / ".semipilot" / "config.yaml").write_text(
+            yaml.safe_dump({k: v for k, v in self.cfg.items() if not k.startswith("_")}))
+
+    def commit(self, msg):
+        self.git("add", "-A")
+        self.git("commit", "-qm", msg)
+
+    def agents(self, scopes, drafts, fns=(), **over):
+        """The fake agents' answers. `fns`: functions built by the loop; over: pattern → steps, tried first."""
+        first = over.pop("first", {})
+        r = dict(first)
+        r.update({"SEMIPILOT SCOPE": scopes, "SEMIPILOT DRAFT": drafts,
+                  "Review the OpenSpec change": over.pop("critic", [step(stdout="### SPEC-CRITIC: APPROVED\n")])})
+        for fn in fns:
+            r[on(fn, PLANNER)] = [plan(fn)]
+            r[on(fn, WRITER)] = [step(actions=[a_test(fn)])]
+            r[on(fn, T1)] = [step(actions=[code(fn)])]
+        r.update({"You are the plan-fidelity critic": [ACCEPT], "You are the plan-critic": [ACCEPT],
+                  "You are the reviewer": [step(stdout=json.dumps(REVIEW_OK))]})
+        r.update(first)
+        self.scenario_path.write_text(json.dumps({"responses": r}))
+        from pathlib import Path
+        Path(str(self.scenario_path) + ".counters").unlink(missing_ok=True)
+
+    def pilot(self, answers=()):
+        said, left = [], list(answers)
+
+        def ask(prompt):
+            self.asked.append(prompt)
+            if not left:
+                raise st.NeedsPerson(prompt)
+            said.append(prompt + left[0])
+            return left.pop(0)
+
+        p = st.Pilot(self.repo, load_config(self.repo), say=said.append, ask=ask, sleep_fn=self.slept.append)
+        p.said = said
+        return p
+
+    def say(self, text, *answers):
+        """`semipilot "text"` (or `semipilot` for None) in a terminal; returns (exit code, everything on the screen)."""
+        p = self.pilot(answers)
+        code = self.do(lambda: p.request(text) if text else p.go_on())
+        return code, "\n".join(p.said)
+
+    def merge(self, how="squash"):
+        """What a person does on the forge: merge the stage's branch into main there, not here."""
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.git("checkout", "-q", "main")
+        if how == "squash":
+            self.git("merge", "-q", "--squash", branch)
+            self.git("commit", "-qm", "squashed")
+        else:
+            self.git("merge", "-q", "--no-ff", "-m", "merge", branch)
+        self.git("push", "-q", "origin", "main")
+        self.git("reset", "-q", "--hard", "HEAD~1" if how == "squash" else "HEAD^1")
+        self.git("checkout", "-q", branch)
+
+    def files(self, ref="HEAD"):
+        return self.git("ls-tree", "-r", "--name-only", ref).split()
+
+    def current(self):
+        return next(s for s in [st.load(self.repo, p.stem[6:]) for p in (self.repo / ".semipilot/runs").glob("stage-*.json")]
+                    if s.status != "dropped")
+
+
+@pytest.fixture
+def sh(tmp_path, monkeypatch):
+    h = StageHarness(tmp_path)
+    monkeypatch.setenv("FAKE_FORGE_LOG", str(tmp_path / "forge.jsonl"))
+    h.forge_log = tmp_path / "forge.jsonl"
+    return h
+
+
+# ---------------------------------------------------------------- the whole way
+def test_two_changes_one_approval_one_request_then_merged(sh):
+    a, b = change("add"), change("mul", build="light", needs=["add"])
+    sh.agents([scope(a, b)], [draft(a, b)], ["add"], first={"SEMIPILOT LIGHT BUILD": [step(actions=[a_test("mul"), code("mul")])]})
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0, out
+    assert "add two numbers works" in out and "full build" in out and "light build" in out      # what will be true, in plain words
+    assert len(sh.asked) == 1                                                                    # one stop: the approval
+    assert "2 of 2 changes built" in out and "https://forge.example" in out
+    files = sh.files()
+    assert "calc/add.py" in files and "calc/mul.py" in files
+    assert "openspec/specs/add/spec.md" in files and "openspec/specs/mul/spec.md" in files       # archived on the branch
+    assert not any(f.startswith("openspec/changes/add-") for f in files)
+    assert sh.git("rev-parse", "--abbrev-ref", "HEAD").strip() == "stage/calculator-basics"
+    assert sh.git("log", "--oneline", "main") .count("\n") == 2                                  # main is untouched
+    create = forge_calls(sh.forge_log)
+    assert len(create) == 1 and create[0][:2] == ["mr", "create"]
+    body = (sh.repo / ".semipilot/runs/stage-calculator-basics-sections/mr-description.md").read_text()
+    assert "| add two numbers | low | full | ship |" in body and "test_mul" in body
+    assert "semiPilot is done" in sh.notes.read_text()
+    assert not sh.git("status", "--porcelain").strip()
+
+    code_, out = sh.say(None)                                                                    # not merged yet
+    assert code_ == 0 and "waits for your review" in out
+    sh.merge("squash")
+    code_, out = sh.say(None)                                                                    # pulls main by itself
+    assert "merged." in out and "Nothing to continue" in out
+    assert sh.git("rev-parse", "--abbrev-ref", "HEAD").strip() == "main" and "calc/mul.py" in sh.files()
+
+
+@pytest.mark.parametrize("how", ["squash", "merge"])
+def test_the_next_stage_comes_after_the_merge(sh, how):
+    a, b = change("add"), change("mul")
+    sh.agents([scope(a, later=[{"title": "Multiply", "summary": "mul"}]), scope(b, title="Multiplying")], [draft(a), draft(b)], ["add", "mul"])
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0 and "Stage 1 of 2" in out and "Later: Multiply" in out
+    sh.merge(how)
+    code_, out = sh.say(None, "y")
+    assert code_ == 0 and "• Multiply" in out and "Stage 2: " not in out.split("merged.")[0]
+    prompt = [c for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]][-1]["prompt"]
+    assert "a calculator" in prompt and "add two numbers (add-add)" in prompt                    # it knows the goal and what exists
+    sh.merge(how)
+    assert "Nothing to continue" in sh.say(None)[1]
+
+
+# ---------------------------------------------------------------- the conversation
+def test_questions_come_first_and_only_a_different_answer_costs_a_second_look(sh):
+    a = change("add")
+    q = {"questions": [{"question": "Integers only?", "default": "yes"}, {"question": "Round?", "default": "no"}]}
+    sh.agents([scope(a, **q), scope(a)], [draft(a)], ["add"])
+    sh.say("add numbers", "", "", "n")
+    assert sum("SEMIPILOT SCOPE" in c["prompt"] for c in sh.calls()) == 1                        # both suggestions accepted
+    assert "- Integers only? -> yes" in [c for c in sh.calls() if "SEMIPILOT DRAFT" in c["prompt"]][0]["prompt"]
+
+    sh.do(lambda: sh.pilot(["y"]).drop())
+    sh.calls_path.unlink()
+    sh.agents([scope(a, **q), scope(a, **q)], [draft(a)], ["add"])
+    sh.say("add numbers", "no", "", "n")
+    scopes = [c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]]
+    assert len(scopes) == 2 and "- Integers only? -> no" in scopes[1]
+
+
+def test_an_answer_other_than_yes_changes_the_proposal(sh):
+    a, b = change("add"), change("mul")
+    sh.agents([scope(a, b), scope(a)], [draft(a, b), draft(a)], ["add"])
+    code_, out = sh.say("a calculator", "leave out mul", "n")
+    assert code_ == 3 and not (sh.repo / "openspec/changes/add-mul").exists()
+    last = [c["prompt"] for c in sh.calls() if "SEMIPILOT DRAFT" in c["prompt"]][-1]
+    assert "leave out mul" in last
+    assert sum("Review the OpenSpec change `add-add`" in c["prompt"] for c in sh.calls()) == 1   # unchanged text: not reviewed again
+    code_, out = sh.say(None, "y")                                                               # comes back where it was
+    assert code_ == 0 and "1 of 1 change built" in out
+
+
+def test_a_rejected_draft_is_fixed_and_a_stubborn_one_cannot_be_approved(sh):
+    a = change("add")
+    no = step(stdout="### SPEC-CRITIC: REJECTED\nRequired fix: say what happens with text")
+    sh.agents([scope(a)], [draft(a)], ["add"], critic=[no, step(stdout="### SPEC-CRITIC: APPROVED\n")])
+    sh.say("add numbers", "n")
+    drafts = [c["prompt"] for c in sh.calls() if "SEMIPILOT DRAFT" in c["prompt"]]
+    assert len(drafts) == 2 and "say what happens with text" in drafts[1]
+    sh.do(lambda: sh.pilot(["y"]).drop())
+    sh.agents([scope(a)], [draft(a)], ["add"], critic=[no])
+    with pytest.raises(st.NeedsPerson):
+        sh.say("add numbers", "y")                                                               # y is not enough here
+    assert sh.current().status == "proposed" and sh.current().data["changes"][0]["objection"]
+
+
+def test_scripts_send_bad_drafts_back(sh):
+    a = change("add")
+    untagged = draft(a)
+    untagged["actions"][1]["content"] = untagged["actions"][1]["content"].replace(" [check: test_add]", "")
+    stray = draft(a)
+    stray["actions"] += [write("calc/evil.py", "x"), write("openspec/changes/add-add/semipilot/approval.json", "{}")]
+    sh.agents([scope(a)], [untagged, stray], ["add"])
+    sh.say("add numbers", "n")
+    drafts = [c["prompt"] for c in sh.calls() if "SEMIPILOT DRAFT" in c["prompt"]]
+    assert len(drafts) == 2 and "untagged scenario" in drafts[1]
+    assert not (sh.repo / "calc/evil.py").exists()
+    assert not (sh.repo / "openspec/changes/add-add/semipilot/approval.json").exists()           # only a person's yes writes it
+
+
+@pytest.mark.parametrize("bad,needle", [
+    (scope(change("add"), change("mul"), change("sub"), change("x"), change("y")), "at most 4"),
+    (scope(change("add", risk="medium"), change("mul", risk="high")), "more than one change is medium or high"),
+    (scope(change("mul", needs=["add"])), "not an earlier change"),
+    (scope(change("add"), packages=["zod; rm -rf /"]), "names with an optional version"),
+    (step(stdout="I think…"), "no JSON object")])
+def test_an_unusable_scope_is_sent_back(sh, bad, needle):
+    a = change("add")
+    sh.agents([bad, scope(a)], [draft(a)], ["add"])
+    sh.say("x y", "n")
+    assert needle in [c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]][1]
+
+
+# ---------------------------------------------------------------- the risky change
+def test_the_risky_change_goes_first_and_its_plan_is_approved_with_the_stage(sh):
+    low, risky = change("add"), change("mul", risk="medium", risk_note="new table")
+    sh.agents([scope(low, risky)], [draft(low, risky)], ["add", "mul"])
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0, out
+    assert out.index("mul two numbers") < out.index("add two numbers") and "risky: new table" in out
+    assert "The plan for the risky part" in out and "1. mul function" in out
+    assert len(sh.asked) == 1 and "2 of 2" in out
+    plans = [c for c in sh.calls() if "Output **only** a JSON object matching" in c["prompt"] and "add-mul" in c["prompt"]]
+    assert len(plans) == 1                                                                       # the approved plan is the one built
+
+
+def test_a_change_that_turns_out_risky_is_left_out_not_waited_for(sh):
+    a, b = change("add"), change("mul")
+    sh.agents([scope(a, b)], [draft(a, b)], ["add", "mul"],
+              first={on("add", PLANNER): [plan("add", ["db/migrations/1.sql"])]})
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0 and "1 of 2 changes built" in out and "turned out to be risky (db/migrations/1.sql)" in out
+
+
+# ---------------------------------------------------------------- hours without a person
+def test_a_stuck_change_is_undone_what_needs_it_is_skipped_the_rest_is_built(sh):
+    a, b, c = change("add"), change("mul", needs=["add"]), change("sub")
+    sh.agents([scope(a, b, c), scope(a)], [draft(a, b, c), draft(a)], ["add", "mul", "sub"],
+              first={on("add", T1): [step(actions=[code("add", ok=False)])]})
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0 and "1 of 3 changes built" in out
+    files = sh.files()
+    assert "calc/sub.py" in files and "calc/add.py" not in files and "tests/test_add.py" not in files
+    assert "calc/mul.py" not in files and "it needs add two numbers" in out
+    assert ".semipilot/stages/calculator-basics/stuck/add-add.md" in files
+    body = (sh.repo / ".semipilot/runs/stage-calculator-basics-sections/mr-description.md").read_text()
+    assert "Not built" in body and "add two numbers" in body.split("Not built")[1]
+    sh.merge()
+    code_, out = sh.say(None, "n")                                                               # it comes back in the next stage
+    assert "add two numbers (left over" in out
+
+
+def test_when_nothing_works_it_says_so_and_can_be_changed(sh):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"], first={"Implement \\*\\*only task": [step(actions=[code("add", ok=False)])]})
+    code_, out = sh.say("add numbers", "y")
+    assert code_ == 2 and "Nothing could be built" in out and not forge_calls(sh.forge_log)
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    code_, out = sh.say(None, "y")
+    assert code_ == 0 and "Last time add two numbers got stuck" in out and "1 of 1 change built" in out
+
+
+def test_the_usage_limit_is_waited_out(sh):
+    a = change("add")
+    limit = step(exit=1, stderr=f"You've hit your session limit · resets {(dt.datetime.now() + dt.timedelta(hours=2)).strftime('%H:%M')}")
+    sh.agents([scope(a)], [draft(a)], ["add"],
+              first={"Implement \\*\\*only task": [limit, step(actions=[code("add")])]})
+    code_, out = sh.say("add numbers", "y")
+    assert code_ == 0 and "Usage limit reached" in out
+    assert 110 <= len(sh.slept) <= 125 and set(sh.slept) == {60}
+    assert "continues by itself" in sh.notes.read_text()
+
+
+def test_a_lost_login_pauses_the_stage_and_semipilot_continues_it(sh):
+    a, b = change("add"), change("mul")
+    out_ = step(exit=1, stderr="HTTP 401 Unauthorized")
+    sh.agents([scope(a, b)], [draft(a, b)], ["add", "mul"], first={on("mul", T1): [out_, step(actions=[code("mul")])]})
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 2 and "Paused" in out and "semiPilot needs you" in sh.notes.read_text()
+    assert "paused" in st.status_lines(sh.repo, load_config(sh.repo))[0]
+    code_, out = sh.say(None)                                                                    # no question: it was approved
+    assert code_ == 0 and "2 of 2 changes built" in out
+    assert sum("You are the test-writer" in c["prompt"] for c in sh.calls()) == 2                # nothing was done twice
+
+
+def test_ctrl_c_pauses(sh, monkeypatch):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    real = st.Loop.stage_implement
+    monkeypatch.setattr(st.Loop, "stage_implement", lambda self: (_ for _ in ()).throw(KeyboardInterrupt()))
+    code_, out = sh.say("add numbers", "y")
+    assert code_ == 2 and "stopped by you" in out
+    monkeypatch.setattr(st.Loop, "stage_implement", real)
+    assert sh.say(None)[0] == 0
+
+
+def test_a_light_build_gets_the_errors_and_is_undone_when_it_never_works(sh):
+    a = change("add", build="light")
+    bad = step(actions=[a_test("add"), code("add", ok=False)])
+    sh.agents([scope(a)], [draft(a)], first={"SEMIPILOT LIGHT BUILD": [bad, step(actions=[code("add")])]})
+    code_, out = sh.say("add numbers", "y")
+    assert code_ == 0, out
+    builds = [c["prompt"] for c in sh.calls() if "SEMIPILOT LIGHT BUILD" in c["prompt"]]
+    assert len(builds) == 2 and "check failed" in builds[1]
+    assert sh.git("log", "--format=%s").count("add two numbers") >= 1
+
+
+# ---------------------------------------------------------------- corrections, edits, issues
+def test_a_correction_goes_into_the_open_request(sh):
+    a, b = change("add"), change("mul")
+    sh.agents([scope(a), scope(b)], [draft(a), draft(b)], ["add", "mul"])
+    assert sh.say("a calculator", "y")[0] == 0
+    code_, out = sh.say("it cannot multiply", "y", "y")
+    assert code_ == 0 and "Correction to Calculator basics" in out and "1 of 1 change built" in out
+    calls = forge_calls(sh.forge_log)
+    assert len(calls) == 2 and "--update" in calls[1]                                            # the same request, updated
+    assert "calc/mul.py" in sh.git("--git-dir", str(sh.bare), "ls-tree", "-r", "--name-only", "stage/calculator-basics")
+    sh.merge()
+    assert "Nothing to continue" in sh.say(None)[1]
+
+
+def test_dropping_a_correction_keeps_the_stage(sh):
+    a, b = change("add"), change("mul")
+    sh.agents([scope(a), scope(b)], [draft(a), draft(b)], ["add", "mul"])
+    sh.say("a calculator", "y")
+    code_, out = sh.say("it cannot multiply", "y", "drop")
+    assert code_ == 0 and sh.current().status == "open" and "calc/add.py" in sh.files()
+    assert not (sh.repo / "openspec/changes/add-mul").exists()
+
+
+def test_an_edit_has_no_change_and_no_specs(sh):
+    (sh.repo / "README.md").write_text("Excercise\n")
+    sh.commit("readme")
+    ed = step(stdout="Fixed the typo.", actions=[write("README.md", "Exercise\n")])
+    sh.agents([step(stdout=json.dumps({"kind": "edit", "title": "Fix a typo"}))], [], first={"SEMIPILOT EDIT": [ed]})
+    code_, out = sh.say("fix the typo in the readme", "y")
+    assert code_ == 0 and "+Exercise" in out and "done, all checks pass" in out and len(sh.asked) == 1
+    assert not [f for f in sh.files() if f.startswith("openspec/changes/")]
+    sh.merge()
+    assert "merged." in sh.say(None)[1]
+
+
+def test_an_edit_can_be_refused(sh):
+    ed = step(actions=[write("README.md", "x\n")])
+    sh.agents([step(stdout=json.dumps({"kind": "edit", "title": "Fix a typo"}))], [], first={"SEMIPILOT EDIT": [ed]})
+    sh.say("fix it please", "n")
+    assert not (sh.repo / "README.md").exists() and sh.git("rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
+
+
+def test_from_an_issue(sh, monkeypatch):
+    monkeypatch.setenv("FAKE_FORGE_ISSUE", json.dumps({"iid": 34, "title": "Add numbers", "description": "Please.", "web_url": "https://x/-/issues/34"}))
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    assert sh.say("#34", "y")[0] == 0
+    assert "Add numbers" in [c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]][0]
+    assert "Closes #34" in (sh.repo / ".semipilot/runs/stage-calculator-basics-sections/mr-description.md").read_text()
+
+
+# ---------------------------------------------------------------- one at a time, and what stops it early
+def test_one_stage_at_a_time(sh):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    sh.say("add numbers", "n")
+    code_, out = sh.say("something else", "n")
+    assert code_ == 3 and "--drop" in out
+    sh.git("checkout", "-q", "main")
+    assert "waits for your approval" in st.status_lines(sh.repo, load_config(sh.repo))[0]        # found from any branch
+    assert sh.do(lambda: sh.pilot(["y"]).drop()) == 0
+    assert "stage/" not in sh.git("branch")
+    assert "Nothing to continue" in sh.say(None)[1]
+
+
+def test_setup_problems_come_before_any_agent_call(sh):
+    (sh.repo / "AGENTS.md").write_text("{{TODO: fill}}\n")
+    with pytest.raises(st.StageError, match="AGENTS.md"):
+        sh.say("add numbers")
+    (sh.repo / "AGENTS.md").write_text("# calc\nTests: pytest\n")
+    (sh.repo / "x.txt").write_text("mine")
+    with pytest.raises(st.StageError, match="uncommitted changes"):
+        sh.say("add numbers")
+    assert not sh.calls()
+
+
+def test_red_checks_are_shown_before_hours_are_spent(sh):
+    (sh.repo / "tests" / "test_smoke.py").write_text("def test_smoke():\n    assert False\n")
+    sh.commit("broken")
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    code_, out = sh.say("add numbers", "y", "n")
+    assert code_ == 3 and "checks fail before anything is built" in out
+    assert not any("You are the test-writer" in c["prompt"] for c in sh.calls())
+
+
+def test_no_remote_still_finishes(tmp_path, monkeypatch):
+    h = StageHarness(tmp_path)
+    h.git("remote", "remove", "origin")
+    a = change("add")
+    h.agents([scope(a)], [draft(a)], ["add"])
+    code_, out = h.say("add numbers", "y")
+    assert code_ == 0 and "merge stage/calculator-basics into main yourself" in out
+    h.git("checkout", "-q", "main")
+    h.git("merge", "-q", "--squash", "stage/calculator-basics")
+    h.git("commit", "-qm", "squashed")
+    assert "Nothing to continue" in h.say(None)[1]
+
+
+def test_approved_packages_are_installed(sh, monkeypatch):
+    a = change("add")
+    sh.agents([scope(a, packages=["zod@3"])], [draft(a)], ["add"])
+    monkeypatch.setattr(st, "installer", lambda repo: [sys.executable, "-c", "import sys; open('lock','w').write(sys.argv[1])"])
+    code_, out = sh.say("add numbers", "y")
+    assert code_ == 0 and "New packages, installed when you approve: zod@3" in out
+    assert sh.git("show", "HEAD:lock") == "zod@3"
+
+
+# ---------------------------------------------------------------- the knowledge layer, without an extra call
+def test_cards_are_written_in_the_task_and_checked_by_scripts(sh):
+    from semipilot.kbcmd import kb_init
+    kb_init(sh.repo, "repo")
+    (sh.repo / "AGENTS.md").write_text("# calc\nTests: pytest\n")
+    sh.commit("knowledge layer")
+    a = change("add")
+    card = write("docs/cards/add.md", "---\nid: repo.add\nowns: [add]\ndepends_on: []\npublic_contracts: []\ncode:\n  - calc/add.py\n"
+                                      "docs: []\ninvariants: []\n---\nAdds two numbers.\n")
+    sh.agents([scope(a)], [draft(a)], ["add"],
+              first={"Implement \\*\\*only task": [step(actions=[code("add")]), step(actions=[card])]})
+    code_, out = sh.say("add numbers", "y")
+    assert code_ == 0, out
+    assert "New knowledge areas: add" in out                                                     # the tag is approved with the stage
+    impl = [c["prompt"] for c in sh.calls() if "Implement **only task" in c["prompt"]]
+    assert len(impl) == 2 and "No card owns add" in impl[1]                                      # a missing card sends it back
+    files = sh.files()
+    assert "docs/cards/add.md" in files and "docs/cards/manifest.json" in files
+    assert "- `add` —" in sh.git("show", "HEAD:docs/cards/_vocabulary.md")
+    roles = [c["prompt"][:400] for c in sh.calls()]
+    assert not any("scribe" in r for r in roles)
+
+
+# ---------------------------------------------------------------- the command line
+@pytest.mark.parametrize("argv,want", [
+    (["let users export"], "let users export"), (["let", "users", "export"], "let users export"), (["#12"], "#12"),
+    (["status"], None), (["run the tests faster"], "run the tests faster"), ([], None), (["--drop"], None)])
+def test_what_is_a_request(argv, want):
+    assert cli.request_text(argv, {"status", "run"}) == want
+
+
+def test_one_unknown_word_is_a_typo():
+    with pytest.raises(SystemExit, match="no command 'stauts'"):
+        cli.request_text(["stauts"], {"status"})
+
+
+def test_help_shows_the_two_lines(capsys):
+    assert cli.main(["--help"]) == 0
+    out = capsys.readouterr().out
+    assert 'semipilot "what I want"' in out and "replan" not in out
+    assert cli.main(["--help-all"]) == 0
+    assert "replan" in capsys.readouterr().out
+
+
+def test_without_a_terminal_it_prepares_and_waits(sh, capsys, monkeypatch):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    monkeypatch.setattr("sys.stdin", open("/dev/null"))
+    assert sh.do(lambda: cli.main(["--repo", str(sh.repo), "add numbers"])) == 3
+    assert "run `semipilot` in a terminal" in capsys.readouterr().out
+    assert sh.say(None, "y")[0] == 0
+
+
+def test_status_names_the_stage(sh, capsys):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    sh.say("add numbers", "y")
+    assert cli.main(["--repo", str(sh.repo), "status"]) == 0
+    out = capsys.readouterr().out
+    assert "Calculator basics: waits for your review" in out and "✓ add two numbers" in out
+
+
+# ---------------------------------------------------------------- when the limit resets
+NOW = dt.datetime(2026, 12, 17, 14, 0, tzinfo=dt.timezone.utc)
+
+
+@pytest.mark.parametrize("text,want", [
+    ("You've hit your session limit · resets 3:45pm", (17, 15, 45)), ("limit reached, resets 9am (Europe/Zurich)", (18, 9, 0)),
+    ("weekly limit · resets Monday 9am", (21, 9, 0)), ("try again in 2 hours 5 minutes", (17, 16, 5)), ("try again in 30 min", (17, 14, 30)),
+    ("resets at 2026-12-17T18:00:00Z", (17, 18, 0)), ("quota exceeded for this billing period", None), ("resets 5", None)])
+def test_quota_reset(text, want):
+    t = quota_reset(text, NOW)
+    assert (t and (t.day, t.hour, t.minute)) == want
+
+
+# ---------------------------------------------------------------- what a person reads
+@pytest.mark.parametrize("output, says", [
+    ("### tests\nFF   [100%]\n====== FAILURES ======\n_____ test_a _____\n>   assert 1 == 2\nE   assert 1 == 2\n"
+     "FAILED tests/test_x.py::test_a - assert 1 == 2\nFAILED tests/test_x.py::test_b - assert 3 == 4\n", "failing: test_a, test_b"),
+    (" FAIL  src/history.test.ts > history > shows the newest first\nAssertionError: expected 1 to be 2", "shows the newest first"),
+    ("### typecheck\nsrc/a.ts(3,1): error TS2304: Cannot find name 'x'.\nFound 1 error.", "Cannot find name 'x'"),
+    ("### knowledge cards\nNo card owns volume. This is the change's last task", "No card owns volume"),
+    ("", ""),
+])
+def test_a_failure_is_told_in_one_line(output, says):
+    from semipilot.orchestrator import telling
+    out = telling(output)
+    assert says in out and "\n" not in out and "====" not in out
+
+
+def test_a_stuck_change_says_which_test_and_the_engines_log_stays_off_the_screen(sh, capsys):
+    a, b = change("add"), change("mul")
+    sh.agents([scope(a, b)], [draft(a, b)], ["add"], first={
+        on("mul", PLANNER): [plan("mul")], on("mul", WRITER): [step(actions=[a_test("mul")])],
+        on("mul", T1): [step(actions=[code("mul", ok=False)])]})
+    _, out = sh.say("a calculator", "y")
+    assert "stuck, undone. mul function: failing: test_mul" in out
+    screen = capsys.readouterr().out
+    assert "✓ add function" in screen and "red check" not in screen and "[" not in screen
+    [log] = (sh.repo / ".semipilot" / "runs").glob("stage-*.log")
+    assert "red check" in log.read_text() and "add-mul: " in log.read_text()
+
+
+def test_a_correction_keeps_the_knowledge_areas_of_the_stage(sh):
+    from semipilot.kbcmd import kb_init
+    kb_init(sh.repo)
+    sh.commit("knowledge layer")
+    vocab = sh.repo / "docs/cards/_vocabulary.md"
+    a, b = change("add", build="light"), change("mul", build="light")
+    card = lambda t: write(f"docs/cards/{t}.md", f"---\nid: repo.{t}\nowns: [{t}]\ndepends_on: []\npublic_contracts: []\ncode:\n"
+                           f"  - calc/{t}.py\ndocs: []\ninvariants: []\n---\nOne. Two. Three.\n")
+    sh.agents([scope(a)], [draft(a)], first={"SEMIPILOT LIGHT BUILD": [step(actions=[a_test("add"), code("add"), card("add")])]})
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0 and "New knowledge areas: add" in out and "`add`" in vocab.read_text(), out
+    sh.agents([scope(b)], [draft(b)], first={"SEMIPILOT LIGHT BUILD": [step(actions=[a_test("mul"), code("mul"), card("mul")])]})
+    code_, out = sh.say("it must multiply too", "y", "y")
+    assert code_ == 0 and "New knowledge areas: mul" in out, out
+    assert "`add`" in vocab.read_text() and "`mul`" in vocab.read_text()
+
+
+def test_a_later_stage_may_name_what_an_earlier_one_built(sh):
+    a, b = change("add", build="light"), change("mul", build="light", needs=["add"])
+    build = {on("add", "SEMIPILOT LIGHT BUILD"): [step(actions=[a_test("add"), code("add")])],
+             on("mul", "SEMIPILOT LIGHT BUILD"): [step(actions=[a_test("mul"), code("mul")])]}
+    sh.agents([scope(a, later=[{"title": "Multiply", "summary": "mul"}]), scope(b, title="Multiplying")], [draft(a), draft(b)], first=build)
+    assert sh.say("a calculator", "y")[0] == 0
+    sh.merge()
+    code_, out = sh.say(None, "y")
+    assert code_ == 0 and "1 of 1 change built" in out, out

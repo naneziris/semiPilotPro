@@ -2,7 +2,46 @@
 
 All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
-[docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+[docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x and 0.7.0 (locked, tag `v9-locked`), `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.7.0] — 2026-12-17
+
+One way to use it, with two things to type: `semipilot "what I want"` and `semipilot`. This version is locked: until it has carried a
+real project to production only blocking bugs are fixed; everything else goes into [IDEAS.md](IDEAS.md). How to move:
+[docs/upgrading.md](docs/upgrading.md).
+
+### Added
+- **Stages** ([docs/stages.md](docs/stages.md)). `semipilot "…"` reads the project, asks at most three questions in the terminal, writes one
+  to four OpenSpec changes, has each graded by a fresh critic, plans the risky one, and shows everything in one proposal. `y` builds
+  them one after another on one branch, for hours if it takes hours, and opens one draft request. `semipilot` after the merge
+  proposes the next stage of the same goal.
+- **It decides how to build.** A full build (locked tests first, critics, a fresh agent per task) or, for one small low-risk behaviour,
+  a light one (one agent, proven by `verify`). A typo is an edit: you see the diff and say yes.
+- **It does not wait for you while it builds.** A stuck change is undone and listed, what needs it is skipped, the rest is built. A
+  change that turns out to be risky is left out and proposed again with its plan. It waits for the reset of a usage limit, keeps a
+  Mac awake, pauses after twelve hours of work, and notifies you (`stage:`, `notify:`).
+- **Corrections.** `semipilot "what to change"` while the request is open builds on the same branch and updates the request.
+- `semipilot --drop`; `semipilot "#12"` starts from an issue; new packages are named in the proposal and installed when you approve.
+- **Knowledge cards are written with the code.** The task that changes a module updates its card in the same commit; a script checks
+  it, no extra agent call. A new area gets its tag when you approve the proposal.
+- `semipilot init` sets up OpenSpec (`openspec init --tools none`) and the knowledge layer by itself, and keeps `kb.py` current.
+
+### Changed
+- Built changes are archived on the branch, before the request is opened. The merge brings code, specs and cards together.
+- High risk no longer stops after every task (`autonomy.tiers.high.task_review: false`); the request says *Read every commit*.
+- `--help` shows the two things to type; `--help-all` the rest. `status`, `doctor` and every message point to them.
+- A failure is told by the names of the failing tests or the first error, not by the first lines of the output.
+- `/semipilot` in the chat explains and helps you review. It no longer drafts or records approvals.
+- Eval tasks are OpenSpec changes only.
+
+### Removed
+- `requirements.md` features and everything for them: `semipilot migrate`, `/semipilot-refine`, the `.github/requirements` layout.
+- Goals and their scheduler: `semipilot goal`, `goals:`, `docs/goals.md`, worktrees. Stages replace them.
+- The skills `semipilot-run` (merged into `semipilot`) and `semipilot-scribe` (the implementer updates the cards).
+
+### Not verified
+- The whole flow is tested against the real OpenSpec CLI (2.4) and real git, with a fake agent and a fake `gh`/`glab`. It has not yet
+  run for hours with a live agent.
 
 ## [0.6.1] — 2026-12-17
 
@@ -43,7 +82,7 @@ flow something nobody has to remember: say what you want with `/semipilot`, repl
 - **`semipilot go [goal|change]` — the one terminal command.** Does the next step: preflight and run, resume after
   an infrastructure stop, ask you to approve a waiting plan or accept a waiting task, open the draft request when a
   run is done, archive once merged; for a goal, all of that for every change.
-- **Goals** (`semipilot goal list|check|approve|run|status|clean`, [docs/goals.md](docs/goals.md)):
+- **Goals** (`semipilot goal list|check|approve|run|status|clean`, removed in 0.7):
   `.semipilot/goals/<id>/goal.md` + `goal.yaml` split an outcome into OpenSpec changes with `depends_on` and
   `touches`. The scheduler asks every planner's questions first, then runs up to `parallel` changes at once (default
   2, at most `goals.max_parallel` 3), each in its own git worktree and process; never two whose `touches` overlap;

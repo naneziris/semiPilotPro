@@ -238,11 +238,10 @@ def packet(loop) -> list[str]:
     L += [f"{i}. {x}" for i, x in enumerate(dict.fromkeys(first), 1)] or ["_Nothing flagged._"]
 
     ev = criterion_evidence(loop)
-    by_scenario = bool(getattr(loop, "change", None))
-    L += ["", "### Evidence per scenario" if by_scenario else "### Evidence per acceptance criterion", ""]
-    if by_scenario:
+    L += ["", "### Evidence per scenario", ""]
+    if loop.change:
         L += [f"Scenario → test → task → commit, from the spec deltas of `{loop.change.rel()}/specs/`.", ""]
-    L += [f"| {'Scenario' if by_scenario else 'Criterion'} | Check | Test file | Task | Status | Red first |",
+    L += ["| Scenario | Check | Test file | Task | Status | Red first |",
           "|---|---|---|---|---|---|"]
     for e in ev:
         if e["tests"]:
@@ -254,7 +253,7 @@ def packet(loop) -> list[str]:
         L.append(f"| {_one_line(e['text'], 90).replace('|', '/')} | `{e['ref']}` | {tests} | {', '.join(e['task']) or '—'}"
                  f" | {e['status']}{commit} | {red} |")
     if not ev:
-        L.append(f"| _no tagged {'scenarios' if by_scenario else 'criteria'}_ | | | | | |")
+        L.append("| _no tagged scenarios_ | | | | | |")
 
     rows, total = change_map(loop)
     L += ["", "### Where the change is", ""]
@@ -348,8 +347,8 @@ def mr_body(loop, issue: Optional[str] = None) -> str:
         words = {"ADDED": "added", "MODIFIED": "modified", "REMOVED": "removed", "RENAMED": "renamed"}
         sc = change.spec_changes()
         L += [f"- {words.get(op, op.lower())}: `{spec}` — {req}" for op, spec, req in sc] or ["- (no requirement deltas)"]
-        L += [f"", f"OpenSpec change: `{change.rel()}/` — the deltas merge into `openspec/specs/` when the change is "
-              f"archived after the merge (`semipilot archive {change.id}`)."]
+        L += [f"", f"OpenSpec change: `{change.rel()}/` — its deltas merge into `openspec/specs/` when it is "
+              "archived."]
     L += ["", "### For the reviewer", ""]
     risk = p.risk or {}
     if risk.get("effective"):

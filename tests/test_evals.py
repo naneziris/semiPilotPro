@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from semipilot import cli, evals
-from conftest import ADD_BAD, FAKE, SPEC, step, write
+from conftest import ADD_BAD, FAKE, step, write, write_change
 
 HIDDEN_TEST = "from calc.add import add\nfrom calc.mul import mul\n\ndef test_hidden():\n    assert add(2, 2) == 4 and mul(3, 3) == 9\n"
 
@@ -20,7 +20,7 @@ def make_suite(hc, runs=2):
     (task / "repo" / "README.md").write_text("calc\n")
     (task / "hidden").mkdir()
     (task / "hidden" / "hidden_test.py").write_text(HIDDEN_TEST)
-    (task / "requirements.md").write_text(SPEC)
+    write_change(task / "change")
     (task / "task.yaml").write_text(
         "description: two pure functions\nsource: repo\n"
         f"accept:\n  - \"{sys.executable} -B -m pytest -q -p no:cacheprovider hidden_test.py\"\n"
@@ -34,7 +34,7 @@ def user_cfg(hc):
     return {"harness": "copilot", "checks": hc.cfg["checks"], "state_dir": str(hc.state),
             "runner": {"command": f"{sys.executable} {FAKE}", "call_timeout_seconds": 30},
             "infra": {"backoff_start_seconds": 0.01, "backoff_cap_seconds": 0.02},
-            "harnesses": {"copilot": {"usage": {"session_state_dir": str(hc.state / "sessions")}}}}
+            "openspec": hc.cfg["openspec"], "harnesses": {"copilot": {"usage": {"session_state_dir": str(hc.state / "sessions")}}}}
 
 
 def run_suite(hc, **kw):
@@ -90,7 +90,7 @@ def test_list_new_and_broken_tasks(hc, capsys):
     assert run("eval", "--list") == 1 and "eval --new" in capsys.readouterr().out
     assert run("eval", "--new", "Login Redirect") == 0
     d = hc.repo / "harness-evals" / "login-redirect"
-    assert (d / "task.yaml").exists() and (d / "repo").is_dir() and "status: approved" in (d / "requirements.md").read_text()
+    assert (d / "task.yaml").exists() and (d / "repo").is_dir() and "[check: test_login_redirect]" in (d / "change/specs/login-redirect/spec.md").read_text()
     assert run("eval", "--list") == 0                                         # the skeleton is complete…
     (d / "task.yaml").write_text("description: x\naccept: []\n")
     assert run("eval", "--list") == 1 and "no `accept` commands" in capsys.readouterr().out
@@ -132,5 +132,5 @@ def test_git_source_at_a_commit(hc, tmp_path):
     [task] = evals.tasks(hc.repo)
     code = evals.prepare(task, {"name": "base", "dir": None, "config": {}}, user_cfg(hc), tmp_path / "w", tmp_path / "s")
     assert (code / "README.md").read_text() == "v1\n"
-    assert (code / ".semipilot" / "features" / "calc" / "requirements.md").exists()
+    assert (code / "openspec" / "changes" / "calc" / "semipilot" / "approval.json").exists()
     assert subprocess.run(["git", "status", "--porcelain"], cwd=code, capture_output=True, text=True).stdout == ""

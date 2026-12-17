@@ -1,3 +1,3 @@
-"""semipilot — requirements → Gate 1 → PilotInLoop: an unattended, test-first build loop on GitHub Copilot CLI or Claude Code."""
+"""semipilot — say what you want, approve it once, come back to a request to review."""
 
-__version__ = "0.6.1"
+__version__ = "0.7.0"

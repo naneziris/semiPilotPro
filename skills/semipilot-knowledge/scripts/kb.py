@@ -259,10 +259,10 @@ def cmd_validate(p: Paths, out) -> int:
     vocabulary = load_vocabulary(p)
     cards, errors = load_cards(p)
     warnings: list[str] = []
-    if not cards:
-        errors.append("no cards found in docs/cards/")
+    if not cards:  # a new project: the first changes write the first cards
+        warnings.append("no cards in docs/cards/ yet")
     if not vocabulary:
-        errors.append("no tags parsed from docs/cards/_vocabulary.md (format: - `tag` — meaning)")
+        (errors if cards else warnings).append("no tags parsed from docs/cards/_vocabulary.md (format: - `tag` — meaning)")
     ids: dict[str, str] = {}
     tag_owner: dict[str, str] = {}
     claim_owner: dict[str, str] = {}

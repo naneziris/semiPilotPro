@@ -18,5 +18,4 @@ Follow these steps IN ORDER. Do not skip the confirmation, and do not read files
 5. **Plan** (only after the answers): steps with concrete files (from the cards' `code:` paths), the tests to add or
    update, and which cards must change in the same change.
 
-For a full feature with acceptance criteria and an unattended build, use the `semipilot-refine` skill instead — it
-runs this analysis as its step 5.
+To have it built instead of analysed: `semipilot "what I want"` in a terminal does this analysis itself.

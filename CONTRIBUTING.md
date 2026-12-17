@@ -2,13 +2,16 @@
 
 Thanks for helping. semiPilot is small on purpose; changes that keep it that way are the easiest to accept.
 
+**0.7.0 is locked** (tag `v9-locked`). Until it has carried a real project to production, only blocking bugs are fixed, each with a
+test. Everything else goes into [IDEAS.md](IDEAS.md), one line each.
+
 ## Set up
 
 ```bash
 git clone https://github.com/naneziris/semiPilotPro && cd semiPilotPro
-git checkout v6
+git checkout v9
 pip install -e ".[dev]"
-pytest -q                               # the whole suite, ~3 minutes; no agent CLI or network needed
+pytest -q                               # the whole suite, ~5 minutes; no agent CLI or network needed
 ```
 
 The tests run against `tests/fake_agent.py`, a fake agent CLI that speaks both the Copilot and the Claude Code
@@ -18,7 +21,8 @@ dialect and follows a per-test scenario. Every orchestrator test runs once per h
 
 | Change | Where | Also |
 |---|---|---|
-| Loop behaviour, guardrails | `src/semipilot/orchestrator.py` | a test in `tests/test_orchestrator.py` (runs on both harnesses) |
+| The conversation, stages, light builds | `src/semipilot/stage.py` | a test in `tests/test_stage.py` |
+| Full build, guardrails | `src/semipilot/orchestrator.py` | a test in `tests/test_orchestrator.py` (runs on both harnesses) |
 | A harness's command line or output parsing | `src/semipilot/harness.py` | `tests/test_runner.py`; a real-CLI check (below) |
 | Defaults, permission rules, failure patterns | `src/semipilot/defaults.yaml` | `docs/configuration.md` / `docs/harnesses.md` |
 | What an unattended role is told | `src/semipilot/roles/`, `src/semipilot/prompts/` | keep output formats — they are parsed |

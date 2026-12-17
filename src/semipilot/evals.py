@@ -7,9 +7,8 @@ These test the coding setup, not a product. Each task is a piece of past work wi
       evals.yaml                  optional: runs per task (default 3), the default variants
       <task>/
         task.yaml                 description, where the code comes from, setup, the acceptance commands
-        requirements.md           approved requirements with tagged criteria — what the loop gets (v7), or
-        change/                   an approved OpenSpec change folder (semipilot schema) — what the loop gets (0.5+);
-                                  `semipilot eval --from-change <id>` makes such a task from an archived change
+        change/                   an OpenSpec change folder (semipilot schema): what the loop gets. `semipilot eval
+                                  --from-change <id>` and every finished stage make such a task from an archived change
         open-questions.md         optional: the planner's questions, answered (else the run logs assumptions)
         repo/                     the code before the work (or `source: {git: <path or url>, ref: <commit>}`)
         hidden/                   optional: files copied in only after the run, e.g. acceptance tests the
@@ -66,18 +65,55 @@ accept:
 
 timeout_minutes: 60
 """
-REQUIREMENTS_TEMPLATE = """---
-feature: {name}
-status: approved
-risk: low
----
-# Requirement: {name}
+CHANGE_TEMPLATE = {
+    ".openspec.yaml": "schema: semipilot\n",
+    "proposal.md": """# Proposal: {name}
 
-What was asked for in the original task, written as you would hand it to the loop.
+## Why
 
-## Acceptance criteria
-- the behaviour that proves it works [check: test_{slug}]
-"""
+What was asked for in the original task, as it was written then.
+
+## What Changes
+
+- The behaviour that was added.
+
+## Capabilities
+
+### New Capabilities
+- `{name}`: what it covers
+
+### Modified Capabilities
+
+## Impact
+
+- The modules it touched.
+
+## Risk
+
+low — what the tests would not catch.
+""",
+    "specs/{name}/spec.md": """# Spec Delta
+
+## Purpose
+
+What this part of the system is for.
+
+## ADDED Requirements
+
+### Requirement: The behaviour
+The system SHALL do what was asked.
+
+#### Scenario: The case that proves it [check: test_{slug}]
+- **WHEN** it is used
+- **THEN** the expected result is there
+""",
+    "tasks.md": """# Tasks
+
+## 1. Work
+
+- [ ] 1.1 Build it; verify test_{slug} passes
+""",
+}
 
 
 class EvalError(Exception):
@@ -120,13 +156,10 @@ def tasks(repo: Path) -> list[dict]:
             t, problems = {}, [f"task.yaml: {e}"]
         if not (d / "task.yaml").exists():
             problems.append("no task.yaml")
-        if (d / "change").is_dir():
-            if not (d / "change" / "semipilot" / "approval.json").exists():
-                problems.append("change/ has no semipilot/approval.json")
-        elif not (d / "requirements.md").exists():
-            problems.append("no requirements.md (or change/)")
-        elif "status: approved" not in (d / "requirements.md").read_text(encoding="utf-8"):
-            problems.append("requirements.md is not `status: approved`")
+        if not (d / "change" / "proposal.md").exists():
+            problems.append("no change/ (an OpenSpec change folder)" + (
+                ": requirements.md tasks are from before 0.7 — make them again with `semipilot eval --from-change <id>`"
+                if (d / "requirements.md").exists() else ""))
         if str(t.get("status") or "").lower() == "draft":
             problems.append("draft: " + str(t.get("draft_reason") or "the hidden acceptance test is not proven yet — "
                                              "finish hidden/ and `accept`, then remove `status: draft`"))
@@ -160,8 +193,10 @@ def new_task(repo: Path, name: str) -> Path:
     (d / "repo").mkdir(parents=True)
     (d / "hidden").mkdir()
     (d / "task.yaml").write_text(TASK_TEMPLATE.format(name=slug(name)), encoding="utf-8")
-    (d / "requirements.md").write_text(REQUIREMENTS_TEMPLATE.format(name=slug(name), slug=slug(name).replace("-", "_")),
-                                       encoding="utf-8")
+    for rel, text in CHANGE_TEMPLATE.items():
+        p = d / "change" / rel.format(name=slug(name))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text.format(name=slug(name), slug=slug(name).replace("-", "_")), encoding="utf-8")
     return d
 
 
@@ -214,13 +249,7 @@ def prepare(task: dict, variant: dict, project_user_cfg: dict, work: Path, state
     cfg.setdefault("forge", {})["open_mr"] = "manual"
     sp = code / ".semipilot"
     sp.mkdir(parents=True, exist_ok=True)
-    if (tdir / "change").is_dir():
-        install_change(tdir / "change", code, slug(task["name"]))
-        feat = code / "openspec" / "changes" / slug(task["name"]) / "semipilot"
-    else:
-        feat = sp / "features" / slug(task["name"])
-        feat.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(tdir / "requirements.md", feat / "requirements.md")
+    feat = install_change(tdir / "change", code, slug(task["name"])) / "semipilot"
     (sp / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     (sp / ".gitignore").write_text("runs/\nlast-run\n", encoding="utf-8")
     if (tdir / "open-questions.md").exists():
@@ -284,20 +313,19 @@ def run_trial(task: dict, variant: dict, project_user_cfg: dict, n: int, keep: b
 
 
 def progress_file(code: Path, task: dict) -> Path:
-    if (task["dir"] / "change").is_dir():
-        return code / "openspec" / "changes" / slug(task["name"]) / "semipilot" / "implementation-progress.json"
-    return code / ".semipilot" / "features" / slug(task["name"]) / "implementation-progress.json"
+    return code / "openspec" / "changes" / slug(task["name"]) / "semipilot" / "implementation-progress.json"
 
 
 def install_change(src: Path, code: Path, change_id: str) -> Path:
     """Put an eval task's change folder into the trial copy as an active, approved OpenSpec change with every
-    tasks.md box empty (the approval hash ignores the boxes), plus the semipilot schema if the code lacks it."""
+    tasks.md box empty, plus the semipilot schema if the code lacks it. The task is the person's own choice of past
+    work, so it counts as approved."""
     from . import openspec as osm
     dest = code / "openspec" / "changes" / change_id
     if dest.exists():
         shutil.rmtree(dest)
     _copy_tree(src, dest)
-    keep = {"approval.json", "open-questions.md"}
+    keep = {"open-questions.md"}
     for f in (dest / "semipilot").glob("*") if (dest / "semipilot").is_dir() else []:
         if f.name not in keep:
             f.unlink() if f.is_file() else shutil.rmtree(f)
@@ -308,7 +336,9 @@ def install_change(src: Path, code: Path, change_id: str) -> Path:
         from .initcmd import schema_source
         shutil.copytree(schema_source(), schema)
     if not (code / "openspec" / "config.yaml").exists():
+        (code / "openspec").mkdir(exist_ok=True)
         (code / "openspec" / "config.yaml").write_text(f"schema: {osm.SCHEMA_NAME}\n", encoding="utf-8")
+    ch.write_approval("semipilot eval", ch.risk()[0] or "low")
     return dest
 
 
@@ -537,7 +567,7 @@ def write_hidden_test(repo: Path, cfg: dict, change, base: str, merged: str, loc
     Returns {"files": {path: content}, "command": str, "model": str|None}."""
     from .orchestrator import render_prompt
     from .runner import Runner
-    from ._yaml import yaml as _y  # noqa: F401 — keeps the import graph explicit for the packaged wheel
+
 
     ev = (cfg.get("evals") or {}).get("hidden_test") or {}
     run_cfg = copy.deepcopy(cfg)

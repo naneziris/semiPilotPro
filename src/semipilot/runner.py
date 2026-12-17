@@ -14,6 +14,7 @@ The interface is deliberately small:
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import random
 import re
@@ -129,6 +130,42 @@ def classify(result: CallResult, patterns: dict, harness: Optional[Harness] = No
     return TASK_FAILURE if result.exit_code == 0 else UNKNOWN
 
 
+def quota_reset(text: str, now: Optional[dt.datetime] = None) -> Optional[dt.datetime]:
+    """When the usage limit resets, as far as the CLI's message says (None when it does not): `resets 3:45pm`,
+    `resets at 15:45`, `resets 9am (Europe/Zurich)`, `resets Monday 9am`, `try again in 2 hours 5 minutes`, an ISO time
+    or a unix timestamp. Clock times are local; a past one means tomorrow."""
+    now = now or dt.datetime.now().astimezone()
+    for m in re.finditer(r"\b(?:in|after)\s+(?:(\d+)\s*(?:hours?|hrs?|h)\b)?[\s,]*(?:and\s+)?(?:(\d+)\s*(?:minutes?|mins?|m)\b)?",
+                         text, re.IGNORECASE):
+        if m.group(1) or m.group(2):
+            return now + dt.timedelta(hours=int(m.group(1) or 0), minutes=int(m.group(2) or 0))
+    m = re.search(r"\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)", text)
+    if m:
+        try:
+            t = dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+            return t if t.tzinfo else t.replace(tzinfo=now.tzinfo)
+        except ValueError:
+            pass
+    m = re.search(r"\b(1[6-9]\d{8})\b", text)
+    if m:
+        return dt.datetime.fromtimestamp(int(m.group(1)), tz=now.tzinfo)
+    m = re.search(r"resets?\s+(?:at\s+|on\s+)?(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?",
+                  text, re.IGNORECASE)
+    if not m or (not m.group(3) and not m.group(4)):
+        return None
+    hour, minute, half = int(m.group(2)), int(m.group(3) or 0), (m.group(4) or "").lower()
+    if half:
+        hour = hour % 12 + (12 if half == "pm" else 0)
+    if hour > 23 or minute > 59:
+        return None
+    t = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if m.group(1):
+        day = ("mon", "tue", "wed", "thu", "fri", "sat", "sun").index(m.group(1).lower()[:3])
+        t += dt.timedelta(days=(day - t.weekday()) % 7)
+        return t if t > now else t + dt.timedelta(days=7)
+    return t if t > now else t + dt.timedelta(days=1)
+
+
 def _parse_retry_after(text: str) -> Optional[float]:
     m = re.search(r"retry[- ]after[:=\s]+(\d+)", text, re.IGNORECASE)
     return float(m.group(1)) if m else None
@@ -166,6 +203,7 @@ class Runner:
         self.ledger = Ledger()         # calls, seconds and reported usage per role (usage.py)
         self.denials: dict = {}        # role → {"calls", "denied", "tools"}: tool calls the permission rules refused
         self._unknown_seen: set = set()
+        self.quota_wait_s: float = 0.0   # time spent waiting for a usage limit to reset
 
     # ------------------------------------------------------------------ command
     def build(self, role: str, prompt: str, extra: Optional[list] = None):
@@ -268,7 +306,10 @@ class Runner:
                 raise HaltRun("auth_failure", _tail(res.combined))
             if kind == QUOTA:
                 self.reset_tree()
-                raise HaltRun("quota_exhausted", _tail(res.combined))
+                if not self.wait_for_quota(_tail(res.combined)):
+                    raise HaltRun("quota_exhausted", _tail(res.combined))
+                infra_try += 1
+                continue
             if kind == UNKNOWN:
                 sig = _tail(res.combined, 3)
                 if not self.icfg.get("unknown_as_transient_once", True) or sig in self._unknown_seen:
@@ -286,6 +327,29 @@ class Runner:
             self.sleep(wait)
             delay = min(delay * 2, cap)
             infra_try += 1
+
+    def wait_for_quota(self, message: str) -> bool:
+        """Sleep until the usage limit resets, then let the same call run again. The time comes from the CLI's message;
+        without one, look again every `quota_poll_minutes`. False when waiting is off (`infra.wait_for_quota`) or would
+        take longer than `max_quota_wait_hours` in all. The wait is not an attempt and not working time."""
+        if not self.icfg.get("wait_for_quota"):
+            return False
+        now = dt.datetime.now().astimezone()
+        reset = quota_reset(message, now)
+        wait = (reset - now).total_seconds() + 60 if reset else float(self.icfg.get("quota_poll_minutes", 30)) * 60
+        if self.quota_wait_s + wait > float(self.icfg.get("max_quota_wait_hours", 12)) * 3600:
+            return False
+        self.quota_wait_s += wait
+        until = now + dt.timedelta(seconds=wait)
+        hook = self.cfg.get("_on_wait")
+        if hook:
+            hook(until)
+        # in short steps against the clock: a machine that slept through the reset continues as soon as it wakes
+        for _ in range(int(wait // 60) + 1):
+            if dt.datetime.now().astimezone() >= until:
+                break
+            self.sleep(60)
+        return True
 
     # ------------------------------------------------------------------ helpers for parsing agent output
     @staticmethod

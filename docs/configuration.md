@@ -32,7 +32,7 @@ failure, and once more (without `{task_tests}`) as the final full suite. `{task_
 task's locked test files plus the files of tasks already done. A `cmd` starting with `#` is a TODO and blocks the run.
 `check_output_tail_lines` (200) and `check_output_max_bytes` (16000) cap how much failing output goes back to the agent (the end is kept, colour codes are stripped, very long lines are cut). Quiet reporters (no colour, no coverage table) make the most of it.
 `check_output_keep_lines` (40) is how much of every check's output the checkpoint keeps, passed or failed, with
-anything matching `protect.diff_patterns` redacted: `semipilot mr` pastes it into the description as the proof.
+anything matching `protect.diff_patterns` redacted: the request shows it into the description as the proof.
 
 ### `tests`
 | Key | Default | |
@@ -52,32 +52,32 @@ anything matching `protect.diff_patterns` redacted: `semipilot mr` pastes it int
 
 ### `models`
 A model per loop role (`planner`, `plan-fidelity-critic`, `plan-critic`, `test-writer`, `test-fixer`, `implementer`,
-`reviewer`, `chore`, and `gate-critic` for `semipilot spec critique`); `null` falls back to `runner.model`, then to
+`reviewer`, `chore`, and for a stage `scoper`, `drafter`, `gate-critic`, `builder`); `null` falls back to `runner.model`, then to
 `model_preset`, then to the CLI's default. Typical use: keep the strongest model on planner and
 critics, try a cheaper one on the implementer, compare the report's cost by role and its retries before and after.
 
-### `model_preset` (0.6)
+### `model_preset`
 `auto` (default): a role whose model is not set (and no `runner.model`) gets one from the preset — on Claude Code
-`opus` for planner, critics, reviewer and `gate-critic`, `sonnet` for test-writer, test-fixer, implementer and
-chore, `haiku` for health (Claude Code's aliases follow the newest model of each family). On Copilot CLI the model
+`opus` for scoper, drafter, planner, critics, reviewer and `gate-critic`, `sonnet` for test-writer, test-fixer, implementer,
+builder and chore, `haiku` for health (Claude Code's aliases follow the newest model of each family). On Copilot CLI the model
 list depends on your seat and its policies, so `auto` leaves every role on the CLI's default; set `models:` there,
 for example a strong reasoning model on planner, critics and reviewer and a cheaper one on the implementer, and put
-the reviewer on a different family from the implementer. `none`: the 0.5 behaviour.
+the reviewer on a different family from the implementer. `none`: the CLI's default everywhere.
 
-### `effort` (0.6)
+### `effort`
 Reasoning effort per role: `low`, `medium`, `high`, `xhigh`, `max`, `auto` or `null` (no flag, the CLI's default).
 `auto` (default for every loop role) decides from the role and the change's risk tier:
 
 | Role | low | medium | high |
 |---|---|---|---|
-| planner, plan-fidelity-critic, plan-critic, reviewer, gate-critic | high | high | xhigh |
-| test-writer, test-fixer, implementer | medium | medium | high |
+| scoper, drafter, planner, plan-fidelity-critic, plan-critic, reviewer, gate-critic | high | high | xhigh |
+| test-writer, test-fixer, implementer, builder | medium | medium | high |
 | chore | low | low | low |
 
 The level is passed as `harnesses.<name>.effort_flag` (`--effort` on both CLIs). A CLI version without the flag:
 set `effort_flag: null` (`semipilot doctor` checks it).
 
-### `escalate_on_retry` (0.6)
+### `escalate_on_retry`
 | Key | Default | |
 |---|---|---|
 | `enabled` | `true` | a task's last attempt — and the attempt after the same error came back twice — runs escalated, once per task |
@@ -87,37 +87,45 @@ set `effort_flag: null` (`semipilot doctor` checks it).
 
 Every escalation is listed in the report (section 7) and in the checkpoint (`escalations`).
 
-### `goals` (0.6)
+### `stage`
+What `semipilot "…"` builds after one approval ([stages.md](stages.md)).
+
 | Key | Default | |
 |---|---|---|
-| `parallel` | `2` | changes of a goal running at once (a goal.yaml's `parallel` wins) |
-| `max_parallel` | `3` | the most a goal may ask for (hard limit 4) |
-| `budget` | `{wall_clock_hours: 12}` | `max_premium_requests`, `max_cost_usd`, `wall_clock_hours` for a whole goal; a goal.yaml's `budget` wins key by key |
-| `worktree_dir` | `~/.semipilot/worktrees` | where the changes' worktrees go (`<dir>/<repo>/<goal>/<change>`) |
-| `setup` | `auto` | commands that make a fresh worktree ready for the checks; `auto` = the lockfile's install (`npm ci`, `pnpm`/`yarn`/`bun install --frozen-lockfile`); `[]` = none |
-| `copy` | `[.env, .env.local, .env.test]` | untracked files the checks need, copied into each worktree when present |
+| `max_changes` | 4 | changes per stage. One more makes the request longer to review |
+| `max_hours` | 12 | working time; waiting for a usage limit does not count. Then the stage pauses |
+| `wait_for_quota` | `true` | wait for the reset of the agent's usage limit and go on |
+| `light_attempts` | 3 | attempts of a light build before it is undone |
+| `branch` | `stage/{id}` | |
+| `keep_awake` | `true` | macOS: `caffeinate` while it builds |
 
-See [goals.md](goals.md).
+The caps under `budget` apply to each change of a stage.
+
+### `notify`
+| Key | Default | |
+|---|---|---|
+| `desktop` | `true` | a macOS or Linux notification when a stage is done or pauses |
+| `command` | `null` | a shell command of your own, run with `SEMIPILOT_TITLE` and `SEMIPILOT_MESSAGE` set |
 
 ### `roles`
-The permission profile for each loop role: `read`, `write` or `none`. Defaults: planner/plan-fidelity-critic/plan-critic/reviewer
-`read`, test-writer/test-fixer/implementer/chore `write`, health (`doctor --live`) `none`.
+The permission profile for each loop role: `read`, `write` or `none`. Defaults: scoper/planner/critics/reviewer
+`read`, drafter/test-writer/test-fixer/implementer/builder/chore `write`, health (`doctor --live`) `none`.
 
 ### `autonomy` — risk tiers
-How much of a run a feature may do without a human. Explained in [autonomy.md](autonomy.md).
+How much a change may do without a person. Explained in [autonomy.md](autonomy.md).
 
 | Key | Default | |
 |---|---|---|
-| `default_risk` | `low` | the tier of requirements that name no `risk:` |
-| `require_risk` | `false` | `true`: preflight refuses requirements without `risk:` |
-| `tiers.<tier>.plan_approval` | low `false`, medium/high `true` | stop once after the critics accept the plan (`semipilot approve`) |
-| `tiers.<tier>.task_review` | high `true` | stop after every finished task but the last (`semipilot resume`) |
+| `default_risk` | `low` | the risk of a change without `## Risk` |
+| `require_risk` | `false` | `true`: a change without `## Risk` is refused |
+| `tiers.<tier>.plan_approval` | low `false`, medium/high `true` | a person approves the plan. In a stage: with everything else, before anything is built |
+| `tiers.<tier>.task_review` | `false` | only for a change run by hand: stop after every finished task but the last |
 | `escalate.medium` / `escalate.high` | medium: auth, billing, payments, migrations, `*.sql`, CI workflows · high: none | globs on the plan's files; a match means at least that tier. `**/x/**` also matches a top-level `x/`. Your list replaces the default |
 
 ### `review`
 | Key | Default | |
 |---|---|---|
-| `agent` | `true` | one read-only `reviewer` call after the last task; its verdict opens the report's review packet. Never blocks a run |
+| `agent` | `true` | one read-only `reviewer` call after the last task; its verdict opens the report. Never blocks a run |
 | `max_findings` | 20 | findings kept from the reviewer's answer |
 
 Override the rubric with `.semipilot/roles/reviewer.md`.
@@ -142,10 +150,10 @@ git:
 | Resets after a failed attempt | kept | kept |
 | Agents | read them as usual | read them; may not create, change or delete them — a plan needing one is rejected, an edit is reverted |
 
-The result: the run branch contains only the feature's code commits, so the PR shows nothing of the workflow.
+The result: the branch contains only the code (and OpenSpec's files), so the request shows nothing of the workflow.
 Specs, answers, decisions, the report and the checkpoint stay as local files next to it.
 
-**Caveat — local files the feature needs.** A file in `local_paths` cannot be part of the feature. If a feature
+**Caveat — local files the feature needs.** A file in `local_paths` cannot be part of a change. If a change
 needs it (a new dependency in `package.json`, a CI change under `.github/`), the planner answers `BLOCKED:` and you
 decide: commit your local change first, or take the path out of `local_paths` for that run. So keep workflow-only
 scripts out of `package.json`: the `checks` can call the tools directly (`npx vitest run {task_tests}`,
@@ -254,6 +262,9 @@ entry is a string or `{<field>, why}`. See [protect.md](protect.md).
 | `max_outage_seconds` | 5400 | continuous outage before the breaker trips |
 | `max_total_outage_seconds` | 9000 | total outage per run |
 | `unknown_as_transient_once` | true | an unclassified failure is retried once |
+| `wait_for_quota` | `false` | the same as `stage.wait_for_quota`, for changes run by hand |
+| `quota_poll_minutes` | 30 | how often to look again when the limit's message names no reset time |
+| `max_quota_wait_hours` | 12 | a longer wait pauses |
 | `retry_window` | null | `"HH:MM"`: after a breaker trip before that time, sleep and resume once |
 
 ### `knowledge_layer`
@@ -264,7 +275,7 @@ entry is a string or `{<field>, why}`. See [protect.md](protect.md).
 | `resolve_cmd` | `auto` | must contain `{tags}` |
 
 ### `openspec`
-OpenSpec changes (0.5) — [openspec.md](openspec.md).
+See [openspec.md](openspec.md).
 
 | Key | Default | |
 |---|---|---|
@@ -272,7 +283,7 @@ OpenSpec changes (0.5) — [openspec.md](openspec.md).
 | `validate` | `true` | preflight and `semipilot spec approve` run `openspec validate <id>`; `false` only where the CLI cannot be installed |
 | `strict` | `false` | `openspec validate --strict` (warnings fail too) |
 | `require_tasks_coverage` | `true` | every open `tasks.md` item must be covered by a plan task's `covers` |
-| `eval_on_archive` | `true` | `semipilot archive` makes an eval task from the archived change |
+| `eval_on_archive` | `true` | every archived change becomes an eval task |
 
 ### `evals`
 | Key | Default | |
@@ -290,12 +301,12 @@ by `doctor` and the plan critic.
 | `health_prompt` | "Reply with exactly the word OK…" | the one call `doctor --live` makes (preflight makes none) |
 | `auth_check_cmd` | null | e.g. `gh auth status` |
 | `token_expiry_env` | `SEMIPILOT_TOKEN_EXPIRES_AT` | ISO timestamp; preflight refuses when it expires before the wall-clock budget ends (`COPILOT_TOKEN_EXPIRES_AT` still read) |
-| `criterion_tag_regex` | `\[check:\s*(?P<ref>[^\]]+)\]` | the check tag — on an OpenSpec scenario heading, or a v7 acceptance criterion |
+| `criterion_tag_regex` | `\[check:\s*(?P<ref>[^\]]+)\]` | the check tag on a scenario heading |
 
 ### `git`
 | Key | Default | Placeholders |
 |---|---|---|
-| `branch` | `{type}/{feature}` | `{type}` (from the spec's `type:`, default `feat`), `{feature}`, `{date}` |
+| `branch` | `{type}/{feature}` | `{type}` (from the proposal's `Type:`, default `feat`), `{feature}` (the change id), `{date}`. For a change run by hand; a stage uses `stage.branch` |
 | `commit` | `{type}({feature}): {subject}` | `{type}`, `{feature}`, `{subject}` |
 
 ### `forge`
@@ -304,11 +315,11 @@ Where issues and merge requests live; see [forge.md](forge.md).
 | Key | Default | |
 |---|---|---|
 | `provider` | `auto` | `auto` (from the remote's URL) · `github` · `gitlab` · `none` |
-| `remote` | `origin` | the remote `semipilot mr` pushes to |
-| `base` | `null` | the request's target branch; `null` = the branch the run was started from |
+| `remote` | `origin` | the remote the branch is pushed to |
+| `base` | `null` | the request's target branch; `null` = the branch you started from |
 | `draft` | `true` | open requests as drafts |
-| `open_mr` | `manual` | `auto`: a completed run with passing final checks opens its request by itself |
-| `commands.issue_view` / `commands.mr_create` | — | replace the command line (a list; `{ref}`, `{title}`, `{body}`, `{body_file}`, `{base}`, `{branch}`) |
+| `open_mr` | `manual` | for a change run by hand; a stage always opens its request |
+| `commands.issue_view` / `.mr_create` / `.mr_update` | — | replace the command line (a list; `{ref}`, `{title}`, `{body}`, `{body_file}`, `{base}`, `{branch}`, `{url}`, `{number}`) |
 | `check_output_lines` | 25 | lines of each check's output pasted into the description (0 = names and pass/fail only) |
 
 ### `chores`
@@ -333,16 +344,9 @@ pointed at it. On Claude Code the adapter also denies `Read`/`Edit` on this fold
 
 - `.semipilot/roles/<role>.md` replaces a role definition (`planner`, `plan-fidelity-critic`, `plan-critic`).
 - `.semipilot/prompts/<name>.md` replaces a task prompt (`planner-questions`, `planner-plan`,
-  `plan-fidelity-critic`, `plan-critic`, `test-writer`, `implementer`, `test-fixer`).
-
-Before 0.2.1 the plan-fidelity critic was called `spec-critic`; config keys and override files under that name
-still work, and `doctor` asks you to rename them.
+  `plan-fidelity-critic`, `plan-critic`, `test-writer`, `implementer`, `test-fixer`, `reviewer`, `chore`; for a stage `stage-scope`, `stage-draft`, `light-build`, `direct-edit`).
 
 Start from the packaged files in `src/semipilot/roles/` and `src/semipilot/prompts/`; keep their `{placeholders}`
 and their output formats — the orchestrator parses them. These files are Python format strings: write a literal brace
 as `{{` / `}}` (as the JSON examples in them do), or the call fails.
 
-## Keys from v0.1 that no longer apply
-
-`runner.agents` (roles are inlined), `runner.allow_tools` / `runner.deny_tools` (now `harnesses.<name>.allow` /
-`deny`). `semipilot doctor` lists any it finds.

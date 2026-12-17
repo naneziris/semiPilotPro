@@ -7,7 +7,7 @@ Output **only** a JSON object matching this shape (no prose, no Markdown fences)
 
 {{
   "feature": "{feature}",
-  "knowledge_updates": ["docs/cards/<card>.md: <delta or 'no change'>", "docs/CHANGELOG.md: <user-facing line>"],
+  "knowledge_updates": ["docs/cards/<card>.md: <delta or 'no change'>"],
   "tasks": [
     {{
       "id": "T1",
@@ -33,7 +33,7 @@ Task sizing rules (violations are rejected automatically):
   names and signatures. The test-writer and dependent tasks build against these, so be precise and conventional.
 - List `expected_files` exhaustively, including new files. A task may not touch another task's files.
 - Order tasks so that dependencies come first.
-- Do not plan tasks for documentation, changelogs or knowledge-layer files. {knowledge_updates_rule}
+- Do not plan separate tasks for documentation, changelogs or knowledge cards. {knowledge_updates_rule}
 {openspec_rule}
 
 If an ambiguity cannot be resolved from the spec, the answers and the code, output a single line

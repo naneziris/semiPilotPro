@@ -42,6 +42,9 @@ AUTO_EFFORT = {
     "test-writer":          {"low": "medium", "medium": "medium", "high": "high"},
     "test-fixer":           {"low": "medium", "medium": "medium", "high": "high"},
     "implementer":          {"low": "medium", "medium": "medium", "high": "high"},
+    "scoper":               {"low": "high",   "medium": "high",   "high": "xhigh"},
+    "drafter":              {"low": "high",   "medium": "high",   "high": "xhigh"},
+    "builder":              {"low": "medium", "medium": "medium", "high": "high"},
     "chore":                {"low": "low",    "medium": "low",    "high": "low"},
     "health":               {"low": "low",    "medium": "low",    "high": "low"},
 }
@@ -50,6 +53,7 @@ AUTO_EFFORT = {
 # every role on the CLI's default (set `models:` yourself; docs/configuration.md#models has a starting point).
 MODEL_PRESETS = {
     "claude": {"planner": "opus", "plan-fidelity-critic": "opus", "plan-critic": "opus", "reviewer": "opus", "gate-critic": "opus",
+               "scoper": "opus", "drafter": "opus", "builder": "sonnet",
                "test-writer": "sonnet", "test-fixer": "sonnet", "implementer": "sonnet", "chore": "sonnet",
                "health": "haiku"},
     "copilot": {},
@@ -64,7 +68,7 @@ def step_up(effort: str, steps: int = 1, floor: str = "high") -> str:
 
 
 ROLES = ("planner", "plan-fidelity-critic", "plan-critic", "test-writer", "test-fixer", "implementer", "reviewer",
-         "chore", "health", "gate-critic")
+         "chore", "health", "gate-critic", "scoper", "drafter", "builder")
 PROFILES = ("read", "write", "none")
 
 

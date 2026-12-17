@@ -414,10 +414,8 @@ class Chore:
 
 
 def _summarize(errors: Optional[str]) -> str:
-    if not errors:
-        return ""
-    lines = [l for l in errors.splitlines() if l.strip() and not l.startswith("###")]
-    return " | ".join(lines[:3])[:400]
+    from .orchestrator import telling
+    return telling(errors)
 
 
 def describe(entry: dict, premium_request_usd: Optional[float] = None) -> str:

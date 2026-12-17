@@ -112,17 +112,14 @@ def test_resume_without_any_run_says_to_run(tmp_path):
     assert f"semipilot go {FEATURE}" in str(e.value)
 
 
-def test_not_approved_names_the_branch_and_where_it_is_approved(tmp_path):
+def test_not_approved_says_what_to_do(tmp_path):
     hs = Harness(tmp_path)
     hs.git("checkout", "-q", "-b", "other")
-    spec = hs.feat / "requirements.md"
-    spec.write_text(spec.read_text().replace("status: approved", "status: draft"))
+    (hs.feat / "approval.json").unlink()
     hs.git("commit", "-qam", "draft again")
     with pytest.raises(PreflightError) as e:
         hs.run()
-    msg = str(e.value)
-    assert "not approved on branch other" in msg and "status: draft" in msg
-    assert "approved on branch main" in msg
+    assert "not approved" in str(e.value) and "semipilot spec approve calc" in str(e.value)
 
 
 # ------------------------------------------------------------------ the CLI's stop output
@@ -134,7 +131,7 @@ def test_every_stop_reason_has_a_next_step():
 
 
 def test_say_stop_prints_what_and_next(capsys):
-    cli.say_stop("auth_failure", "calc", "HTTP 401 Unauthorized", ".semipilot/features/calc/report.md")
+    cli.say_stop("auth_failure", "calc", "HTTP 401 Unauthorized", "openspec/changes/calc/semipilot/report.md")
     out = capsys.readouterr().out
     assert "Stopped: the agent CLI is not logged in" in out
     assert "Next:" in out and "semipilot go calc" in out

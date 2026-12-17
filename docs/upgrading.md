@@ -1,5 +1,42 @@
 # Upgrading
 
+## From 0.6 to 0.7.0, the locked version
+
+0.7 has one way to use it: `semipilot "what I want"` and `semipilot`. You no longer choose between chat and terminal, change and
+goal, loop and interactive, and you do not start, approve, review, open and archive one by one.
+
+```bash
+npm i -g @fission-ai/openspec
+pipx install --force git+https://github.com/naneziris/semiPilotPro.git@v9-locked
+cd your-project
+semipilot init            # refreshes the skills and the schema, removes retired skills, adds the knowledge layer
+semipilot doctor
+```
+
+**Before you upgrade**, finish or merge what 0.6 has in progress: goals cannot be continued by 0.7, and `requirements.md` features
+(the flow before OpenSpec) cannot be built or converted any more. A single OpenSpec change in progress can be finished:
+`semipilot go <id>`.
+
+| 0.6 | 0.7 |
+|---|---|
+| `/semipilot <what you want>` in the chat, reply `approve` | `semipilot "<what you want>"` in the terminal, answer `y` |
+| `semipilot go`, again and again | it builds until it is done. `semipilot` after the merge |
+| the planner's questions in a file | asked before you approve, in the terminal |
+| goals, changes side by side in worktrees | stages, changes one after another on one branch, one request |
+| one request per change | one request per stage |
+| a stop for the plan, at high risk after every task | the plan is part of the approval; the request says what to read completely |
+| a quota stop, then you resume | it waits for the reset |
+| `semipilot archive` after the merge, then a commit | done on the branch before the request |
+| `/semipilot-scribe` after the review | the cards are updated by the task that changes the module |
+| `semipilot go` without an id | the same as `semipilot` |
+
+**Removed:** `semipilot goal`, `semipilot migrate`, the `goals:` settings, `requirements.md` features and eval tasks, and the skills
+`semipilot-refine`, `semipilot-run`, `semipilot-scribe`. `/semipilot` now explains and helps you review. The single commands for one
+OpenSpec change (`run`, `resume`, `verify`, `mr`, …) still work; they left the main documentation.
+
+**Changed defaults:** `autonomy.tiers.high.task_review` is `false`. `semipilot init` installs the knowledge layer (`--no-knowledge`) and
+sets up OpenSpec by itself.
+
 ## From v8 (semipilot 0.5) to v9 (0.6)
 
 0.6 makes semiPilot one entry point and one command, and adds goals. Every 0.5 change, run and checkpoint carries
@@ -21,11 +58,8 @@ What behaves differently without you changing anything:
 | **`escalate_on_retry`** | A task's last attempt, or the attempt after the same error came back twice, runs on the planner's model with one level more effort — once per task. Before, the same error twice stopped the task at once; now it gets that one escalated attempt first. | `escalate_on_retry: {enabled: false}` |
 
 New: `/semipilot` (the one chat entry point), `semipilot go` (the one terminal command), `semipilot spec critique`
-(Gate 1 in a fresh read-only process), goals (`semipilot goal …`, [goals.md](goals.md)), and
+(Gate 1 in a fresh read-only process), goals (`semipilot goal …`, removed in 0.7), and
 [shortcut.md](../shortcut.md). The 0.5 skills and commands all still work.
-
-**Still deprecated, not removed yet:** v7 `requirements.md` features and `/semipilot-refine`. 0.5 announced their
-removal for 0.6; it moves to 0.7 so that this release changes one thing at a time.
 
 ## From v7 (semipilot 0.4) to v8 (0.5)
 

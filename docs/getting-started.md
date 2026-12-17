@@ -1,188 +1,88 @@
-# Getting started
+# Reference: installing, what `init` writes, single steps
 
-The reference page: install options, what `init` writes, and every step as a separate command.
-
-Just want to build something? **[shortcut.md](../shortcut.md)** shows each flow as a short conversation. First time
-through, setup included: **[greenfield](guide-greenfield.md)** (a new project) or **[brownfield](guide-brownfield.md)**
-(an existing one).
-
-## Prerequisites
-
-- **git** and **Python 3.9+**
-- **OpenSpec** — `npm i -g @fission-ai/openspec` (Node 20+), or on a machine without Node or pip the standalone
-  binary (`openspec install`, from a machine that has it, or the release download); then point
-  `openspec.command` at it ([openspec.md](openspec.md))
-- **One agent CLI for the loop**, logged in:
-  - GitHub Copilot CLI — `copilot`, then `copilot login` ([install](https://docs.github.com/copilot/how-tos/use-copilot-agents/use-copilot-cli)), or
-  - Claude Code — `claude`, then `/login` once ([install](https://code.claude.com/docs))
-- **A chat for the interactive steps** (propose, Gate 1, scribe): VS Code Copilot chat, Copilot CLI, or Claude Code — any of them can use
-  the skill pack.
-- A project with an automated test suite. The loop is only as good as your checks.
+To build something: **[shortcut.md](../shortcut.md)**. For the first time, setup included: **[new project](guide-greenfield.md)** or
+**[existing project](guide-brownfield.md)**.
 
 ## Install
 
 ```bash
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
-semipilot --version
+npm i -g @fission-ai/openspec          # Node 20+
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v9-locked
+semipilot --version                    # semipilot 0.7.0
 ```
+
+Plus one agent CLI, logged in: [Claude Code](https://code.claude.com/docs) (`claude`, then `/login`) or
+[GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/use-copilot-agents/use-copilot-cli) (`copilot login`).
 
 ### Install without pip
 
-The tool is pure Python and bundles its one runtime dependency, so a plain copy of the files runs as-is:
+The tool is pure Python and bundles its one runtime dependency:
 
-1. Download the `v9` branch as a ZIP (GitHub → Code → Download ZIP, or
-   `https://github.com/naneziris/semiPilotPro/archive/refs/heads/v9.zip`) and unzip it anywhere. Keep the folder
+1. Download `https://github.com/naneziris/semiPilotPro/archive/refs/tags/v9-locked.zip` and unzip it anywhere. Keep the folder
    whole: `bin/`, `src/` and `skills/` belong together.
-2. Run `bin/semipilot` (macOS/Linux) or `bin\semipilot.cmd` (Windows). Put `bin/` on your PATH if you can. If you
-   cannot change PATH, call the launcher by its full path (`~/tools/semiPilotPro-v9/bin/semipilot doctor`) or add a
-   shell alias (`alias semipilot=~/tools/semiPilotPro-v9/bin/semipilot`).
+2. Run `bin/semipilot` (macOS/Linux) or `bin\semipilot.cmd` (Windows), by its full path, from your PATH or through an alias.
 
-Nothing is installed and nothing is written outside the folder; deleting the folder uninstalls it. Without the
-`jsonschema` package the plan is validated by shape only; pip/pipx installs get the full JSON-schema check.
+Nothing is written outside the folder; deleting it uninstalls it. Without the `jsonschema` package a plan is validated by
+shape only. `PYTHON=/path/to/python3 bin/semipilot …` picks the interpreter. CI covers Linux and macOS, not Windows.
 
-## Set up a project
+### OpenSpec without Node
 
-```bash
-cd your-repo
-openspec init --scope project          # once: OpenSpec's folders and its chat skills, in the project (pick Claude Code / GitHub Copilot)
-semipilot init --harness claude        # or --harness copilot
-```
+OpenSpec has a standalone binary (`openspec install` on a machine that has OpenSpec, or the release download). Point
+`openspec.command` in `.semipilot/config.yaml` at it, and run `<that binary> init --tools none` in the project before
+`semipilot init`.
 
-OpenSpec is a prerequisite: `semipilot init` does not run `openspec init` for you. Without OpenSpec it sets up the
-deprecated requirements.md flow and tells you so.
+## What `init` writes
 
-`--harness` picks the agent CLI that runs the unattended loop. Without it, `init` keeps the harness already in
-`.semipilot/config.yaml`, else picks the only agent CLI on your PATH, else `copilot`.
+`semipilot init [--harness claude|copilot]`. Your own files are never overwritten. Run it again after an upgrade: it refreshes
+what belongs to semiPilot.
 
-`init` writes, and never overwrites:
+| File | What it is | Yours to edit |
+|---|---|---|
+| `.semipilot/config.yaml` | harness, the `checks` that define done (detected from your stack), test patterns | **yes** |
+| `AGENTS.md` | one page every agent reads first; only created when there is no instructions file | **yes** |
+| `openspec/` | OpenSpec's folders (`openspec init --tools none`), the `semipilot` schema and the line `schema: semipilot` | |
+| `docs/cards/`, `docs/*.md`, `scripts/kb/`, `.githooks/`, `.github/workflows/knowledge-layer.yml` | the [knowledge layer](knowledge-layer.md) (`--no-knowledge` skips it) | the cards |
+| `.claude/skills/semipilot*/` or `.agents/skills/semipilot*/` | the [skills](skills.md) | |
+| `.claude/hooks/`, `.claude/settings.json` | Claude Code only: your own sessions follow the [protect](protect.md) rules too (`--no-hooks` skips them) | |
 
-| File | What it is |
-|---|---|
-| `.semipilot/config.yaml` | The one file you edit: `harness`, the `checks` that define done (detected from your stack), test patterns |
-| `.semipilot/.gitignore` | Keeps per-call logs out of git |
-| `.claude/skills/semipilot-*/` or `.agents/skills/semipilot-*/` | The [skill pack](skills.md), where your chat finds it |
-| `AGENTS.md` | One page of instructions every agent reads first — only created if you have no instructions file yet |
-| `openspec/schemas/semipilot/` | The `semipilot` OpenSpec schema: check tags on scenarios, `## Risk`, sizing, the approval artifact ([openspec.md](openspec.md)) |
-| `openspec/config.yaml` | Only its `schema:` line, set to `semipilot` (keep OpenSpec's default with `--per-change` and opt changes in one by one) |
-| `.claude/hooks/semipilot_guard.py`, `.claude/settings.json` | Claude Code only: hooks that keep your own sessions away from secrets files, deploy commands and pushes to `main` ([protect.md](protect.md); `--no-hooks` skips them) |
+Without `--harness` it keeps what the config says, else takes the only agent CLI it finds, else Copilot.
 
-Use `--skills both` when your team uses both chats (Copilot users and Claude Code users on one repository).
+**A subfolder of a monorepo**: `cd` into it and run `semipilot init --here`. Later commands find the project from anywhere inside;
+branches and commits belong to the whole repository.
 
-**Project in a subfolder of a monorepo?** `cd` into it and run `semipilot init --here`. Every later command finds the
-project from anywhere inside it; branches and commits still go to the repository. The skills land in the subfolder's
-`.agents/skills/` / `.claude/skills/`: open your chat in that folder (or copy the skills to the repository root's
-skill folder, or to your personal one) so it finds them.
+**A trial nobody sees**: `semipilot init --private`. semiPilot's own files are never committed
+([configuration.md](configuration.md#private-and-gitlocal_paths--keep-files-out-of-git)).
 
-**Trialling it in a team repository first?** `semipilot init --private`: nothing semipilot writes is ever
-committed, and `.github/` (your local agent and instruction changes) stays local too. Add other uncommitted files
-you want to keep, such as your own package.json tweaks, under `git.local_paths`. See [configuration.md](configuration.md#private-and-gitlocal_paths--keep-files-out-of-git).
-
-### Finish the setup
-
-1. **Confirm the checks** in `.semipilot/config.yaml`. They define "done": a task is accepted only when every check
-   passes. Keep `{task_tests}` in the test command — it expands to the current task's locked test files.
-2. **Fill in `AGENTS.md`** (or your existing `.github/copilot-instructions.md` / `CLAUDE.md`): commands,
-   conventions, architecture, invariants — one page. The plan critic rejects every plan while it still holds
-   `{{TODO}}` placeholders. When an agent makes the same mistake twice, add a line.
-3. **Check:** `semipilot doctor` (add `--live` once to confirm the agent CLI is logged in; that costs one small
-   call). It verifies the config, that the harness is installed, the skill pack, the
-   instructions file, the checks, the `protect` rules and hooks, and the knowledge layer if you have one.
-4. **Look at `protect`** (`semipilot config` shows it): the files no agent may read or change, the commands no
-   agent may run, and the key formats that must never be committed. Add what your project has: a production config
-   file, your deploy command, a pattern for your own service key. See [protect.md](protect.md).
-
-### Optional: the knowledge layer
-
-```bash
-semipilot kb init --system <prefix>      # e.g. shop → card ids like shop.billing
-git config core.hooksPath .githooks      # once per clone — use the exact path kb init prints (subfolder projects differ)
-```
-
-Then, in your agent's chat, `/semipilot-knowledge bootstrap` — it inventories the repository and drafts the tag
-vocabulary, the instructions and the module cards, stopping for your approval at every gate (½–2 days of review for
-a real codebase). With a knowledge layer, every agent retrieves exactly the cards for a feature's tags instead of
-searching the code. See [knowledge-layer.md](knowledge-layer.md).
-
-## Build a change
-
-In the chat, `/semipilot <what you want>`, then `approve`. In a terminal tab of your own, `semipilot go`, again after
-each stop and after the merge. [shortcut.md](../shortcut.md) shows the whole exchange.
-
-## The same flow by hand
-
-`/semipilot` and `semipilot go` run these steps for you. Use them one at a time when you want control over a single
-step.
-
-| # | Step | Command | Where |
-|---|---|---|---|
-| 1 | Propose | `/openspec-propose let shop admins export the orders list as CSV` | agent chat |
-| 2 | Gate 1 | `/semipilot-spec-critic export-orders-csv` → reply `approve` | agent chat |
-| 3 | Preflight + questions | `git checkout main && semipilot preflight export-orders-csv`; answer `open-questions.md` | chat or terminal |
-| 4 | Run | `semipilot run export-orders-csv` (stops for you at `medium`/`high`) | **your own terminal tab** |
-| 5 | Review | `semipilot review export-orders-csv`, read the diff | terminal |
-| 6 | Knowledge | `/semipilot-scribe export-orders-csv` (with a knowledge layer) | agent chat |
-| 7 | Ship | `semipilot mr export-orders-csv` | terminal |
-| 8 | Archive | after the merge, on `main`: `semipilot archive export-orders-csv` | terminal |
-
-**1. Propose.** With the `semipilot` schema, OpenSpec writes `openspec/changes/export-orders-csv/`: `proposal.md`
-(Why, What Changes, Capabilities, Impact, `## Risk`), spec deltas whose every scenario ends in
-`[check: <test name>]`, `design.md` and `tasks.md`. Read them: this is where a misread idea is cheapest to fix.
-
-**2. Gate 1.** `REJECTED` → revise the change with OpenSpec and run the critic again. `APPROVED` → reply `approve`;
-the critic runs `semipilot spec approve export-orders-csv`, which writes `semipilot/approval.json` pinned to a hash
-of the change. Any later edit needs a new approval.
-
-**3. Preflight.** It checks the change (`openspec validate`, a tag on every scenario, the approval hash, the risk
-tier), the working tree, the knowledge layer and the agent CLI. Then the planner lists what it would otherwise have
-to guess in `semipilot/open-questions.md`. Fill in every `Answer:` line and run preflight again until it says
-**Ready**. (`semipilot run` does the same preflight first.)
-
-**4. Run.** The loop creates `feat/export-orders-csv` from the branch you are on and works unattended: plan → two
-critics → locked tests (one per scenario, red first) → one task at a time → your checks → a commit per task, with its
-`tasks.md` boxes ticked → a final full-suite run → the reviewer → the report. **Run it in a plain terminal tab you
-opened yourself**, not from inside an agent chat. Interrupted? `semipilot resume export-orders-csv` — never `run`
-again.
-
-**5. Review.** The report opens with the review packet: risk tier, the reviewer agent's verdict, *Read first*, the
-evidence per scenario (scenario → test → task → commit, red before green), where the change is, a reading order.
-
-| Situation | Do |
-|---|---|
-| A wrong assumption in T3 | `semipilot rollback export-orders-csv T3` (reverts T3 and what depends on it, unticks their boxes), `semipilot resume …` — an edit to the change itself needs a new approval first |
-| A task is blocked with a question | Answer it in `semipilot/decisions.md` (or fix the change and re-approve), `semipilot resume …` |
-| `plan_approval` (medium/high) | Read `semipilot/implementation-plan.md`; `semipilot approve …` or `semipilot replan … -m "<what to change>"` |
-| `task_review` (high) | `git show <sha>`; `semipilot resume …` to accept, `semipilot rollback … <task>` to reject |
-| Happy | `/semipilot-scribe …` if you have a knowledge layer, then `semipilot mr …` |
-
-**8. Archive.** After the merge, on the base branch: `semipilot archive export-orders-csv` — refused without a
-completed run; runs `openspec archive` (the deltas merge into `openspec/specs/`); makes an eval task. Commit what it
-lists.
-
-`semipilot status` shows where every change stands; the `semipilot-run` skill walks you through any step in chat.
-
-## Files semiPilot keeps in your repository
+## Files of a change
 
 ```
-.semipilot/config.yaml
-.semipilot/runs/<run-id>/          one log per agent call (git-ignored)
-openspec/schemas/semipilot/        the schema (semipilot owns this folder; `semipilot init --force` refreshes it)
-openspec/changes/<id>/             OpenSpec's change folder — proposal.md, specs/, design.md, tasks.md (ticked by the loop)
-    issue.md                       only after `semipilot intake`
+openspec/changes/<id>/
+    proposal.md, specs/, design.md, tasks.md      OpenSpec's; the boxes in tasks.md are ticked as tasks are proven
     semipilot/
-        approval.json              the hash-pinned approval
-        open-questions.md          the planner's questions and your answers
-        implementation-plan.md     the accepted plan: tasks, files, covers, interfaces, Knowledge Updates Required
-        plan.json                  the same, machine-readable (kept outside the repo during the run)
-        decisions.md               every assumption the loop made — read first
-        rejection-log.md           what the critics rejected
-        report.md                  the report, opening with the review packet
-        implementation-progress.json   checkpoint for resume / rollback / metrics
-openspec/changes/archive/<date>-<id>/   the same, after `semipilot archive` (semipilot/ included)
-harness-evals/<id>/                the eval task made from an archived change
+        approval.json              your approval, with a hash of every file above
+        critique.md                what the critic said
+        implementation-plan.md     the plan: tasks, files, interfaces
+        decisions.md               every assumption that was made. Read it first
+        report.md                  what was built, with the evidence
+        verification.json          the proof of a light build
+        rejection-log.md, plan.json, implementation-progress.json
+openspec/changes/archive/<date>-<id>/             the same, once it is built
+harness-evals/<id>/                               the change as a task for `semipilot eval`
 ```
 
-The deprecated v7 layout (`.semipilot/features/<slug>/requirements.md` and friends) still works in 0.6;
-`semipilot migrate <slug>` converts a feature.
+The files of a stage are in [stages.md](stages.md#where-it-is-written-down).
 
-Next: [concepts.md](concepts.md) for how and why it works this way, [autonomy.md](autonomy.md) for risk tiers and
-the review gate, [chores.md](chores.md) for small unattended fixes, [forge.md](forge.md) for issues and merge requests.
+## Single steps
+
+`semipilot` does all of this for you. The single commands remain for one OpenSpec change that you wrote yourself, outside a
+stage. Run them in a terminal of your own.
+
+| Step | Command |
+|---|---|
+| Write the change | by hand or with OpenSpec's `/openspec-propose`, with the `semipilot` schema |
+| Have it reviewed | `semipilot spec critique <id>` |
+| Approve it | `semipilot spec approve <id>` |
+| Build it, and every next step | `semipilot go <id>`: questions, build, resume, plan approval, draft request, archive after the merge |
+
+`semipilot status` lists such changes and the next command for each. `go` is made of `preflight`, `run`, `resume`, `approve`,
+`replan`, `review`, `rollback`, `mr` and `archive` ([cli.md](cli.md)).

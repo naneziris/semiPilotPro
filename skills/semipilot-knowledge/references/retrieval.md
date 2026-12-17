@@ -54,6 +54,6 @@ src/core/  (app.core)
 
 ## In semiPilot's unattended loop
 
-The orchestrator runs `kb resolve` itself with the tags in `requirements.md > Knowledge References` and puts the
+The orchestrator runs `kb resolve` itself with the change's tags (its spec domains) and puts the
 reading list into every agent's prompt. No agent needs shell access to retrieve knowledge, and every agent in a run
 reads the same set.

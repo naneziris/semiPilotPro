@@ -1,5 +1,5 @@
 """semiPilot as an add-on to OpenSpec (0.5): the adapter, the approval gate, the loop on a change folder, tasks.md
-ticking, rollback, archive, migrate and evals from archived changes."""
+ticking, rollback, archive and evals from archived changes."""
 import json
 import os
 import shutil
@@ -12,7 +12,7 @@ import pytest
 from semipilot import changes, evals, openspec as osm
 from semipilot import orchestrator as orch
 from semipilot.cli import main
-from conftest import (CHANGE_SPEC, CHANGE_TASKS, FAKE_OPENSPEC, FEATURE, PLAN_OS, SPEC, OpenSpecHarness, step,
+from conftest import (CHANGE_SPEC, CHANGE_TASKS, FAKE_OPENSPEC, FEATURE, PLAN_OS, OpenSpecHarness, step,
                       task_of, write)
 
 
@@ -108,7 +108,7 @@ def test_preflight_refuses_an_unapproved_change(hsc):
     hsc.git("commit", "-qam", "drop approval")
     hsc.scenario()
     msg = _preflight_error(hsc)
-    assert "not approved" in msg and f"/semipilot {FEATURE}" in msg
+    assert "not approved" in msg and f"semipilot spec approve {FEATURE}" in msg
 
 
 def test_preflight_refuses_a_change_edited_after_approval(hsc):
@@ -300,24 +300,6 @@ def test_archive_plain_skips_the_checks(hsc):
     assert moved.parent.name == "archive"
 
 
-# ---------------------------------------------------------------- migrate
-def test_migrate_a_v7_feature(tmp_path):
-    from conftest import Harness
-    h = Harness(tmp_path)
-    (h.repo / "openspec").mkdir()
-    (h.repo / "openspec" / "config.yaml").write_text("schema: semipilot\n")
-    (h.feat / "requirements.md").write_text(SPEC.replace("status: approved\n", "status: approved\nrisk: medium\n")
-                                            + "\n## Knowledge References\n- Tags: calc\n")
-    dest = changes.migrate(h.repo, h.cfg, FEATURE)
-    c = osm.find(h.repo, FEATURE)
-    assert c.uses_semipilot() and c.risk()[0] == "medium" and c.tags() == ["calc"]
-    assert [s.ref for s in c.scenarios()] == ["test_add", "test_mul"]
-    assert [i.id for i in c.task_items()] == ["1.1", "1.2"]
-    assert c.approval() is None  # a migrated change is a draft: approved again by a human
-    with pytest.raises(changes.ChangeError, match="exists already"):
-        changes.migrate(h.repo, h.cfg, FEATURE)
-
-
 # ---------------------------------------------------------------- evals from changes
 def test_eval_from_change_with_the_gate(hsc):
     hsc.scenario()
@@ -381,7 +363,7 @@ def test_init_installs_the_schema(tmp_path, capsys):
     assert (repo / "openspec" / "schemas" / "semipilot" / "schema.yaml").exists()
     cfg = (repo / "openspec" / "config.yaml").read_text()
     assert cfg.startswith("schema: semipilot") and "# rules: ..." in cfg
-    assert "/semipilot <what you want>" in out and not (repo / ".semipilot" / "features").exists()
+    assert 'semipilot "what I want"' in out and not (repo / ".semipilot" / "features").exists()
     (repo / "openspec" / "config.yaml").write_text("schema: spec-driven\n")
     assert main(["--repo", str(repo), "init", "--per-change"]) == 0
     assert (repo / "openspec" / "config.yaml").read_text() == "schema: spec-driven\n"

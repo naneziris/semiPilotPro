@@ -6,8 +6,8 @@
     {
       "name": "semipilot",
       "source": "./",
-      "version": "0.6.1",
-      "description": "Five skills for OpenSpec projects: semipilot-spec-critic, semipilot-run, semipilot-scribe, semipilot-knowledge, and the deprecated semipilot-refine. The unattended loop itself is the semipilot CLI (pipx install git+https://github.com/naneziris/semiPilotPro.git@v8)."
+      "version": "0.7.0",
+      "description": "Three skills: semipilot (explain and review what a stage did), semipilot-spec-critic (review one OpenSpec change by hand) and semipilot-knowledge (module cards for an existing codebase). The building is the semipilot CLI: pipx install git+https://github.com/naneziris/semiPilotPro.git@v9-locked"
     }
   ]
 }

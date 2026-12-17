@@ -1,0 +1,1268 @@
+"""Stages: the one way to use semiPilot.
+
+    semipilot "what I want"     start something (or correct the stage whose request is open)
+    semipilot                   continue: whatever is next
+
+A stage is what a person approves once and then leaves alone: 1 to `stage.max_changes` OpenSpec changes, built one after
+another on one branch, ending in one draft request.
+
+    scope (agent, read-only) -> questions (person) -> draft (agent) -> critic per change (fresh agent) -> plan of the
+    risky change -> present -> APPROVE (person) -> build each change -> archive -> one draft request -> MERGE (person)
+
+What keeps it running for hours:
+- everything a person has to answer is asked before the approval: the questions, and the plan of the one risky change a
+  stage may have (it goes first, so its plan is made against code that exists);
+- a change that gets stuck is undone (the branch goes back to where it started) and listed; the changes that do not need
+  it are built. Nothing is built on top of half-done work;
+- a usage limit is waited out (runner.wait_for_quota); a lost login or a long outage pauses the stage, and `semipilot`
+  continues it.
+
+How a change is built: `full` is the loop (orchestrator.py) with all its guarantees, on the stage's branch; `light` is one
+agent call proven with `semipilot verify` (changes.verify).
+
+State: `.semipilot/stages/<id>/stage.json`, committed on the stage's branch when it is proposed, approved and finished. Its
+presence in the base branch proves that the stage was merged, whatever the kind of merge. While a stage is being built
+the newest state is in `.semipilot/runs/stage-<id>.json` (untracked), so building never dirties the tree.
+"""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import changes as changes_mod
+from . import forge, guard
+from . import openspec as osm
+from . import review as review_mod
+from . import risk as risk_mod
+from .config import Layout, instructions_file, knowledge_layer_present
+from .harness import UnknownHarnessError, get_harness
+from .orchestrator import (Git, Loop, PreflightError, Progress, _filled_text, blocked_question, render_prompt, run_checks,
+                           telling)
+from .runner import HaltRun, Runner
+
+STAGES = "stages"
+# Stops of a full build that have nothing to do with the change: the stage pauses and continues from there.
+PAUSES = ("auth_failure", "quota_exhausted", "agent_unavailable", "copilot_unavailable", "agent_start_failed")
+PACKAGE = re.compile(r"^(@[a-z0-9][\w.-]*/)?[A-Za-z0-9][\w.-]*(\[[\w,-]+\])?((@|==|>=|~=)[\w.^~*-]+)?$")
+ISSUE = re.compile(r"#\d+|https?://\S+/(issues|work_items)/\d+\S*")
+RISKY = ("medium", "high")
+YES = ("y", "yes", "ok", "approve")
+
+
+class StageError(Exception):
+    """Something a person has to fix before the stage can go on; the message says what."""
+
+
+class NeedsPerson(Exception):
+    """There is a question and no terminal to ask it on."""
+
+
+def _run_git(repo: Path, *args: str, timeout: Optional[int] = None) -> tuple[int, str]:
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        return 124, ""
+    return r.returncode, (r.stdout if r.returncode == 0 else r.stderr).strip()
+
+
+def slug(text: str, words: int = 5) -> str:
+    return "-".join(re.findall(r"[a-z0-9]+", text.lower())[:words])[:40].strip("-") or "stage"
+
+
+def first_line(text: str, limit: int = 200) -> str:
+    lines = [l.strip() for l in str(text or "").splitlines() if l.strip()]
+    return lines[0][:limit] if lines else ""
+
+
+def installer(repo: Path) -> Optional[list[str]]:
+    """The command that adds packages to this project, from its lockfile or manifest."""
+    for f, cmd in (("pnpm-lock.yaml", ["pnpm", "add"]), ("yarn.lock", ["yarn", "add"]), ("bun.lockb", ["bun", "add"]),
+                   ("bun.lock", ["bun", "add"]), ("package.json", ["npm", "install"]), ("uv.lock", ["uv", "add"]),
+                   ("poetry.lock", ["poetry", "add"])):
+        if (Path(repo) / f).exists():
+            return cmd
+    return None
+
+
+# ------------------------------------------------------------------------------- telling the person
+def notify(cfg: dict, title: str, message: str) -> None:
+    """A desktop notification and the person's own command (`notify.command`). Never fails a stage."""
+    n = cfg.get("notify") or {}
+    if n.get("desktop", True):
+        argv = None
+        if sys.platform == "darwin":
+            argv = ["osascript", "-e", "on run argv", "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
+                    "-e", "end run", message, title]
+        elif shutil.which("notify-send"):
+            argv = ["notify-send", title, message]
+        if argv:
+            try:
+                subprocess.run(argv, capture_output=True, timeout=15)
+            except Exception:  # noqa: BLE001
+                pass
+    if n.get("command"):
+        try:
+            subprocess.run(str(n["command"]), shell=True, capture_output=True, timeout=60,
+                           env=dict(os.environ, SEMIPILOT_TITLE=title, SEMIPILOT_MESSAGE=message))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def keep_awake(cfg: dict) -> Optional[subprocess.Popen]:
+    """macOS: no idle sleep while this process lives (a closed lid still sleeps)."""
+    if sys.platform != "darwin" or not (cfg.get("stage") or {}).get("keep_awake", True) or not shutil.which("caffeinate"):
+        return None
+    try:
+        return subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+
+# ------------------------------------------------------------------------------- the stage's state
+class Stage:
+    def __init__(self, repo: Path, data: dict):
+        self.repo = Path(repo)
+        self.data = data
+
+    def __getattr__(self, k):
+        data = self.__dict__.get("data") or {}
+        if k in data:
+            return data[k]
+        raise AttributeError(k)
+
+    @property
+    def rel(self) -> str:
+        return f".semipilot/{STAGES}/{self.data['id']}"
+
+    @property
+    def dir(self) -> Path:
+        return self.repo / self.rel
+
+    @property
+    def live(self) -> Path:
+        return self.repo / ".semipilot" / "runs" / f"stage-{self.data['id']}.json"
+
+    @property
+    def url(self) -> str:
+        return (self.data.get("mr") or {}).get("url") or ""
+
+    def save(self) -> None:
+        self.data["rev"] = int(self.data.get("rev", 0)) + 1
+        self.live.parent.mkdir(parents=True, exist_ok=True)
+        self.live.write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
+
+    def write(self) -> None:
+        self.save()
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "stage.json").write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
+
+    def this_round(self) -> list[dict]:
+        """The changes of the current round (1 = the stage itself, 2 and up = corrections to its open request)."""
+        return [c for c in self.data["changes"] if c.get("round", 1) == int(self.data["round"])]
+
+    def todo(self) -> list[dict]:
+        return [c for c in self.this_round() if c["status"] != "done"]
+
+    def built(self) -> list[dict]:
+        return [c for c in self.data["changes"] if c["status"] == "done"]
+
+    def left(self) -> list[dict]:
+        return [c for c in self.data["changes"] if c["status"] in ("stuck", "skipped")]
+
+
+def _read_json(text: Optional[str]) -> Optional[dict]:
+    try:
+        d = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) and d.get("id") else None
+
+
+def load(repo: Path, sid: str, ref: Optional[str] = None) -> Optional[Stage]:
+    """The stage's newest state: the live file, else the committed one (in the checkout, or at `ref`)."""
+    rel = f".semipilot/{STAGES}/{sid}/stage.json"
+    live = Path(repo) / ".semipilot" / "runs" / f"stage-{sid}.json"
+    found = [_read_json(p.read_text(encoding="utf-8")) for p in (live, Path(repo) / rel) if p.exists()]
+    if ref:
+        found.append(_read_json(Git(repo).show_file(ref, rel)))
+    found = [d for d in found if d]
+    return Stage(repo, max(found, key=lambda d: int(d.get("rev", 0)))) if found else None
+
+
+def stage_ids(repo: Path, ref: str) -> list[str]:
+    """The stages committed at `ref`."""
+    prefix = Git(repo).prefix
+    code, out = _run_git(repo, "ls-tree", "-r", "--name-only", "--full-tree", ref, "--", f"{prefix}.semipilot/{STAGES}/")
+    return sorted({l[len(prefix):].split("/")[2] for l in out.splitlines() if l.endswith("/stage.json")}) if code == 0 else []
+
+
+def unfinished(repo: Path, ref: str) -> Optional[Stage]:
+    """The newest merged stage that left something for later and was not followed up yet."""
+    done = [s for s in (load(repo, i, ref=ref) for i in stage_ids(repo, ref)) if s]
+    followed = {s.data.get("follows") for s in done}
+    rest = [s for s in done if s.id not in followed and (s.later or s.left())]
+    return max(rest, key=lambda s: s.data.get("created", "")) if rest else None
+
+
+def _alive(pid: str) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+# ------------------------------------------------------------------------------- the pilot
+class Pilot:
+    """Drives one stage at a time, from the request to the open draft request."""
+
+    def __init__(self, repo: Path, cfg: dict, say: Callable = print, ask: Optional[Callable[[str], str]] = None,
+                 sleep_fn=time.sleep):
+        self.repo = Path(repo).resolve()
+        self.say = say
+        self._ask = ask
+        self.sleep = sleep_fn
+        self.git = Git(self.repo)
+        self.lay = Layout(self.repo)
+        if cfg.get("private") or (cfg.get("git") or {}).get("local_paths"):
+            from .config import local_set
+            self.git.local = local_set(self.repo, cfg)
+        self.cfg = copy.deepcopy(cfg)
+        self.scfg = self.cfg.get("stage") or {}
+        self.cfg.setdefault("infra", {})["wait_for_quota"] = bool(self.scfg.get("wait_for_quota", True))
+        for tier in (self.cfg.get("autonomy") or {}).get("tiers", {}).values():
+            tier["task_review"] = False  # a stage never stops between its approval and its request
+        self.cfg["_on_wait"] = self.on_wait
+        self.s: Optional[Stage] = None
+        self._waited, self._t0 = 0.0, None
+
+    # ------------------------------------------------------------------ talking
+    def ask(self, prompt: str) -> str:
+        if self._ask is None:
+            raise NeedsPerson(prompt.strip())
+        return self._ask(prompt).strip()
+
+    def on_wait(self, until: dt.datetime) -> None:
+        now = dt.datetime.now().astimezone()
+        self._waited += max(0.0, (until - now).total_seconds())
+        at = until.strftime("%H:%M" if until.date() == now.date() else "%a %H:%M")
+        self.say(f"  Usage limit reached. Waiting; it continues by itself at about {at}.")
+        notify(self.cfg, "semiPilot is waiting", f"Usage limit reached. It continues by itself at about {at}.")
+
+    # ------------------------------------------------------------------ agents
+    def runner(self, tier: str = "low") -> Runner:
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        r = Runner(self.cfg, self.lay.runs / f"stage-{stamp}", cwd=self.repo, sleep_fn=self.sleep)
+        r.harness.tier = tier
+        return r
+
+    def prompt(self, name: str, **kw) -> str:
+        kw.setdefault("instructions", f"`{instructions_file(self.repo, self.cfg)}`")
+        kw.setdefault("knowledge", "" if not knowledge_layer_present(self.repo, self.cfg) else (
+            "The repository has a knowledge layer: start from `docs/cards/_vocabulary.md` and the cards in `docs/cards/` (one "
+            "per module: what it owns, its contracts and invariants) instead of searching the code."))
+        return render_prompt(name, self.lay.custom_prompts, **kw)
+
+    def answers(self) -> str:
+        return "\n".join(f"- {q['q']} -> {q['a']}" for q in self.s.qa) or "(none)"
+
+    # ------------------------------------------------------------------ finding where things stand
+    def branch_for(self, sid: str) -> str:
+        return str(self.scfg.get("branch") or "stage/{id}").format(id=sid)
+
+    def active(self) -> Optional[Stage]:
+        """The stage that is not merged yet: its branch exists and the base does not have it."""
+        pattern = str(self.scfg.get("branch") or "stage/{id}")
+        rx = re.compile("^" + re.escape(pattern).replace(re.escape("{id}"), "(?P<id>.+)") + "$")
+        here = self.git.current_branch()
+        for b in [here] + [x for x in self.git.local_branches(200) if x != here]:
+            m = rx.match(b)
+            s = load(self.repo, m.group("id"), ref=b) if m else None
+            if s and s.status != "dropped" and not self.is_merged(s, s.base):
+                return s
+        return None
+
+    def is_merged(self, s: Stage, ref: str) -> bool:
+        """The stage's folder only ever exists on its own branch, so finding it in the base proves the merge (a merge
+        commit, a squash or a rebase alike). Private mode commits no folder: merged = merging again changes nothing."""
+        if s.status != "open":
+            return False
+        if self.git.show_file(ref, f"{s.rel}/stage.json") is not None:
+            return True
+        if not self.cfg.get("private"):
+            return False
+        code, tree = _run_git(self.repo, "merge-tree", "--write-tree", ref, s.branch)
+        return code == 0 and tree == _run_git(self.repo, "rev-parse", f"{ref}^{{tree}}")[1]
+
+    @property
+    def remote(self) -> str:
+        return str(forge.forge_cfg(self.cfg).get("remote") or "origin")
+
+    def remote_base(self, base: str) -> Optional[str]:
+        """Fetch the base branch; its remote ref, or None without a remote (or when it cannot be reached)."""
+        if not forge.remote_url(self.repo, self.remote):
+            return None
+        if _run_git(self.repo, "fetch", "-q", self.remote, base, timeout=60)[0] != 0:
+            return None
+        ref = f"refs/remotes/{self.remote}/{base}"
+        return ref if _run_git(self.repo, "rev-parse", "--verify", "--quiet", ref)[0] == 0 else None
+
+    def need_clean(self) -> None:
+        dirty = self.git.status_paths()
+        if dirty:
+            raise StageError("you have uncommitted changes (" + ", ".join(dirty[:5]) + (" …" if len(dirty) > 5 else "")
+                             + "). Commit or stash them first.")
+
+    def to_branch(self, s: Stage) -> None:
+        if self.git.current_branch() != s.branch:
+            self.need_clean()
+            self.git.checkout(s.branch)
+
+    # ------------------------------------------------------------------ entry points
+    def request(self, text: str) -> int:
+        """`semipilot "what I want"`."""
+        self.check_setup()
+        s = self.s = self.active()
+        if not s or (s.status == "open" and self.was_merged(s)):
+            return self.start(text)
+        if s.status == "open":
+            if self.ask(f'Add this to the open request "{s.title}"? [Y/n] ').lower().startswith("n"):
+                self.say("Then merge that one first: one stage at a time. Say it again after the merge.")
+                return 3
+            self.to_branch(s)
+            s.data["round"] = int(s.round) + 1
+            return self.shape(text, fix=True)
+        if s.status in ("approved", "building", "paused", "built"):
+            raise StageError(f'"{s.title}" is not finished: `semipilot` continues it, `semipilot --drop` throws it away.')
+        if self.ask(f'"{s.title}" waits for your approval. Is this a change to it? [Y/n] ').lower().startswith("n"):
+            self.say("Approve it first (`semipilot`), or throw it away with `semipilot --drop`.")
+            return 3
+        self.to_branch(s)
+        self.revise(text)
+        return self.propose()
+
+    def go_on(self) -> int:
+        """`semipilot` alone: the next step of the stage that is open, else the next stage."""
+        s = self.s = self.active()
+        if not s or (s.status == "open" and self.was_merged(s)):
+            return self.next_stage()
+        if s.status == "open":
+            self.say(f"{s.title}: waits for your review.\n  {s.url or 'branch ' + s.branch}\n")
+            self.say("Merge it, then run `semipilot` again.")
+            self.say('Something wrong in it?  semipilot "what to change"')
+            return 0
+        self.check_setup()
+        if s.status in ("approved", "building", "paused"):
+            return self.build()
+        self.to_branch(s)
+        if s.status == "built":
+            return self.open_request()
+        if s.status == "drafting":  # interrupted while it was written down
+            self.draft("(none)")
+            self.ready()
+        return self.propose()
+
+    def was_merged(self, s: Stage) -> bool:
+        """Is the open request merged? Then the base is checked out and up to date."""
+        ref = self.remote_base(s.base)
+        if not (ref and self.is_merged(s, ref)) and not self.is_merged(s, s.base):
+            return False
+        if self.git.current_branch() != s.base:
+            self.need_clean()
+            self.git.checkout(s.base)
+        if ref:
+            _run_git(self.repo, "merge", "--ff-only", "-q", ref)
+        self.say(f"{s.title}: merged.\n")
+        return True
+
+    def drop(self) -> int:
+        s = self.s = self.active()
+        if not s:
+            self.say("Nothing to throw away.")
+            return 0
+        what = f'the correction to "{s.title}"' if self.correcting() else f'"{s.title}" and its branch {s.branch}'
+        if not self.ask(f"Throw away {what}? [y/N] ").lower().startswith("y"):
+            return 3
+        return self.throw_away()
+
+    def correcting(self) -> bool:
+        return int(self.s.round) > 1 and self.s.status in ("drafting", "proposed", "approved")
+
+    def throw_away(self) -> int:
+        s = self.s
+        if self.correcting():  # only the correction: the stage it corrects stays open
+            for c in s.todo():
+                shutil.rmtree(self.repo / osm.CHANGES_DIR / c["id"], ignore_errors=True)
+            s.data["changes"] = [c for c in s.data["changes"] if c not in s.todo()]
+            s.data["status"] = "open"
+            self.add_tags()
+            s.write()
+            self.commit("correction dropped")
+            self.say(f"Gone. {s.title} is open as before: {s.url or s.branch}")
+            return 0
+        if self.git.current_branch() == s.branch:
+            _run_git(self.repo, "checkout", "-q", "--force", s.base)
+        _run_git(self.repo, "branch", "-q", "-D", s.branch)
+        s.data["status"] = "dropped"
+        s.save()
+        self.say("Gone." + (f" Close the request yourself: {s.url}" if s.url else ""))
+        return 0
+
+    def check_setup(self) -> None:
+        """What would waste hours if it only came up during the build."""
+        if not self.lay.config.exists():
+            raise StageError("this project is not set up: run `semipilot init`")
+        if not osm.project_has_openspec(self.repo):
+            raise StageError("OpenSpec is not set up here: `npm i -g @fission-ai/openspec`, then `semipilot init`")
+        if (self.cfg.get("openspec") or {}).get("validate", True) and not osm.cli_available(self.cfg):
+            raise StageError("the OpenSpec CLI is not installed: `npm i -g @fission-ai/openspec`")
+        try:
+            h = get_harness(self.cfg)
+        except UnknownHarnessError as e:
+            raise StageError(str(e)) from e
+        if shutil.which(h.executable[0]) is None:
+            raise StageError(f"{h.label} is not installed: {h.install_hint}")
+        checks = self.cfg.get("checks") or []
+        if not checks or any(str(c.get("cmd", "")).lstrip().startswith("#") for c in checks):
+            raise StageError("fill in `checks:` in .semipilot/config.yaml: they decide what done means")
+        main = self.repo / instructions_file(self.repo, self.cfg)
+        if not main.exists() or not _filled_text(main.read_text(encoding="utf-8")):
+            raise StageError(f"fill in {main.name} (it still has TODO lines): every agent reads it first")
+
+    # ------------------------------------------------------------------ a new stage
+    def start(self, text: str, follows: Optional[Stage] = None) -> int:
+        self.need_clean()
+        base = self.git.current_branch()
+        if base == "HEAD":
+            raise StageError("no branch is checked out: `git checkout main` first")
+        if _run_git(self.repo, "rev-parse", "-q", "--verify", "HEAD")[0] != 0:
+            raise StageError("this repository has no commit yet: commit what is there first")
+        ref = self.remote_base(base)
+        if ref:
+            _run_git(self.repo, "merge", "--ff-only", "-q", ref)
+        issue = {}
+        if ISSUE.fullmatch(text.strip()):
+            try:
+                got = forge.fetch_issue(self.cfg, self.repo, text.strip())
+            except forge.ForgeError as e:
+                raise StageError(f"cannot read the issue: {e}") from e
+            text, issue = f"{got['title']}\n\n{got['body']}", {"number": got["number"], "url": got["url"]}
+        context = ""
+        if follows:
+            built = ", ".join(f"{c['title']} ({c['id']})" for c in follows.built()) or "nothing"
+            context = (f"This continues a bigger goal: <goal>{follows.goal[:4000]}</goal>\nThe last stage built: {built}. A change that "
+                       "failed before may be proposed again under the same id, with what went wrong taken into account.")
+        self.s = Stage(self.repo, {
+            "id": "", "title": "", "kind": "stage", "request": text, "goal": follows.goal if follows else text, "context": context,
+            "status": "scoping", "no": int(follows.no) + 1 if follows else 1, "follows": follows.id if follows else None,
+            "base": base, "branch": "", "base_commit": self.git.head(), "round": 1, "why": "", "qa": [], "notes": [], "changes": [],
+            "packages": [], "installed": [], "new_tags": [], "later": [], "mr": {}, "issue": issue, "minutes": 0.0,
+            "created": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
+        return self.shape(text)
+
+    def next_stage(self) -> int:
+        """After a merge: what the last stage left for later, or nothing."""
+        s = unfinished(self.repo, "HEAD")
+        if not s:
+            self.say('Nothing to continue. Say what you want:  semipilot "…"')
+            return 0
+        self.say("Next:")
+        for c in s.left():
+            self.say(f"  • {c['title']} (left over: {c.get('reason') or 'not built'})")
+        for l in s.later:
+            self.say(f"  • {l['title']}")
+        self.say("")
+        self.check_setup()
+        text = "\n".join([f"- {c['id']}: {c['title']}. {c.get('summary', '')} (an earlier attempt failed: {c.get('reason')})" for c in s.left()]
+                         + [f"- {l['title']}: {l.get('summary', '')}" for l in s.later])
+        return self.start("The next stage. What is left, in order:\n" + text, follows=s)
+
+    # ------------------------------------------------------------------ scope and questions
+    def shape(self, text: str, fix: bool = False) -> int:
+        """From words to a proposal: scope, questions, drafts, critics, the risky plan. Then the approval."""
+        s = self.s
+        if fix:
+            s.data["request"], s.data["qa"], s.data["why"] = text, [], ""
+            s.data["context"] = (
+                "This is a correction to a stage that is built and waits for review. It built: "
+                + (", ".join(f"{c['title']} ({c['id']})" for c in s.built()) or s.title)
+                + ". Those changes are archived: write new changes on top of what is there. Put nothing in `later`.")
+        self.say("Reading the project…")
+        scope = self.scope(text)
+        if scope["questions"]:
+            if self.ask_questions(scope["questions"]):
+                self.say("\nThanks. Working it out…")
+                scope = self.scope(text)
+        if scope["kind"] == "edit":
+            return self.edit(text, scope, fix)
+        if not fix:
+            self.name(scope["title"])
+        self.take(scope)
+        return self.propose()
+
+    def name(self, title: str) -> None:
+        """An id, a title and a branch for a new stage."""
+        s, base, n = self.s, slug(title), 1
+        sid, taken = base, set(stage_ids(self.repo, "HEAD"))
+        while sid in taken or self.git.branch_exists(self.branch_for(sid)) or (self.lay.runs / f"stage-{sid}.json").exists():
+            n += 1
+            sid = f"{base}-{n}"
+        s.data.update(id=sid, title=title, branch=self.branch_for(sid))
+        self.git.create_branch(s.branch)
+
+    def scope(self, text: str, feedback: str = "") -> dict:
+        s = self.s
+        esc = (self.cfg.get("autonomy") or {}).get("escalate") or {}
+        limit = int(self.scfg.get("max_changes", 4))
+        context = s.data.get("context") or ""
+        if feedback:
+            context += ("\n\nYour proposal was:\n" + json.dumps(s.data.get("scope"), indent=2) + "\n\nThe person answered, and this "
+                        f"outranks everything else:\n<answer>{feedback}</answer>\nChange the split only if their answer asks for it; keep "
+                        "the ids of changes that stay. Ask no questions.")
+        errors, r = "(none)", self.runner()
+        for _ in range(3):
+            res = r.run("scoper", self.prompt(
+                "stage-scope", request=text, context=context, max_changes=limit, errors=errors, answers=self.answers(),
+                escalate=", ".join(f"`{p}`" for t in ("medium", "high") for p in (esc.get(t) or [])) or "(none)"), "scope")
+            out = Runner.extract_json(res.text)
+            problems = self.scope_problems(out, limit, answered=bool(s.qa) or bool(feedback))
+            if not problems:
+                return out
+            errors = "\n".join(f"- {p}" for p in problems)
+        raise StageError("could not work out a stage from that. Say it differently, or smaller.\n" + errors)
+
+    def scope_problems(self, o: Optional[dict], limit: int, answered: bool) -> list[str]:
+        """Check the scope and normalise it in place. [] = usable."""
+        if not o:
+            return ["no JSON object found in your answer"]
+        o["kind"] = "edit" if str(o.get("kind")).lower() == "edit" else "stage"
+        o["title"] = " ".join(str(o.get("title") or "Stage").split())
+        o["questions"] = [] if answered else [
+            {"question": str(q["question"]).strip(), "default": str(q.get("default") or "no").strip()}
+            for q in (o.get("questions") or []) if isinstance(q, dict) and q.get("question")][:3]
+        o["later"] = [{"title": str(l["title"]).strip(), "summary": str(l.get("summary") or "").strip()}
+                      for l in (o.get("later") or []) if isinstance(l, dict) and l.get("title")]
+        o["packages"] = [str(p) for p in o.get("packages") or []]
+        bad = [p for p in o["packages"] if not PACKAGE.match(p)]
+        if bad:
+            return [f"packages are names with an optional version, nothing else: {', '.join(bad)}"]
+        if o["kind"] == "edit":
+            o["changes"] = []
+            return []
+        chs = [c for c in (o.get("changes") or []) if isinstance(c, dict)]
+        if not chs:
+            return ["a stage needs at least one change"]
+        if len(chs) > limit:
+            return [f"{len(chs)} changes: at most {limit} per stage, the rest goes into `later`"]
+        out, seen = [], []
+        for c in chs:
+            cid = c["id"] = str(c.get("id") or "")
+            if not osm.valid_id(cid) or cid in seen:
+                out.append(f"change id {cid!r} must be unique: lowercase letters, digits and hyphens")
+                continue
+            if osm.archived_dir(self.repo, cid):
+                out.append(f"{cid}: a change of that name is already built; use another id")
+            c["risk"] = str(c.get("risk") or "low").lower()
+            if c["risk"] not in risk_mod.TIERS:
+                out.append(f"{cid}: risk must be low, medium or high")
+            c["build"] = "light" if str(c.get("build")).lower() == "light" and c["risk"] == "low" else "full"
+            c["needs"] = [str(n) for n in c.get("needs") or [] if not osm.archived_dir(self.repo, str(n))]  # built already: there
+            unknown = [n for n in c["needs"] if n not in seen]
+            if unknown:
+                out.append(f"{cid}: needs {', '.join(unknown)}, which is not an earlier change of this stage")
+            c["title"] = " ".join(str(c.get("title") or cid).split())
+            seen.append(cid)
+        risky = [i for i, c in enumerate(chs) if c.get("risk") in RISKY]
+        if len(risky) > 1:
+            out.append("more than one change is medium or high risk: keep one, put it first, move the others to `later`")
+        elif risky and risky[0] != 0:
+            if chs[risky[0]]["needs"]:
+                out.append(f"{chs[risky[0]]['id']} is risky, so it must come first and need nothing")
+            else:
+                chs.insert(0, chs.pop(risky[0]))
+        o["changes"] = chs
+        return out
+
+    def ask_questions(self, questions: list[dict]) -> bool:
+        """Ask them in plain lines. True when an answer differs from the suggestion (then the scope is made again)."""
+        self.say(f"\n{len(questions)} question{'s' if len(questions) > 1 else ''} first (Enter = my suggestion):")
+        differ = False
+        for i, q in enumerate(questions, 1):
+            a = self.ask(f"  {i}. {q['question']}  [{q['default']}]  ")
+            differ = differ or bool(a and a.lower() != q["default"].lower())
+            self.s.data["qa"].append({"q": q["question"], "a": a or q["default"]})
+        return differ
+
+    # ------------------------------------------------------------------ drafts, critics, the risky plan
+    def take(self, scope: dict, feedback: str = "") -> None:
+        """Make the stage match a scope: drafts for its changes, critics, the risky plan. Saved step by step."""
+        s = self.s
+        old = {c["id"]: c for c in s.todo()}
+        keep = [c for c in s.data["changes"] if c["id"] not in old]
+        s.data.update(scope=scope, status="drafting", why=str(scope.get("why") or ""), packages=scope["packages"])
+        if int(s.round) == 1:
+            s.data["later"] = scope["later"]
+        s.data["changes"] = keep + [
+            {"id": c["id"], "title": c["title"], "kind": str(c.get("kind") or "feat"), "summary": str(c.get("summary") or ""),
+             "risk": c["risk"], "risk_note": str(c.get("risk_note") or ""), "build": c["build"], "needs": c["needs"],
+             "round": int(s.round), "status": "drafted", "critic": (old.get(c["id"]) or {}).get("critic")} for c in scope["changes"]]
+        for cid in set(old) - {c["id"] for c in scope["changes"]}:
+            shutil.rmtree(self.repo / osm.CHANGES_DIR / cid, ignore_errors=True)
+        s.write()
+        self.draft(feedback or "(none)")
+        self.ready()
+
+    def draft(self, errors: str) -> None:
+        """One agent writes the changes of this round; scripts check the files, a fresh critic each change."""
+        s, todo = self.s, self.s.todo()
+        for c in todo:
+            osm.new_change(self.cfg, self.repo, c["id"])
+        names = ", ".join(c["title"] for c in todo)
+        self.say(f"Writing it down: {names}…")
+        r = self.runner("medium" if any(c["risk"] in RISKY for c in todo) else "low")
+        for attempt in range(3):
+            self.write_drafts(r, todo, errors)
+            problems = self.draft_problems(todo) or self.criticise(todo)
+            for c in todo:
+                c["objection"] = problems.get(c["id"], "")
+            if not problems:
+                break
+            errors = "\n\n".join(f"### {cid}\n{p}" for cid, p in problems.items())
+        s.write()
+        self.commit("draft " + names)
+
+    def write_drafts(self, r: Runner, todo: list[dict], errors: str) -> None:
+        s = self.s
+        folders = [f"{osm.CHANGES_DIR}/{c['id']}/" for c in todo]
+        before = {c["id"]: osm.find(self.repo, c["id"], archived_ok=False).content_hash() for c in todo}
+        base = self.commit("draft")  # an agent's stray edits can then be told from what was there
+        shape = {"title": s.title, "changes": [{k: c.get(k) for k in ("id", "title", "kind", "summary", "risk", "risk_note", "build", "needs")}
+                                              for c in todo]}
+        res = r.run("drafter", self.prompt("stage-draft", request=s.request, context=s.data.get("context") or "", errors=errors,
+                                           folders=", ".join(f"`{f}`" for f in folders), answers=self.answers(),
+                                           scope=json.dumps(shape, indent=2)), "draft")
+        if self.git.current_branch() != s.branch:
+            self.git.checkout(s.branch)
+        stray = [f for f in self.git.changed_files(base)
+                 if not any(f.startswith(d) for d in folders) or f"/{osm.SP_SUBDIR}/" in f]
+        if stray:
+            self.git.restore_paths(base, stray)
+        for c in todo:
+            if osm.find(self.repo, c["id"], archived_ok=False).content_hash() != before[c["id"]]:
+                self.forget_run(c["id"])  # a plan for other words is no plan
+        if blocked_question(res.text):
+            raise StageError(f"the draft needs an answer: {blocked_question(res.text)}\nSay it again with that in it.")
+
+    def draft_problems(self, todo: list[dict]) -> dict:
+        """What scripts see in the drafts. change id -> problems."""
+        out = {}
+        regex = self.cfg["preflight"]["criterion_tag_regex"]
+        for c in todo:
+            ch = osm.find(self.repo, c["id"], archived_ok=False)
+            probs = osm.static_problems(ch, regex)
+            if not ch.tasks_md.strip():
+                probs.append("no tasks.md")
+            tier = ch.risk()[0]
+            if tier in risk_mod.TIERS and tier != c["risk"]:
+                probs.append(f"## Risk says {tier}, the stage says {c['risk']}: use the stage's")
+            if ch.interactive() != (c["build"] == "light"):
+                probs.append("a light build needs the line `Delivery: interactive — <why>`" if c["build"] == "light" else
+                             "a full build has no `Delivery:` line")
+            if not probs and (self.cfg.get("openspec") or {}).get("validate", True):
+                ok, text = osm.validate(self.cfg, self.repo, c["id"])
+                if not ok:
+                    probs.append(f"`openspec validate` failed:\n{text[-1500:]}")
+            if probs:
+                out[c["id"]] = "\n".join(f"- {p}" for p in probs)
+        return out
+
+    def criticise(self, todo: list[dict]) -> dict:
+        """A fresh, read-only critic for every change whose text it has not approved yet. change id -> its objection."""
+        out = {}
+        for c in todo:
+            ch = osm.find(self.repo, c["id"], archived_ok=False)
+            if c.get("critic") == ch.content_hash():
+                continue
+            self.say(f"Reviewing: {c['title']}…")
+            verdict, text, _ = changes_mod.critique(self.repo, self.cfg, c["id"], log=lambda *_: None, sleep_fn=self.sleep)
+            if verdict == "APPROVED":
+                c["critic"] = ch.content_hash()
+            else:
+                out[c["id"]] = text or "the critic gave no verdict"
+        return out
+
+    def ready(self) -> None:
+        """What the approval needs beyond the drafts: new knowledge tags and the plan of the risky change."""
+        s = self.s
+        self.add_tags()
+        for c in s.todo():
+            if c["risk"] in RISKY and not c.get("objection") and not self.has_plan(c["id"]):
+                self.plan(c)
+        s.data["status"] = "proposed"
+        s.write()
+        self.commit("proposal")
+
+    def add_tags(self) -> None:
+        """A change of a new area brings a new tag. It enters the closed vocabulary here, where a person approves it."""
+        s = self.s
+        vocab = self.repo / "docs" / "cards" / "_vocabulary.md"
+        if not knowledge_layer_present(self.repo, self.cfg) or not vocab.exists():
+            return
+        text = vocab.read_text(encoding="utf-8")
+        mine = {t for t in s.new_tags}
+        text = "".join(l for l in text.splitlines(keepends=True) if not any(l.startswith(f"- `{t}`") for t in mine))
+        known = set(re.findall(r"^- `([a-z0-9-]+)`", text, re.MULTILINE))
+        s.data["new_tags"], lines = [], []
+        for c in s.todo():
+            ch = osm.find(self.repo, c["id"], archived_ok=False)
+            for t in ch.tags():
+                if re.fullmatch(r"[a-z0-9-]+", t) and t not in known:
+                    known.add(t)
+                    s.data["new_tags"].append(t)
+                    lines.append(f"- `{t}` — {self.purpose(ch, t) or c['title']}")
+        if lines:
+            text = re.sub(r"^- `\{\{TODO.*\n", "", text, flags=re.MULTILINE)  # the template's example line
+            head = re.search(r"^## Tags\s*$", text, re.MULTILINE)
+            nxt = re.search(r"^## ", text[head.end():], re.MULTILINE) if head else None
+            at = head.end() + nxt.start() if nxt else len(text)
+            text = text[:at].rstrip() + "\n" + "\n".join(lines) + "\n" + ("\n" + text[at:] if at < len(text) else "")
+        if text != vocab.read_text(encoding="utf-8"):
+            vocab.write_text(text, encoding="utf-8")
+
+    @staticmethod
+    def purpose(ch, tag: str) -> str:
+        for f in ch.spec_files():
+            m = re.search(r"^## Purpose\s*\n+(.+?)(?:\n\s*\n|\Z)", f.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL) \
+                if f.parent.name == tag else None
+            if m:
+                return " ".join(m.group(1).split())[:160]
+        return ""
+
+    def loop(self, cid: str, planning: bool = False) -> Loop:
+        """The full build's engine, told that it works on the stage's branch."""
+        s = self.s
+        cfg = dict(self.cfg)
+        cfg["_stage"] = {"id": s.id, "branch": s.branch, "base": s.base, "planning": planning}
+        cfg["budget"] = dict(self.cfg["budget"])
+        cfg["budget"]["wall_clock_seconds"] = max(60, min(self.seconds_left(), float(self.cfg["budget"]["wall_clock_seconds"])))
+        return Loop(self.repo, cfg, cid, sleep_fn=self.sleep)
+
+    def progress(self, cid: str) -> Optional[Progress]:
+        p = self.lay.progress(cid)
+        return Progress.load(p) if p.exists() else None
+
+    def has_plan(self, cid: str) -> bool:
+        p = self.progress(cid)
+        return bool(p and p.stop_reason == "plan_approval" and self.lay.plan_json(cid).exists())
+
+    def forget_run(self, cid: str) -> None:
+        """Remove what an earlier plan, approval or run left in the change."""
+        shutil.rmtree(self.repo / osm.CHANGES_DIR / cid / osm.SP_SUBDIR, ignore_errors=True)
+
+    def plan(self, c: dict) -> None:
+        self.say(f"Planning the risky part: {c['title']}…")
+        feedback = ""
+        for _ in range(4):
+            self.forget_run(c["id"])
+            self.s.write()
+            self.commit("draft")
+            loop = self.loop(c["id"], planning=True)
+            try:
+                reason = loop.plan_only(feedback)
+            except PreflightError as e:
+                raise StageError(str(e)) from e
+            detail = loop.progress.stop_detail
+            if reason == "plan_approval":
+                c["risk"] = (loop.progress.risk or {}).get("effective") or c["risk"]
+                return
+            if reason in PAUSES:
+                raise StageError(f"{detail}\nRun `semipilot` again when that is fixed.")
+            if reason == "blocked" and "needs an answer:" in detail:
+                q = detail.split("needs an answer:", 1)[1].strip()
+                a = self.ask(f"\nThe plan needs one answer: {q}\n> ")
+                self.s.data["qa"].append({"q": q, "a": a})
+                feedback = f"{feedback}\nThe person answered your question ({q}): {a}".strip()
+                continue
+            break
+        c["objection"] = f"No plan passed its review: {detail}"
+
+    # ------------------------------------------------------------------ propose and approve
+    def propose(self) -> int:
+        """Show the stage and take the answer: the only stop before the build."""
+        s = self.s
+        while True:
+            if s.status != "proposed" or any(c["risk"] in RISKY and not c.get("objection") and not self.has_plan(c["id"]) for c in s.todo()):
+                self.ready()
+            for line in self.proposal():
+                self.say(line)
+            blocked = any(c.get("objection") for c in s.todo())
+            a = self.ask("\nType what to change:  " if blocked else "\nApprove?  y, or type what to change:  ")
+            low = a.lower().rstrip(".!")
+            if low in YES and not blocked:
+                return self.approve()
+            if low in ("n", "no", "later", "q", "quit", "exit"):
+                self.say("Left as it is. `semipilot` shows it again; `semipilot --drop` throws it away.")
+                return 3
+            if low == "drop":
+                return self.throw_away()
+            if low and low not in YES:
+                self.revise(a)
+
+    def revise(self, feedback: str) -> None:
+        s = self.s
+        s.data["notes"].append(feedback)
+        self.say("\nChanging it…")
+        scope = self.scope(s.request, feedback=feedback)
+        if scope["kind"] == "edit":
+            raise StageError("what is left is only an edit: `semipilot --drop`, then ask for just that")
+        self.take(scope, feedback=f"### The person's answer to your drafts (it outranks everything)\n{feedback}")
+
+    def proposal(self) -> list[str]:
+        s, todo = self.s, self.s.todo()
+        regex = self.cfg["preflight"]["criterion_tag_regex"]
+        if int(s.round) == 1:
+            total = int(s.no) + len(s.later)
+            L = ["", f"Stage {s.no}" + (f" of {total}" if total > 1 else "") + f": {s.title}" if total > 1 else s.title]
+        else:
+            L = ["", f"Correction to {s.title}"]
+        L += [f"  {s.why}"] if s.why else []
+        L.append("")
+        width = max(len(c["title"]) for c in todo)
+        risks = [f"risky: {c['risk_note'] or c['risk']}" if c["risk"] in RISKY else "low risk" for c in todo]
+        for i, (c, r) in enumerate(zip(todo, risks), 1):
+            L.append(f"  {i}. {c['title']:<{width}}   {r:<{max(map(len, risks))}}   {c['build']} build")
+        L += ["", "  What will be true when it is done:"]
+        for c in todo:
+            names = [x.name for x in osm.find(self.repo, c["id"]).scenarios(regex)]
+            L += [f"    • {n}" for n in names[:6]]
+            if len(names) > 6:
+                L.append(f"    • and {len(names) - 6} more: {osm.CHANGES_DIR}/{c['id']}/specs/")
+        for c in todo:
+            if self.has_plan(c["id"]):
+                plan = json.loads(self.lay.plan_json(c["id"]).read_text(encoding="utf-8"))
+                L += ["", f"  The plan for the risky part ({c['title']}):"]
+                L += [f"    {n}. {t['title']}" for n, t in enumerate(plan["tasks"], 1)]
+                L.append(f"    Read it: {self.lay.rel(self.lay.implementation_plan(c['id']))}")
+        L += ["", f"  New packages, installed when you approve: {', '.join(s.packages)}"] if s.packages else []
+        L += ["", f"  New knowledge areas: {', '.join(s.new_tags)}"] if s.new_tags else []
+        L += ["", "  Later: " + "; ".join(l["title"] for l in s.later)] if s.later and int(s.round) == 1 else []
+        for c in todo:
+            if c.get("tried"):
+                L += ["", f"  Last time {c['title']} got stuck: {c['tried']}"]
+            if c.get("objection"):
+                L += ["", f"  Not ready: {c['title']}. The reviewer still objects:"]
+                L += [f"    {l}" for l in c["objection"].strip().splitlines()[:14] if l.strip()]
+        return L
+
+    def approve(self) -> int:
+        s = self.s
+        for c in s.todo():
+            try:
+                changes_mod.approve(self.repo, self.cfg, c["id"], note="; ".join(s.notes)[:500])
+            except changes_mod.ChangeError as e:
+                raise StageError(f"{c['title']}: {e}") from e
+        if s.packages:
+            self.install(s.packages)
+        s.data["new_tags"] = []  # approved: part of the vocabulary from now on
+        s.data.update(status="approved", approved_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+        s.write()
+        self.commit("approved")
+        ok, errors, _ = run_checks(self.cfg, self.repo)
+        if not ok:
+            self.say("\nYour checks fail before anything is built:\n" + "\n".join("  " + l for l in errors.splitlines()[-12:]))
+            if not self.ask("\nEvery change would fail on that, unless this stage fixes it. Build anyway? [y/N] ").lower().startswith("y"):
+                self.say("Fix it on this branch and commit, then run `semipilot`.")
+                return 3
+        dirty = self.git.status_paths()
+        if dirty:
+            raise StageError("your checks leave files behind that git does not ignore (" + ", ".join(dirty[:5])
+                             + "): add them to .gitignore and commit, then run `semipilot`")
+        return self.build()
+
+    def install(self, packages: list[str]) -> None:
+        cmd = installer(self.repo)
+        if not cmd:
+            raise StageError(f"no npm, pnpm, yarn, bun, uv or poetry project found here: install {', '.join(packages)} yourself, commit, "
+                             "then run `semipilot`")
+        self.say(f"Installing {', '.join(packages)}…")
+        r = subprocess.run([*cmd, *packages], cwd=self.repo, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise StageError(f"`{' '.join([*cmd, *packages])}` failed:\n{(r.stderr or r.stdout)[-1200:]}")
+        self.s.data["installed"] = self.s.installed + packages
+        self.s.data["packages"] = []
+
+    # ------------------------------------------------------------------ build
+    def seconds_left(self) -> float:
+        """Working time left in this stage; waiting for a usage limit does not count."""
+        used = float(self.s.minutes) * 60
+        if self._t0 is not None:
+            used += max(0.0, time.monotonic() - self._t0 - self._waited)
+        return float(self.scfg.get("max_hours", 12)) * 3600 - used
+
+    def out_of_time(self) -> str:
+        return (f"it has worked for {self.scfg.get('max_hours', 12):g} hours, the limit (`stage.max_hours` in "
+                ".semipilot/config.yaml)")
+
+    def build(self) -> int:
+        s = self.s
+        lock = self.lay.runs / "stage.lock"
+        if lock.exists() and _alive(lock.read_text().strip()):
+            self.say(f"{s.title}: being built in another terminal.")
+            return 0
+        if s.status != "building" or not self.git.status_paths():  # an interrupted attempt leaves its changes: keep them
+            self.to_branch(s)
+        if s.status == "paused" and self.seconds_left() < 60:
+            s.data["minutes"] = 0.0  # you looked at it and continued: a new working day
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(str(os.getpid()))
+        awake = keep_awake(self.cfg)
+        self._t0, self._waited = time.monotonic(), 0.0
+        s.data["status"] = "building"
+        s.save()
+        self.say("\nBuilding. You can leave; I'll notify you when it is done or needs you.\n")
+        try:
+            pause = self.build_all()
+        except KeyboardInterrupt:
+            pause = "stopped by you"
+        except HaltRun as e:
+            pause = e.detail or e.reason
+        except (StageError, PreflightError, RuntimeError, OSError) as e:
+            pause = str(e).strip() or type(e).__name__
+        finally:
+            s.data["minutes"] = round(float(s.minutes) + max(0.0, time.monotonic() - self._t0 - self._waited) / 60, 1)
+            self._t0 = None
+            lock.unlink(missing_ok=True)
+            if awake:
+                awake.terminate()
+        if pause:
+            s.data.update(status="paused", paused=pause)
+            s.save()
+            self.say(f"\nPaused: {pause}\nNothing is lost. `semipilot` continues it.")
+            if pause != "stopped by you":
+                notify(self.cfg, "semiPilot needs you", f"{s.title}: {first_line(pause, 150)}")
+            return 2
+        return self.finish()
+
+    def build_all(self) -> Optional[str]:
+        """Every change of this round, in order. Returns why the stage has to pause, or None."""
+        s, total = self.s, len(self.s.this_round())
+        for n, c in enumerate(s.this_round(), 1):
+            at = f"[{n}/{total}] {c['title']}"
+            if c["status"] in ("done", "stuck", "skipped"):
+                continue
+            missing = [x["title"] for x in s.this_round() if x["id"] in c["needs"] and x["status"] != "done"]
+            if missing:
+                c.update(status="skipped", reason=f"it needs {', '.join(missing)}")
+                self.say(f"{at}: left out, {c['reason']}")
+                s.save()
+                continue
+            if self.seconds_left() < 60:
+                return self.out_of_time()
+            self.say(at)
+            if c["status"] != "building":
+                self.need_clean()
+                c.update(status="building", start=self.git.head())
+                s.save()
+            pause, problem = self.build_light(c) if c["build"] == "light" else self.build_full(c)
+            if pause:
+                return pause
+            if problem:
+                self.undo(c, problem)
+                self.say(f"{at}: stuck, undone. {c['reason']}")
+            else:
+                c.update(status="done", commit=self.git.head())
+                self.say(f"{at}: done")
+            s.save()
+        return None
+
+    def build_full(self, c: dict) -> tuple[Optional[str], Optional[str]]:
+        """The loop on the stage's branch. (why to pause, why it is stuck)."""
+        loop, p = self.loop(c["id"]), self.progress(c["id"])
+        try:
+            if p and p.stop_reason == "plan_approval":
+                loop.accept_plan()
+                c["start"] = self.git.head()
+                self.s.save()
+                reason = loop.resume()
+            elif p and p.stop_reason == "completed":  # stopped between the build and its bookkeeping
+                loop._load_for_gate(("completed",))
+                reason = "completed"
+            elif p and p.tasks and not p.run_id.startswith("preflight-"):
+                reason = loop.resume()
+            else:
+                self.forget_plan_files(c["id"])
+                reason = loop.run(skip_questions=True)
+        except PreflightError as e:
+            return None, str(e)
+        p = loop.progress
+        if reason in PAUSES:
+            return (p.stop_detail or reason), None
+        if reason == "budget_exhausted" and self.seconds_left() < 120:
+            return self.out_of_time(), None
+        if reason == "completed" and p.final_checks_passed is not False:
+            c["verdict"] = (p.review or {}).get("verdict") or ""
+            self.section(c, review_mod.mr_body(loop))
+            return None, None
+        if reason == "completed":
+            return None, "it breaks an existing check: " + ", ".join(r["name"] for r in p.check_results if not r["passed"])
+        if reason == "plan_approval":
+            why = ", ".join((p.risk or {}).get("escalated_by") or []) or (p.risk or {}).get("effective", "")
+            return None, f"it turned out to be risky ({why}), so its plan needs your approval"
+        if reason == "completed_with_blocked":
+            b = next(t for t in p.tasks if t["status"] == "blocked")
+            part = "" if b["title"].lower() == c["title"].lower() else f"{b['title']}: "
+            return None, part + b["blocked_reason"]
+        return None, (p.stop_detail or reason)
+
+    def forget_plan_files(self, cid: str) -> None:
+        """A run that stopped while planning has nothing to continue: start it again from the approved change."""
+        for p in (self.lay.progress(cid), self.lay.plan_json(cid), self.lay.report(cid), self.lay.decisions(cid),
+                  self.lay.implementation_plan(cid), self.lay.rejection_log(cid)):
+            p.unlink(missing_ok=True)
+        self.commit("start over")
+
+    def build_light(self, c: dict) -> tuple[Optional[str], Optional[str]]:
+        """One agent builds the change; scripts and `verify` decide. Attempts build on each other; one commit at the end."""
+        s, start = self.s, c["start"]
+        ch = osm.find(self.repo, c["id"], archived_ok=False)
+        loop, r, rules, errors = self.loop(c["id"]), self.runner(), guard.from_config(self.cfg), "(first attempt)"
+        tasks_md = ch.rel(ch.dir / "tasks.md")
+        for n in range(1, int(self.scfg.get("light_attempts", 3)) + 1):
+            k = loop.kl_context()
+            prompt = render_prompt("light-build", self.lay.custom_prompts, change=c["id"], rel=ch.rel(), errors=errors,
+                                   instructions=loop.instructions()[1], knowledge=k["knowledge"], card_rule=k["card_rule"],
+                                   checks="; ".join(f"`{str(x['cmd']).replace('{task_tests}', '').strip()}`" for x in self.cfg["checks"]))
+            res = r.run("builder", prompt, f"{c['id']}-{n}")
+            if self.git.current_branch() != s.branch:
+                raise StageError(f"an agent switched the branch; `git checkout {s.branch}`, then `semipilot`")
+            q = blocked_question(res.text)
+            if q:
+                return None, f"it needs an answer: {q}"
+            spec = [f for f in self.git.changed_files(start) if f.startswith(osm.OPENSPEC_DIR + "/") and f != tasks_md]
+            if spec:
+                self.git.restore_paths(start, spec)
+            changed = [f for f in self.git.changed_files(start) if not f.startswith(osm.OPENSPEC_DIR + "/")]
+            found = guard.scan_change(rules, changed, self.git.added_lines(start, exclude=[osm.OPENSPEC_DIR + "/"])) if changed else []
+            if found:
+                return None, "protected: " + guard.describe(found)
+            cards = loop.check_cards(last=True)
+            if cards:
+                errors = cards
+                continue
+            ch.tick([i.id for i in ch.task_items()])
+            _run_git(self.repo, "reset", "-q", "--soft", start)
+            self.git.commit(loop.commit_message(c["title"]), exclude=[])
+            try:
+                v = changes_mod.verify(self.repo, self.cfg, c["id"], base=start, log=lambda *_: None)
+            except changes_mod.ChangeError as e:
+                errors = str(e)
+                if "high risk" in errors or "medium risk" in errors:
+                    return None, f"it turned out to be risky: {first_line(errors)}"
+                continue
+            self.commit(f"verified {c['title']}")
+            self.section(c, self.light_body(c, ch, v))
+            return None, None
+        return None, errors or "no attempt worked"
+
+    def light_body(self, c: dict, ch, v: dict) -> str:
+        regex = self.cfg["preflight"]["criterion_tag_regex"]
+        L = [f"## {c['title']}", "", "A light build: one agent, proven afterwards. Its tests were not locked before the code.", "",
+             "### Verification", ""]
+        L += [f"- [x] {x.name} — `{x.ref}` ({', '.join(v['check_refs'].get(x.ref) or [])})" for x in ch.scenarios(regex)]
+        L += [""] + [f"- {r['name']}: {'pass' if r['passed'] else 'FAIL'} ({r['seconds']}s)" for r in v["checks"]]
+        return "\n".join(L) + "\n"
+
+    def sections(self) -> Path:
+        return self.lay.runs / f"stage-{self.s.id}-sections"
+
+    def section(self, c: dict, body: str) -> None:
+        """What the request says about one change (kept out of the tree)."""
+        self.sections().mkdir(parents=True, exist_ok=True)
+        (self.sections() / f"{c['id']}.md").write_text(body, encoding="utf-8")
+
+    def undo(self, c: dict, problem: str) -> None:
+        """The branch goes back to where the change started. Its report is kept: it says what was tried."""
+        rep = self.lay.report(c["id"])
+        report = rep.read_text(encoding="utf-8") if rep.exists() else ""
+        self.git.reset_hard(c["start"])
+        self.forget_run(c["id"])
+        d = self.s.dir / "stuck"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{c['id']}.md").write_text(f"# {c['title']}: not built\n\n{problem}\n\n{report}", encoding="utf-8")
+        self.commit(f"undone {c['title']}")
+        c.update(status="stuck", reason=telling(problem, 400) if "\n" in problem else problem[:400])
+
+    # ------------------------------------------------------------------ finish
+    def finish(self) -> int:
+        s = self.s
+        now = [c for c in s.this_round() if c["status"] == "done"]
+        if not now:
+            self.say("\nNothing could be built:")
+            for c in s.this_round():
+                self.say(f"  • {c['title']}: {c.get('reason')}")
+                c.update(status="drafted", tried=c.pop("reason", ""), objection="")
+            s.data["status"] = "proposed"
+            s.write()
+            self.commit("nothing could be built")
+            self.say(f"\nWhat was tried: {s.rel}/stuck/\nRun `semipilot` to change it and try again.")
+            notify(self.cfg, "semiPilot is stuck", f"{s.title}: nothing could be built.")
+            return 2
+        self.archive(now)
+        s.data["status"] = "built"
+        s.write()
+        self.commit("built")
+        return self.open_request()
+
+    def archive(self, built: list[dict]) -> None:
+        """On the stage's branch, so the merge brings the code and the updated specs together."""
+        from . import evals
+        for c in built:
+            if osm.active_dir(self.repo, c["id"]) is None:
+                continue
+            try:
+                changes_mod.archive(self.repo, self.cfg, c["id"], log=lambda *_: None, on_branch=True)
+            except changes_mod.ChangeError as e:
+                c["note"] = f"its specs are not merged yet: {first_line(str(e))}"
+                self.say(f"  {c['title']}: built, but {c['note']}")
+                continue
+            if (self.cfg.get("openspec") or {}).get("eval_on_archive", True) and not self.cfg.get("private"):
+                try:  # an eval task is a by-product: never let it stop a stage
+                    evals.from_change(self.repo, self.cfg, c["id"], hidden=False, log=lambda *_: None)
+                    _run_git(self.repo, "update-ref", f"refs/semipilot/eval/{c['id']}", c["start"])  # survives a squash merge
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def body(self) -> str:
+        s, built, left = self.s, self.s.built(), self.s.left()
+        L = [s.why or s.title, ""]
+        read_all = [c["title"] for c in built if c["risk"] == "high"]
+        if read_all:
+            L += [f"**Read every commit of {', '.join(read_all)}.** A mistake there is expensive, and tests would not show it.", ""]
+        if built:
+            L += ["| Change | Risk | Build | Reviewer agent |", "|---|---|---|---|"]
+            L += [f"| {c['title']} | {c['risk']} | {c['build']} | {(c.get('verdict') or '-').replace('_', ' ')} |" for c in built]
+        if left:
+            L += ["", "**Not built** (undone: nothing of it is in this request)", ""]
+            L += [f"- {c['title']}: {c.get('reason')}" for c in left]
+        L += [""] + [f"Note: {c['title']}: {c['note']}" for c in built if c.get("note")]
+        if s.installed:
+            L += ["", f"New packages: {', '.join(s.installed)}"]
+        for c in built:
+            p = self.sections() / f"{c['id']}.md"
+            if p.exists():
+                L += ["", "---", "", p.read_text(encoding="utf-8").strip()]
+        if (s.issue or {}).get("number") and not left and not s.later:
+            L += ["", f"Closes #{s.issue['number']}"]
+        return "\n".join(L).strip() + "\n"
+
+    def open_request(self) -> int:
+        s = self.s
+        rnd = s.this_round()
+        done = sum(c["status"] == "done" for c in rnd)
+        what = f"{s.title}: {done} of {len(rnd)} change{'s' if len(rnd) != 1 else ''} built, all checks pass." if rnd else f"{s.title}: done, all checks pass."
+        url, problem = s.url, ""
+        try:
+            if url:
+                forge.update_request(self.cfg, self.repo, s.branch, url, self.body(), self.sections())
+            else:
+                url = forge.open_request(self.cfg, self.repo, s.branch, s.base, s.title, self.body(), self.sections(), log=lambda *_: None)
+        except forge.ForgeError as e:
+            problem = first_line(str(e), 300)
+        s.data["status"] = "open"
+        s.data["mr"] = {"url": url} if url else {}
+        s.write()
+        self.commit("request open" if url else "ready")
+        if url:
+            _run_git(self.repo, "push", "-q", self.remote, s.branch, timeout=120)
+        self.say(f"\n{what}")
+        for c in s.left():
+            self.say(f"  Not built: {c['title']} ({c.get('reason')})")
+        if url and not problem:
+            self.say(f"\nReview it, merge it, then run `semipilot`:\n  {url}")
+        elif url:
+            self.say(f"\nThe request could not be updated: {problem}\n  {url}")
+        else:
+            self.say(f"\nNo request was opened: {problem}\nReview and merge {s.branch} into {s.base} yourself, then run `semipilot`.")
+        notify(self.cfg, "semiPilot is done", what + (f" {len(s.left())} not built." if s.left() else ""))
+        return 0
+
+    # ------------------------------------------------------------------ an edit: no change, no specs
+    def edit(self, text: str, scope: dict, fix: bool) -> int:
+        s, start = self.s, self.git.head()
+        self.say("A small edit. Doing it…")
+        r, errors, rules = self.runner(), "(none)", guard.from_config(self.cfg)
+        for _ in range(2):
+            res = r.run("builder", self.prompt("direct-edit", request=text, errors=errors), "edit")
+            q, changed = blocked_question(res.text), self.git.changed_files(start)
+            bad = guard.scan_change(rules, changed, self.git.added_lines(start)) if changed else []
+            if q or bad or any(f.startswith(osm.OPENSPEC_DIR + "/") for f in changed):
+                self.git.reset_hard(start)
+                raise StageError(f"not done: {q or (guard.describe(bad) if bad else 'it touched openspec/')}")
+            if not changed:
+                self.say("Nothing needed changing. " + first_line(res.text))
+                return 0
+            ok, errors, _ = run_checks(self.cfg, self.repo)
+            if ok:
+                break
+        else:
+            self.git.reset_hard(start)
+            raise StageError("the edit breaks a check, so it was undone:\n" + "\n".join(errors.splitlines()[-8:]))
+        self.git.run("add", "-N", "--", ".")
+        diff = self.git.run("diff", "--no-color", "-U1", start).strip().splitlines()
+        self.git.run("reset", "-q", "--", ".")
+        for l in [""] + diff[:60] + ([f"… {len(diff) - 60} more lines"] if len(diff) > 60 else []):
+            self.say("  " + l if l else "")
+        if self.ask("\nKeep it? [Y/n] ").lower().startswith("n"):
+            self.git.reset_hard(start)
+            self.say("Undone.")
+            return 0
+        if not fix:
+            self.name(scope["title"])
+            s.data.update(kind="edit", why=first_line(res.text, 300))
+        self.git.commit(f"fix: {scope['title'][:1].lower() + scope['title'][1:]}", exclude=[])
+        s.data["status"] = "built"
+        s.write()
+        self.commit("edit")
+        return self.open_request()
+
+    def commit(self, what: str) -> str:
+        """Commit the stage's own files (nothing in private mode: they stay local). Returns HEAD."""
+        return self.git.commit(f"chore(stage): {what[:1].lower() + what[1:]}", exclude=[])
+
+
+def status_lines(repo: Path, cfg: dict) -> list[str]:
+    """What `semipilot status` says: the stage that is open, or what comes next."""
+    s = Pilot(repo, cfg).active()
+    if not s:
+        rest = unfinished(repo, "HEAD")
+        if rest:
+            return ["Nothing is being built. Next, when you run `semipilot`:"] + \
+                   [f"  • {x['title']}" for x in rest.left() + rest.later]
+        return ['Nothing is being built. Say what you want:  semipilot "…"']
+    words = {"drafting": "being worked out", "proposed": "waits for your approval", "approved": "approved, not built yet",
+             "building": "being built", "paused": "paused", "built": "built, request not open yet", "open": "waits for your review"}
+    state, lock = words.get(s.status, s.status), Path(repo) / ".semipilot" / "runs" / "stage.lock"
+    running = lock.exists() and _alive(lock.read_text().strip())
+    if s.status == "building" and not running:
+        state = "interrupted"
+    marks = {"done": "✓", "building": "…", "stuck": "✗", "skipped": "–"}
+    L = [f"{s.title}: {state}"]
+    for c in s.data["changes"]:
+        L.append(f"  {marks.get(c['status'], '·')} {c['title']}" + (f"  ({c['reason']})" if c.get("reason") and c["status"] != "done" else ""))
+    if s.status == "paused" and s.data.get("paused"):
+        L.append(f"  {first_line(s.data['paused'])}")
+    if s.url:
+        L.append(f"  {s.url}")
+    if not running:
+        L.append("Next: review and merge it, then `semipilot`." if s.status == "open" else "Next: `semipilot`.")
+    return L

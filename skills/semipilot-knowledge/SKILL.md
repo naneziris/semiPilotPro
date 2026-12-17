@@ -6,7 +6,7 @@ compatibility: "Needs python3 (3.9+). The included scripts/kb.py uses only the s
 argument-hint: "bootstrap | impact <change> | new-card <module> | sync | catchup | agents-md"
 metadata:
   author: Nikos Aneziris
-  version: "0.6.1"
+  version: "0.7.0"
   suite: semipilot
 ---
 
@@ -28,10 +28,13 @@ correct set instead of the whole codebase.
 
 How retrieval works, rung by rung: [references/retrieval.md](references/retrieval.md).
 
-**With OpenSpec** (semiPilot 0.5+): cards describe **structure**, OpenSpec specs describe **behaviour** — a fact lives
+**With OpenSpec**: cards describe **structure**, OpenSpec specs describe **behaviour** — a fact lives
 in exactly one. Name OpenSpec spec domains (`openspec/specs/<domain>/`) after vocabulary tags, so a change's tags are
 simply the domains its deltas touch (a proposal's `Tags:` line overrides them; at least one tag must have a card).
 An impact analysis for an OpenSpec proposal is `kb resolve --tags <those tags>`, written into its *Impact* section.
+
+**With semiPilot** you rarely need this skill: the task that changes a module updates its card in the same commit, and a
+script checks it. Use the workflows below for a codebase that existed before semiPilot, or for changes made without it.
 
 ## The tool
 

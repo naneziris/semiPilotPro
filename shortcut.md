@@ -1,218 +1,225 @@
-# semiPilot in five conversations
+# semiPilot as a conversation
 
-Two commands: **`/semipilot <what you want>`** in your agent's chat, **`semipilot go`** in a terminal tab of your own.
-Each conversation below is one complete flow. Find yours and do the same.
+There are two things to type, in a terminal, in your project:
 
-`You` and `AI` are the chat (Claude Code or Copilot); the AI's wording will vary. Lines after `$` are the terminal;
-its output is shortened.
+```
+semipilot "what I want"     start something, or correct what is open
+semipilot                   continue: whatever is next
+```
 
-- [Set up](#set-up-once)
-- [A feature](#a-feature) · [A bug](#a-bug) · [A small change](#a-small-change) · [A typo](#a-typo) · [A big goal](#a-big-goal)
-- [When it stops](#when-it-stops)
+Each conversation below is one complete flow. `You` is what you type, `AI` is what semiPilot answers (shortened).
+
+[Set up](#set-up-once) · [A feature](#a-feature) · [A big goal](#a-big-goal) · [A bug](#a-bug) · [A typo](#a-typo) ·
+[Change the plan](#change-the-plan) · [Correct the result](#correct-the-result) · [When something goes wrong](#when-something-goes-wrong)
 
 ---
 
 ## Set up (once)
 
 ```
-$ npm i -g @fission-ai/openspec
-$ pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
+You: npm i -g @fission-ai/openspec
+You: pipx install git+https://github.com/naneziris/semiPilotPro.git@v9-locked
 
-$ cd your-repo
-$ openspec init --scope project          # pick your chat: Claude Code and/or GitHub Copilot
-$ semipilot init --harness claude        # or --harness copilot
-$ semipilot doctor                       # fix every [!!] line
+You: cd your-project
+You: semipilot init --harness claude        (or --harness copilot)
+AI:  installed  .semipilot/config.yaml, AGENTS.md, docs/cards/, …
+     Next:
+       1. Open .semipilot/config.yaml and confirm the `checks` commands are right for this project.
+       2. Fill in AGENTS.md (one page): every agent reads it.
+       3. Commit, run `semipilot doctor`, then say what you want.
 ```
 
-Then fill in `AGENTS.md`, and check the `checks:` in `.semipilot/config.yaml`: they decide what "done" means. Commit.
+The `checks` decide what "done" means. `semipilot doctor` tells you what is still missing.
 
 ---
 
 ## A feature
 
 ```
-You: /semipilot let users export their workout history as CSV
-AI:  Feature, low risk: one change, run by the loop.
-     Drafted openspec/changes/export-history-csv/
-     ✓ proposal.md, specs/, design.md, tasks.md
-     ✓ reviewed by a fresh critic: APPROVED
-     What will be true when it is done:
-       • the file has one row per workout    → test_export_has_one_row_per_workout
-       • a date filter is respected          → test_export_respects_date_filter
-     Reply `approve` to approve, or tell me what to change.
+You: semipilot "let users export their workout history as CSV"
+AI:  Reading the project…
 
-You: approve
-AI:  Approved. In a plain terminal tab of your own: semipilot go
+     1 question first (Enter = my suggestion):
+       1. Which date format should the file use?  [ISO, 2026-05-31]
+You: ⏎
+
+AI:  Writing it down: Export the history as CSV…
+     Reviewing: Export the history as CSV…
+
+     Export the history
+       1. Export the history as CSV   low risk   full build
+
+       What will be true when it is done:
+         • The file has one row per workout
+         • A date filter is respected
+
+     Approve?  y, or type what to change:
+You: y
+
+AI:  Building. You can leave; I'll notify you when it is done or needs you.
 ```
 
-```
-$ semipilot go
-The planner has 1 question(s) before it can start:
-  openspec/changes/export-history-csv/semipilot/open-questions.md
-
-  ← open the file, fill in each `Answer:` line, save
-
-$ semipilot go
-plan accepted by critics (round 1, 2 tasks)
-red check: every task's locked tests fail before the implementation, as they should
-T1 done → 2c699abd (tasks.md 1.1 ticked)
-T2 done → 3722839b (tasks.md 1.2 ticked)
-reviewer: ship — 0 finding(s), 0 blocker(s)
-Stopped: finished, every task done  [completed]
-
-$ semipilot review export-history-csv    # what to read first; then read the diff
-
-$ semipilot go
-Opened: https://github.com/you/app/pull/7
-It is a draft: the review is still yours.
-
-  ← merge it
-
-$ git checkout main && git pull
-$ semipilot go
-export-history-csv: merged — archiving it
-archived → openspec/changes/archive/2026-12-17-export-history-csv (openspec/specs/ updated)
-Commit it:
-  git add openspec/ harness-evals/ && git commit -m "chore(export-history-csv): archive the change"
-```
-
-**Medium risk?** It also stops once for you to approve the plan:
+When it is done:
 
 ```
-$ semipilot go
-Your turn: the plan is ready and waits for your approval  [plan_approval]
+AI:  Export the history: 1 of 1 change built, all checks pass.
+     Review it, merge it, then run `semipilot`:
+       https://github.com/you/app/pull/7
 
-  ← read openspec/changes/<id>/semipilot/implementation-plan.md
+     ← you read the request and merge it on GitHub
 
-$ semipilot go
-Approve it and continue? [y/N] y
+You: semipilot
+AI:  Export the history: merged.
+     Nothing to continue. Say what you want:  semipilot "…"
 ```
 
-**High risk?** The same, and it stops after every task: read the commit it names, then `semipilot go`.
+That is all. The specs, the knowledge cards and the tests came in with the merge.
+
+---
+
+## A big goal
+
+The same command. semiPilot cuts the goal into **stages** of one to four changes. You approve a stage, it builds it for
+hours, you merge, and `semipilot` proposes the next one.
+
+```
+You: semipilot "a training log: log workouts, see the history and the total volume, export as CSV"
+AI:  2 questions first (Enter = my suggestion):
+       1. Where are workouts stored?  [a JSON file in the user's folder]
+       2. Which time zone does a workout's date use?  [the user's own]
+You: ⏎  ⏎
+
+AI:  Stage 1 of 2: Log and see workouts
+       You can log a workout and find it again.
+
+       1. Store workouts                       risky: new storage format   full build
+       2. Show the history                     low risk                    full build
+       3. Show the total volume of a workout   low risk                    light build
+
+       What will be true when it is done:
+         • A logged workout is still there after a restart
+         • Newest workout first
+         • An empty history says so
+         • The volume is sets × reps × weight
+
+       The plan for the risky part (Store workouts):
+         1. the file format and its version
+         2. save and load
+         Read it: openspec/changes/store-workouts/semipilot/implementation-plan.md
+
+       Later: Export as CSV
+
+     Approve?  y, or type what to change:
+You: y
+
+AI:  Building. You can leave; I'll notify you when it is done or needs you.
+     [1/3] Store workouts
+           ✓ the file format and its version
+           ✓ save and load
+     [1/3] Store workouts: done
+     …
+     Log and see workouts: 3 of 3 changes built, all checks pass.
+       https://github.com/you/app/pull/7
+
+     ← you merge it
+
+You: semipilot
+AI:  Log and see workouts: merged.
+     Next:
+       • Export as CSV
+     …
+     Stage 2 of 2: Export as CSV
+     Approve?  y, or type what to change:
+```
+
+**Risky** means: a mistake there is expensive and tests would not show it. A stage has at most one such change. It goes
+first, and its plan is part of what you approve. Read that plan.
 
 ---
 
 ## A bug
 
 ```
-You: /semipilot exporting with a date filter still includes older workouts
-AI:  Bug fix, low risk: one change, run by the loop.
-     ✓ the first scenario reproduces the bug; its test must fail on today's code
-     ✓ reviewed by a fresh critic: APPROVED
-     Reply `approve` to approve, or tell me what to change.
-
-You: approve
-AI:  Approved. In a plain terminal tab of your own: semipilot go
+You: semipilot "the May filter still shows older workouts"
 ```
 
-From here it is the same as a feature.
-
----
-
-## A small change
-
-One behaviour, low risk. It is built in the chat, without the loop.
-
-```
-You: /semipilot show the total volume under each workout
-AI:  Small change, low risk: built here in the chat, proven with `semipilot verify`.
-     ✓ reviewed by a fresh critic: APPROVED
-     Reply `approve` to approve, or tell me what to change.
-
-You: approve
-AI:  ✓ tests written, they fail
-     ✓ code written, they pass
-     ✓ committed on its own branch
-     verified show-total-volume at 6629fd0e against main: 1 check ref(s) with tests, 3 check(s) passed
-
-  ← read the diff, open the request yourself, merge it
-
-$ git checkout main && git pull
-$ semipilot go
-```
-
-Want the loop anyway? Say "run it in the loop" before you approve.
+The same conversation as a feature. The first thing it writes is a test that shows the bug and fails on today's code.
 
 ---
 
 ## A typo
 
+No specs, no plan, no critic. You see the diff and say yes.
+
 ```
-You: /semipilot fix the typo "Excercise" on the home screen
-AI:  Direct edit, no behaviour changes. Done, here is the diff.
+You: semipilot "fix the typo Excercise on the home screen"
+AI:  A small edit. Doing it…
+       -TITLE = "Excercise"
+       +TITLE = "Exercise"
+     Keep it? [Y/n]
+You: ⏎
+AI:  Fix a typo on the home screen: done, all checks pass.
+       https://github.com/you/app/pull/8
 ```
 
 ---
 
-## A big goal
+## Change the plan
 
-Several features. semiPilot splits them into changes and builds up to two at once.
-
-```
-You: /semipilot onboarding: new users pick a program, get a starter catalogue and see today's workout
-AI:  Goal, 3 changes:
-       1. add-exercise-catalogue   ┐ side by side
-       2. add-program-templates    ┘
-       3. add-program-picker         after both
-     ✓ each one reviewed by a fresh critic: APPROVED
-     Reply `approve` to approve, or tell me what to change.
-
-You: approve
-AI:  Approved. In a plain terminal tab of your own: semipilot go
-```
+Type it instead of `y`:
 
 ```
-$ semipilot go
-The planners have questions before these changes can start — answer them in one go:
-  openspec/changes/add-exercise-catalogue/semipilot/open-questions.md
-  openspec/changes/add-program-picker/semipilot/open-questions.md
-
-  ← fill in each `Answer:` line, save
-
-$ semipilot go
-Goal onboarding: New users pick a program — 3/3 change(s) done
-  add-exercise-catalogue             completed, 4/4 tasks, low risk, reviewer: ship
-  add-program-templates              completed, 3/3 tasks, low risk, reviewer: ship
-  add-program-picker                 completed, 5/5 tasks, low risk, reviewer: ship
+AI:  Approve?  y, or type what to change:
+You: leave the total volume for later, and an empty history should suggest logging a workout
+AI:  Changing it…
+     …the new version of the stage
+     Approve?  y, or type what to change:
 ```
 
-Then, for each change, in the order shown:
-
-```
-$ semipilot review add-exercise-catalogue
-$ semipilot go add-exercise-catalogue         # opens its draft request
-
-  ← merge it
-
-$ git checkout main && git pull
-$ semipilot go add-exercise-catalogue         # archives it
-```
-
-When all are merged: `semipilot goal clean onboarding` removes the worktrees. More: [goals](docs/goals.md).
+Not now? `n` leaves it as it is, and `semipilot` shows it again. `semipilot --drop` throws it away.
 
 ---
 
-## When it stops
+## Correct the result
 
-Run **`semipilot go`** again: it resumes, or tells you what it needs. Not sure why it stopped? Ask in the chat:
+While the request is open, say what is wrong. It goes into the same request.
 
 ```
-You: /semipilot export-history-csv
-AI:  T2 is blocked: it needs to know which time zone a workout's date uses.
-     I suggest the user's own time zone. Shall I write that down as the answer?
+You: semipilot "the history must show the day of the week too"
+AI:  Add this to the open request "Log and see workouts"? [Y/n]
+You: ⏎
+AI:  …
+     Approve?  y, or type what to change:
 ```
 
-| You want to… | Do |
+---
+
+## When something goes wrong
+
+**A change could not be built.** It is undone, listed in the request, and the rest is delivered:
+
+```
+AI:  Log and see workouts: 2 of 3 changes built, all checks pass.
+       Not built: Show the history (failing: test_history_is_newest_first)
+```
+
+Merge what is there. The next `semipilot` proposes what was left out again, knowing what went wrong.
+
+**It paused.** The agent lost its login, your laptop was shut down, or the twelve hours are over. Nothing is lost:
+
+```
+You: semipilot
+AI:  Building…
+```
+
+A used-up Claude limit is not a pause: semiPilot waits for the reset and goes on by itself.
+
+| You want to… | Type |
 |---|---|
-| see everything | `semipilot status` |
-| change the plan | `semipilot replan <id> -m "<what to change>"` |
-| undo one task | `semipilot rollback <id> T3`, then `semipilot go <id>` |
-| change the spec after approving | edit it, then `/semipilot <id>` in the chat: it needs a new approval |
-| keep a Mac awake for a long run | `caffeinate -i semipilot go` |
+| see where things stand | `semipilot status` |
+| throw away what is open | `semipilot --drop` |
+| start from an issue | `semipilot "#12"` |
+| check the setup | `semipilot doctor` |
 
-Good to know:
-
-- With several changes open, `semipilot go` lists them: add the id.
-- `semipilot go` opens requests with `gh` or `glab`. Without one, merge the run branch yourself, then `semipilot go <id>`.
-- Models, effort and retries are chosen for you; [configuration](docs/configuration.md) changes them.
-- Every step as a separate command: [getting started](docs/getting-started.md#the-same-flow-by-hand).
+More: [what a stage does, exactly](docs/stages.md) · [new project](docs/guide-greenfield.md) ·
+[existing project](docs/guide-brownfield.md) · [all settings](docs/configuration.md)

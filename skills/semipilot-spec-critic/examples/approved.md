@@ -18,10 +18,10 @@ The user replies `approve`. The skill runs:
 ```
 $ semipilot spec approve export-orders-csv
 approved: openspec/changes/export-orders-csv/semipilot/approval.json (content hash pinned — an edit to the change needs a new approval)
-Next, in a plain terminal tab on your base branch:  semipilot run export-orders-csv
+Next, in a plain terminal tab on your base branch:  semipilot go export-orders-csv
 ```
 
 and answers:
 
-> Approved. Next, in a terminal on your base branch: `semipilot preflight export-orders-csv` (the planner's
-> questions), then `semipilot run export-orders-csv`. Editing the change from now on needs a new approval.
+> Approved. Next, in a terminal on your base branch: `semipilot go export-orders-csv`.
+> Editing the change from now on needs a new approval.

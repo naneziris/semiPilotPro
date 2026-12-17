@@ -10,7 +10,9 @@ the change. `semipilot run` refuses a change without it, or one edited since.
 Part of the [semiPilot](https://github.com/naneziris/semiPilotPro) suite; works on any change that uses the
 `semipilot` OpenSpec schema (`semipilot init` installs it).
 
-## Use
+semiPilot runs this review by itself, in a fresh read-only process, for every change before it asks for your approval.
+
+## Use it by hand
 
 ```
 /semipilot-spec-critic export-orders-csv
@@ -23,5 +25,4 @@ No id → it reviews the most recently modified unapproved semipilot change and 
 ## Files
 
 - `references/gate1-checklist.md` — the eight checks, with what to reject on.
-- `references/legacy-requirements.md` — the deprecated v7 `requirements.md` flow (0.5 only).
 - `examples/` — an approved and a rejected verdict.
