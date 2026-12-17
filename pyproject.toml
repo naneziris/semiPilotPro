@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "semipilot"
-version = "0.7.2"
+version = "0.7.3"
 description = "Say what you want, approve it once, come back to a request to review: an unattended, test-first build loop on top of OpenSpec, for Claude Code and GitHub Copilot CLI."
 readme = "README.md"
 requires-python = ">=3.9"

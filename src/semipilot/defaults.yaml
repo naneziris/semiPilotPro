@@ -223,7 +223,7 @@ harnesses:
         - "apiKeyHelper failed"
         - "oauth_org_not_allowed"
       quota_exhausted:
-        - "hit your (session|weekly|monthly|usage) limit"
+        - "hit your [^.\\n]{0,40}\\blimit"          # 5-hour, session, weekly, Opus, monthly spend …
         - "usage limit reached"
         - "Credit balance is too low"
         - "exceeded.*max(imum)?[ _-]?budget"

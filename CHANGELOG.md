@@ -4,6 +4,13 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x and 0.7.x (locked), `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.7.3] — 2026-12-17
+
+### Fixed
+- Claude Code's "You've hit your 5-hour limit" (and the Opus, Sonnet and spend limits) is a usage limit again. It was taken for a short
+  outage: semiPilot retried blindly and gave up after 90 minutes, instead of waiting for the reset the message names.
+- A limit that resets this very minute is looked at again after two minutes, not tomorrow.
+
 ## [0.7.2] — 2026-12-17
 
 An exception to the lock: a long silence made people stop a run that was fine, and stopping it threw away work they had paid for.
