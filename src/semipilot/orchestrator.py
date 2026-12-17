@@ -41,6 +41,7 @@ from . import openspec as openspec_mod
 from . import review as review_mod
 from . import risk as risk_mod
 from . import usage as usage_mod
+from .activity import Activity
 from .harness import UnknownHarnessError, get_harness
 from .runner import AGENT_UNAVAILABLE, OK, HaltRun, Runner
 
@@ -483,7 +484,8 @@ def run_checks(cfg: dict, cwd: Path, only: Optional[list[str]] = None,
         if cmd.lstrip().startswith("#"):
             continue
         t0 = time.monotonic()
-        r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
+        with Activity(f"running your check: {chk['name']}"):
+            r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
         passed = r.returncode == 0
         keep = int(cfg.get("check_output_keep_lines", 40))
         results.append({"name": chk["name"], "passed": passed, "seconds": round(time.monotonic() - t0, 1),

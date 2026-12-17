@@ -4,6 +4,19 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x and 0.7.x (locked), `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.7.2] — 2026-12-17
+
+An exception to the lock: a long silence made people stop a run that was fine, and stopping it threw away work they had paid for.
+
+### Added
+- **A live line** while an agent works: what it does, its role, the model, how long it has been at it, when it would be stopped, and the
+  cost so far (as reported by the CLI). Each finished call leaves one line with its time and cost. Your checks and the wait for a busy
+  service show a line too. Only in a terminal: pipes, log files and an agent's shell get what they got before.
+
+### Fixed
+- Stopping `semipilot` while the specs are reviewed or the risky change is planned no longer writes the specs again: `semipilot` goes
+  on with the review, and a review that was passed is kept. A rewrite that was interrupted starts again with the reviewer's objections.
+
 ## [0.7.1] — 2026-12-17
 
 ### Fixed
