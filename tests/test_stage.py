@@ -737,3 +737,83 @@ def test_the_real_usage_limit_is_waited_out(sh):
     assert r.run("planner", "p", "x").text == "fine"
     assert 110 <= len(sh.slept) <= 125 and "Usage limit reached" in "\n".join(p.said)
     assert r.outage.transient_count == 0
+
+
+# ---------------------------------------------------------------- checks that read the whole project (0.7.4)
+WHOLE = """import pathlib, re, sys
+bad = [f"{t}: cannot find module calc.{m}" for t in pathlib.Path("tests").glob("test_*.py")
+       for m in re.findall(r"from calc\\.(\\w+) import", t.read_text()) if not pathlib.Path(f"calc/{m}.py").exists()]
+print("\\n".join(bad)); sys.exit(bool(bad))
+"""
+T2 = "Implement \\*\\*only task T2\\*\\*"
+
+
+def two_tasks(sh, t1, t2, critic=None):
+    """One change, two tasks, one test file each, in a project with a check like `tsc`."""
+    (sh.repo / "whole.py").write_text(WHOLE)
+    sh.cfg["checks"].insert(0, {"name": "types", "cmd": f"{sys.executable} whole.py"})
+    sh.save_cfg()
+    sh.commit("a type check")
+    sh.git("push", "-q", "origin", "main")
+    a = change("add")
+    spec = SPEC.format(area="add", title=a["title"], fn="add") + """
+#### Scenario: mul works [check: test_mul]
+- **WHEN** mul is called with 2 and 3
+- **THEN** the result is right
+"""
+    d = "openspec/changes/add-add"
+    drafted = step(stdout="DRAFTED", actions=[
+        write(f"{d}/proposal.md", PROPOSAL.format(title=a["title"], area="add", risk="low", extra="")), write(f"{d}/specs/add/spec.md", spec),
+        write(f"{d}/tasks.md", "# Tasks\n\n- [ ] 1.1 Add add; verify test_add passes\n- [ ] 1.2 Add mul; verify test_mul passes\n")])
+    task = lambda n, fn, dep: {"id": f"T{n}", "title": f"{fn} function", "description": f"Add {fn}(a, b) to the package.",  # noqa: E731
+                               "depends_on": dep, "expected_files": [f"calc/{fn}.py"], "acceptance_checks": [f"test_{fn}"], "size": "S",
+                               "interfaces": [f"calc.{fn}:{fn}(a, b)"], "covers": [f"1.{n}"]}
+    planned = step(stdout=json.dumps({"feature": "add-add", "tasks": [task(1, "add", []), task(2, "mul", ["T1"])]}))
+    sh.agents([scope(a)], [drafted], first={PLANNER: [planned], WRITER: [step(actions=[a_test("add"), a_test("mul")])],
+                                            T1: t1, T2: t2})
+
+
+def asked(sh, phrase):
+    return sum(phrase in c["prompt"] for c in sh.calls())
+
+
+def test_tests_of_later_tasks_do_not_fail_a_whole_project_check(sh):
+    two_tasks(sh, [step(actions=[code("add")])], [step(actions=[code("mul")])])
+    code_, out = sh.say("add and multiply", "y")
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    assert {"tests/test_add.py", "tests/test_mul.py", "calc/mul.py"} <= set(sh.files())
+    assert asked(sh, "only task T1") == 1 and asked(sh, "only task T2") == 1
+    assert not sh.git("status", "--porcelain").strip()
+
+
+def test_a_type_error_of_the_task_itself_still_fails(sh):
+    wrong = step(actions=[write("calc/other.py", "x = 1\n")])
+    two_tasks(sh, [wrong, step(actions=[code("add")])], [step(actions=[code("mul")])])
+    code_, out = sh.say("add and multiply", "y")
+    assert code_ == 0, out
+    assert asked(sh, "only task T1") == 2
+    assert "cannot find module calc.add" in [c["prompt"] for c in sh.calls() if "only task T1" in c["prompt"]][1]
+
+
+def test_a_stuck_build_goes_on_from_its_plan_tests_and_finished_tasks(sh):
+    two_tasks(sh, [step(actions=[code("add")])], [step(stdout="BLOCKED: which rounding?"), step(actions=[code("mul")])])
+    code_, out = sh.say("add and multiply", "y")
+    assert code_ == 2 and "which rounding?" in out
+    assert "calc/add.py" not in sh.files()                                                   # undone, as before
+    before = {w: asked(sh, w) for w in ("SEMIPILOT DRAFT", "You are the test-writer", "only task T1")}
+    planned = len([c for c in sh.calls() if "JSON object matching" in c["prompt"]])
+    code_, out = sh.say(None, "n")
+    assert code_ == 3 and "which rounding?" in out and "kept" in out
+    code_, out = sh.say(None, "y")
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    assert {w: asked(sh, w) for w in before} == before and asked(sh, "only task T2") == 2    # nothing was paid for twice
+    assert planned == len([c for c in sh.calls() if "JSON object matching" in c["prompt"]])
+    assert {"calc/add.py", "calc/mul.py"} <= set(sh.files())
+
+
+def test_a_stuck_build_can_be_planned_again_or_changed(sh):
+    two_tasks(sh, [step(actions=[code("add")])], [step(stdout="BLOCKED: which rounding?"), step(actions=[code("mul")])])
+    sh.say("add and multiply", "y")
+    code_, out = sh.say(None, "new", "y")
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    assert asked(sh, "You are the test-writer") == 2

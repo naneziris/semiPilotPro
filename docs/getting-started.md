@@ -8,7 +8,7 @@ To build something: **[shortcut.md](../shortcut.md)**. For the first time, setup
 ```bash
 npm i -g @fission-ai/openspec          # Node 20+
 pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
-semipilot --version                    # semipilot 0.7.3
+semipilot --version                    # semipilot 0.7.4
 ```
 
 Plus one agent CLI, logged in: [Claude Code](https://code.claude.com/docs) (`claude`, then `/login`) or

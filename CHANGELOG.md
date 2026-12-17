@@ -4,6 +4,15 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x and 0.7.x (locked), `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.7.4] — 2026-12-17
+
+### Fixed
+- A change of several tasks could not be built in a project whose checks read the whole project (`tsc`, `next build`, `mypy`): the
+  tests of all tasks are written first, and those of later tasks import code that does not exist yet, so the first task failed every
+  time. The checks after a task now leave out the tests of tasks that are not built yet. The final checks still run everything.
+- A build that gets stuck keeps its plan, its tests and its finished tasks. `semipilot` offers to go on from there, under the same
+  approval, instead of planning and writing the tests again.
+
 ## [0.7.3] — 2026-12-17
 
 ### Fixed

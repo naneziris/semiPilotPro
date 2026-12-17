@@ -12,6 +12,9 @@ Rules:
   `{decisions_path}`.
 - The following test files are LOCKED and will be reverted if you change them: {locked_tests}
   Make the implementation satisfy them. You MAY add new test files for behaviour the locked tests don't cover.
+- Locked tests of later tasks import files that do not exist yet. A type check or build of the whole project reports them
+  ("cannot find module"): that is expected and not yours to fix. The orchestrator's checks leave those test files out until
+  their task is built. Do not add placeholder files for them.
 - Never weaken, skip or delete a test.
 - Do not run the full check suite or decide completion; the orchestrator runs the checks. Running the specific
   tests for this task while you work is fine.

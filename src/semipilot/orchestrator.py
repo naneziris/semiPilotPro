@@ -19,6 +19,7 @@ task's own commit. stage.py drives several of these loops, one after another, on
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import fnmatch
 import hashlib
@@ -2006,7 +2007,7 @@ class Loop:
                 self.reset_tree(f"{task['id']} diff cap")
                 self.mark(entry, "blocked", f"diff of {add + rem} lines exceeds per-task cap {g['diff_cap_lines_per_task']}")
                 return
-            ok, errors, results = run_checks(self.cfg, self.repo, task_tests=self.task_tests(task))
+            ok, errors, results = self.check_task(task)
             self.progress.check_results = results
             if ok:
                 cards = self.check_cards(last=not any(t["status"] in ("pending", "blocked") for t in self.progress.tasks))
@@ -2017,7 +2018,7 @@ class Loop:
             if viol == [] and is_contract_error(errors, self.cfg) and entry["contract_fixes"] < self.cfg["budget"]["max_contract_fixes_per_task"]:
                 entry["contract_fixes"] += 1
                 if self.fix_test_contract(task, errors):
-                    ok, errors, results = run_checks(self.cfg, self.repo, task_tests=self.task_tests(task))
+                    ok, errors, results = self.check_task(task)
                     if ok:
                         self.commit_task(task, entry, base)
                         return
@@ -2113,6 +2114,45 @@ class Loop:
         new = [f for f in self.git.changed_files(self.last_good_commit())
                if self.lock.matches(f) and f not in self.lock.checksums and not self.is_managed(f)]
         return files + new
+
+    def later_tests(self, task: dict) -> list[str]:
+        """The locked test files of this run that belong only to tasks not built yet. They import code that does not
+        exist yet, so a check of the whole project (tsc, next build, mypy) cannot pass while they are there."""
+        if not self.progress.tests_commit:
+            return []
+        added = self.git.run("diff", "--name-only", "--relative", "--diff-filter=A",
+                             f"{self.progress.tests_commit}~1", self.progress.tests_commit, check=False).splitlines()
+        now = set(self.task_tests(task))
+        refs = {r for e in self.progress.tasks if e["status"] != "done" and e["id"] != task["id"]
+                for t in self.plan["tasks"] if t["id"] == e["id"] for r in t["acceptance_checks"]}
+        out = []
+        for f in added:
+            fp = self.repo / f
+            if f in self.lock.checksums and f not in now and fp.exists() \
+                    and any(r in fp.read_text(encoding="utf-8", errors="ignore") for r in refs):
+                out.append(f)
+        return out
+
+    @contextlib.contextmanager
+    def without(self, files: list[str]):
+        """Run the block without these files. They are tracked: a run killed in between gets them back on resume."""
+        away, moved = self.sdir() / "later-tests", []
+        try:
+            for f in files:
+                to = away / f
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(self.repo / f), str(to))
+                moved.append((to, self.repo / f))
+            yield
+        finally:
+            for to, back in moved:
+                back.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(to), str(back))
+
+    def check_task(self, task: dict) -> tuple[bool, str, list[dict]]:
+        tests = self.task_tests(task)
+        with self.without(self.later_tests(task)):
+            return run_checks(self.cfg, self.repo, task_tests=tests)
 
     def final_checks(self) -> None:
         if any(t["status"] != "done" for t in self.progress.tasks):

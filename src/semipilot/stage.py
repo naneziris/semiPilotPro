@@ -817,6 +817,21 @@ class Pilot:
         """Show the stage and take the answer: the only stop before the build."""
         s = self.s
         while True:
+            c = self.retryable()
+            if c:
+                self.say(f"\n  Last time {c['title']} got stuck: {c.get('tried') or 'see ' + s.rel + '/stuck/'}\n\n"
+                         "  The plan, the tests and the finished tasks are kept.")
+                a = self.ask("\nGo on from there?  y, new (plan it again), or type what to change:  ")
+                low = a.lower().rstrip(".!")
+                if low in YES:
+                    return self.retry(c)
+                if low in ("n", "no", "later", "q", "quit", "exit", ""):
+                    self.say("Left as it is. `semipilot` asks again; `semipilot --drop` throws it away.")
+                    return 3
+                c.pop("kept", None)
+                if low != "new":
+                    self.revise(a)
+                continue
             if s.status != "proposed" or any(c["risk"] in RISKY and not c.get("objection") and not self.has_plan(c["id"]) for c in s.todo()):
                 self.ready()
             for line in self.proposal():
@@ -833,6 +848,25 @@ class Pilot:
                 return self.throw_away()
             if low and low not in YES:
                 self.revise(a)
+
+    def retryable(self) -> Optional[dict]:
+        """The one change that got stuck with a plan and tests, when its approved text is still the same."""
+        todo = self.s.todo()
+        if self.s.status != "proposed" or len(todo) != 1 or not todo[0].get("kept"):
+            return None
+        c = todo[0]
+        same = c.get("critic") == osm.find(self.repo, c["id"], archived_ok=False).content_hash()
+        return c if same and _run_git(self.repo, "cat-file", "-e", c["kept"] + "^{commit}")[0] == 0 else None
+
+    def retry(self, c: dict) -> int:
+        """Go on with the run that got stuck: same approval, same plan, same tests; unfinished tasks get new attempts."""
+        self.need_clean()
+        self.git.reset_hard(c.pop("kept"))
+        c.pop("tried", None)
+        c["status"] = "building"
+        self.s.data["status"] = "paused"
+        self.s.save()
+        return self.build()
 
     def revise(self, feedback: str) -> None:
         s = self.s
@@ -1110,6 +1144,10 @@ class Pilot:
         """The branch goes back to where the change started. Its report is kept: it says what was tried."""
         rep = self.lay.report(c["id"])
         report = rep.read_text(encoding="utf-8") if rep.exists() else ""
+        p = self.progress(c["id"])
+        if c["build"] == "full" and p and p.tests_commit:  # the plan and the tests were paid for: `retry` goes on from them
+            c["kept"] = self.git.head()
+            _run_git(self.repo, "update-ref", f"refs/semipilot/kept/{c['id']}", c["kept"])
         self.git.reset_hard(c["start"])
         self.forget_run(c["id"])
         d = self.s.dir / "stuck"
