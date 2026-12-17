@@ -1,29 +1,21 @@
 """The semipilot loop: plan → critique → locked tests → implement task by task → checks → report.
 
 The orchestrator owns the loop. The agent never decides that work is done: done == all configured checks pass.
-Humans sit at the front (requirements, Gate 1 approval, answered questions) and at the back (report review) — and,
-for a feature whose risk tier asks for it (risk.py), in the middle: one stop to approve the plan (medium), one
-stop after every task (high). After the last task a read-only reviewer grades the diff against a rubric and the
-report opens with a review packet (review.py).
+Humans sit at the front (the approved change, answered questions) and at the back (the report) — and, for a change
+whose risk tier asks for it (risk.py), in the middle: one stop to approve the plan. After the last task a read-only
+reviewer grades the diff against a rubric and the report opens with a review packet (review.py).
 
-Layout inside a repo (see config.Layout):
-    .semipilot/config.yaml                 the only file a user edits
-    .semipilot/features/<slug>/requirements.md        written by the semipilot-refine skill, approved after the
-                                                      semipilot-spec-critic skill (status: approved) — the human gate
-    .semipilot/features/<slug>/open-questions.md      planner's questions, answered inline by the human
-    .semipilot/features/<slug>/implementation-plan.md the accepted plan, rendered for humans and for semipilot-scribe
-    .semipilot/features/<slug>/decisions.md           assumptions the loop made (read these first)
-    .semipilot/features/<slug>/rejection-log.md       critic rejections
-    .semipilot/features/<slug>/report.md              the report
-    .semipilot/features/<slug>/implementation-progress.json   checkpoint (resume / rollback)
-    .semipilot/runs/<run_id>/                         per-call logs (untracked)
-The manual pipeline's single `.github/requirements/` folder is used as-is when it exists (legacy layout).
-
-From 0.5 a feature may instead be an OpenSpec change (openspec.py): `openspec/changes/<id>/` holds the proposal,
-spec deltas (one tagged scenario per check), design and tasks; semipilot's files go to its `semipilot/` subfolder, the
-approval is `semipilot/approval.json` pinned to a content hash, and verified tasks tick their `tasks.md` boxes in the
-task's own commit. The adapter renders the change as the same in-memory requirements the loop has always read, so
-every gate and guarantee below is unchanged.
+A change is an OpenSpec change (openspec.py): `openspec/changes/<id>/` holds the proposal, the spec deltas (one tagged
+scenario per check), the design and the tasks. semipilot's files go to its `semipilot/` subfolder:
+    approval.json                    the person's approval, pinned to a content hash
+    open-questions.md                the planner's questions, answered inline by the person
+    plan.json, implementation-plan.md    the accepted plan, for the loop and for people
+    decisions.md                     assumptions the loop made (read these first)
+    rejection-log.md                 critic rejections
+    report.md                        the report
+    implementation-progress.json     the checkpoint (resume / rollback)
+and the per-call logs to `.semipilot/runs/<run_id>/` (untracked). Verified tasks tick their `tasks.md` boxes in the
+task's own commit. stage.py drives several of these loops, one after another, on one branch.
 """
 from __future__ import annotations
 
@@ -135,7 +127,8 @@ class Git:
         return r.stdout
 
     def current_branch(self) -> str:
-        return self.run("rev-parse", "--abbrev-ref", "HEAD").strip()
+        unborn = self.run("branch", "--show-current").strip()  # a repository without a commit has a branch, but no HEAD
+        return unborn or self.run("rev-parse", "--abbrev-ref", "HEAD").strip()
 
     def head(self) -> str:
         return self.run("rev-parse", "HEAD").strip()
@@ -291,8 +284,7 @@ def load_schema() -> dict:
 
 
 def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, local=None,
-                  items: Optional[list] = None, forbidden: Optional[list[str]] = None,
-                  scope: Optional[list[str]] = None) -> list[str]:
+                  items: Optional[list] = None, forbidden: Optional[list[str]] = None) -> list[str]:
     """Schema, sizing and coverage. `items`: the open tasks.md items of an OpenSpec change (each must be covered by
     some task's `covers`); `forbidden`: path prefixes no task may plan to change (the change's own files)."""
     errors: list[str] = []
@@ -325,17 +317,6 @@ def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, 
         if bad:
             errors.append(f"{t['id']}: expected_files include {', '.join(bad)} — the OpenSpec change and the lasting "
                           "specs are not code: the loop never edits them (it ticks tasks.md itself)")
-        if scope:
-            tests = (cfg.get("tests") or {}).get("patterns") or []
-            def within(f: str, pats: list) -> bool:  # `a/**/b` also matches `a/b`
-                return any(risk_mod.path_matches(f, pat) or risk_mod.path_matches(f, pat.replace("/**/", "/"))
-                           for pat in pats)
-            outside = [f for f in t["expected_files"] if not within(f, scope) and not within(f, tests)]
-            if outside:
-                errors.append(f"{t['id']}: expected_files include {', '.join(outside)}, outside this change's share of "
-                              f"the goal ({', '.join(scope)}). Changes of one goal run side by side on the files they "
-                              "declared: plan inside them, or answer BLOCKED: <which file and why> so a person can "
-                              "widen the goal's `touches`")
         if len(t["expected_files"]) > g["max_expected_files_per_task"]:
             errors.append(f"{t['id']}: {len(t['expected_files'])} expected_files > max {g['max_expected_files_per_task']}; split it")
         for d in t["depends_on"]:
@@ -355,7 +336,7 @@ def validate_plan(plan: dict, cfg: dict, criteria: Optional[list[dict]] = None, 
         for t in tasks:
             for c in t["acceptance_checks"]:
                 if c not in refs:
-                    errors.append(f"{t['id']}: acceptance_check '{c}' does not match any tagged criterion in requirements.md")
+                    errors.append(f"{t['id']}: acceptance_check '{c}' does not match any [check: ...] tag of the change")
     if items is not None:
         known = {it.id for it in items}
         open_ids = [it.id for it in items if not it.done]
@@ -462,12 +443,32 @@ def parse_questions(text: str) -> tuple[int, int]:
     return len(blocks), answered
 
 
+def telling(output: Optional[str], limit: int = 300) -> str:
+    """The line or two of a check's output that say what is wrong: the failing tests by name, else the first errors, else
+    the first line with words in it."""
+    lines = [l.strip() for l in str(output or "").splitlines() if not l.startswith("### ")]
+    lines = [l for l in lines if re.search(r"[A-Za-z]{3}", re.sub(r"[=_\-]{4,}.*[=_\-]{4,}|^[.FEsx\s]+\[\s*\d+%\]", "", l))]
+    tests = [m.group(1) for l in lines for m in [re.match(r"(?:FAILED|FAIL|×|✗|✕)\s+(?:\S+(?:::| > ))?(.+?)(?:\s+-\s.*|\s+\d+\s*ms)?$", l)] if m]
+    if tests:
+        tests = list(dict.fromkeys(tests))
+        return ("failing: " + ", ".join(tests[:3]) + (f" and {len(tests) - 3} more" if len(tests) > 3 else ""))[:limit]
+    errors = [l for l in lines if re.search(r"\b(error|exception|cannot|could not|not found|failed)\b", l, re.IGNORECASE)]
+    return " ".join(" | ".join((errors or lines)[:2]).split())[:limit]
+
+
 def blocked_question(text: str) -> Optional[str]:
     """The question when an agent's answer ends with `BLOCKED: <question>` (the assumptions protocol), else None."""
     lines = [l.strip() for l in (text or "").strip().splitlines() if l.strip()]
     if lines and lines[-1].upper().startswith("BLOCKED:"):
         return lines[-1].split(":", 1)[1].strip() or "(no question given)"
     return None
+
+
+def _filled_text(text: str) -> bool:
+    """An instructions file still holding template placeholders counts as empty."""
+    if "{{TODO" in text:
+        return False
+    return not re.search(r"^\s*-\s*<[^>\n]+>\s*$", text, re.MULTILINE)
 
 
 # =============================================================================== checks
@@ -656,7 +657,6 @@ class Progress:
     openspec: dict = field(default_factory=dict)      # OpenSpec change: {"change", "hash", "initial_done": [ids]}
     # ---- since 0.6
     escalations: list = field(default_factory=list)   # [{"task", "attempt", "model", "effort", "why"}] (escalate_on_retry)
-    goal: dict = field(default_factory=dict)          # {"id", "scope"} when the run is part of a goal (goal.py)
 
     @classmethod
     def load(cls, path: Path) -> "Progress":
@@ -692,14 +692,14 @@ class Loop:
             self.git.local = local_set(self.repo, cfg)
         self.sleep = sleep_fn
         self.now = now_fn or (lambda: dt.datetime.now(dt.timezone.utc))
-        self.change = openspec_mod.find(self.repo, feature) if self.lay.is_change(feature) else None
+        self.change = openspec_mod.find(self.repo, feature)  # None: no such change (the preflight says so)
         self.spec_path = self.lay.requirements(feature)
         self.questions_path = self.lay.open_questions(feature)
         self.decisions_path = self.lay.decisions(feature)
         self.rejections_path = self.lay.rejection_log(feature)
         self.progress_path = self.lay.progress(feature)
         self.report_path = self.lay.report(feature)
-        self.spec_rel = (self.change.rel() + "/") if self.change else self.lay.rel(self.spec_path)
+        self.spec_rel = self.lay.rel(self.lay.spec_root(feature)) + "/"
         self.questions_rel = self.lay.rel(self.questions_path)
         self.decisions_rel = self.lay.rel(self.decisions_path)
         self.kl = knowledge_layer_present(self.repo, cfg)
@@ -712,9 +712,20 @@ class Loop:
         self.t_start = time.monotonic()
         self._denials_base: dict = {}
         self.rules = guard.from_config(cfg)
+        # A stage (stage.py) builds several changes one after another on its own branch: {"id", "branch", "base"}.
+        self.stage: dict = dict(cfg.get("_stage") or {})
 
     # ------------------------------------------------------------------ helpers
     def log(self, msg: str) -> None:
+        if self.stage:  # the stage speaks in plain lines; the engine's own go to a file, finished tasks to the screen
+            f = self.lay.runs / f"stage-{self.stage['id']}.log"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with open(f, "a", encoding="utf-8") as out:
+                out.write(f"[{self.now().astimezone().strftime('%Y-%m-%d %H:%M:%S')}] {self.feature}: {msg}\n")
+            m = re.match(r"(T\d+) done ", msg)
+            if m:
+                print(f"      ✓ {next((t['title'] for t in self.progress.tasks if t['id'] == m.group(1)), m.group(1))}", flush=True)
+            return
         print(f"[{self.now().astimezone().strftime('%H:%M:%S')}] {msg}", flush=True)
 
     # local files (git.local_paths): agents may read them, never change them
@@ -780,11 +791,6 @@ class Loop:
             except Exception:  # noqa: BLE001 — a missing or broken spec is reported by the preflight, not here
                 tier = "low"
         self.runner.harness.tier = tier
-
-    def goal_scope(self) -> Optional[list[str]]:
-        """The paths this change may plan to touch when it runs as part of a goal (`touches` in goal.yaml)."""
-        g = (self.progress.goal if self.progress else None) or self.cfg.get("_goal") or {}
-        return list(g.get("scope") or []) or None
 
     def should_escalate(self, role: str, entry: dict, max_retries: int) -> Optional[str]:
         """Why this attempt runs escalated (None = it doesn't): once per task, on its last attempt or right after the
@@ -857,7 +863,8 @@ class Loop:
                                           f"discarded. Then `semipilot go {self.feature}`.")
 
     def elapsed_min(self) -> float:
-        return (time.monotonic() - self.t_start) / 60 + float(self.progress.budget.get("elapsed_min_before_resume", 0))
+        waited = self.runner.quota_wait_s if self.runner else 0.0  # waiting for a usage limit is not working time
+        return max(0.0, time.monotonic() - self.t_start - waited) / 60 + float(self.progress.budget.get("elapsed_min_before_resume", 0))
 
     def save(self) -> None:
         self.progress.budget["elapsed_min"] = round(self.elapsed_min(), 1)
@@ -888,15 +895,13 @@ class Loop:
         return float(price) if isinstance(price, (int, float)) and price > 0 else None
 
     def spec_text(self) -> str:
-        if self.change:
-            return self.change.requirements_text(self.cfg["preflight"]["criterion_tag_regex"])
-        return self.spec_path.read_text(encoding="utf-8") if self.spec_path.exists() else ""
+        return self.change.requirements_text(self.tag_regex()) if self.change else ""
 
     def tag_regex(self) -> str:
         return self.cfg["preflight"]["criterion_tag_regex"]
 
     def change_items(self) -> Optional[list]:
-        """tasks.md items of an OpenSpec change (None for a v7 feature, or when coverage is not required)."""
+        """tasks.md items of an OpenSpec change (None when coverage is not required)."""
         if not self.change or not (self.cfg.get("openspec") or {}).get("require_tasks_coverage", True):
             return None
         return self.change.task_items()
@@ -928,7 +933,9 @@ class Loop:
 
     def branch_name(self) -> str:
         """The run branch, from `git.branch` in the config: {type}/{feature} by default (conventional-branch
-        style; {type} comes from the spec's frontmatter, feat when absent)."""
+        style; {type} comes from the spec's frontmatter, feat when absent). In a stage: the stage's branch."""
+        if self.stage:
+            return self.stage["branch"]
         g = self.cfg["git"]
         template = g.get("branch") or f"{g.get('branch_prefix', 'semipilot/')}{{feature}}-{{date}}"  # pre-0.2 configs
         fm = parse_frontmatter(self.spec_text())
@@ -1010,43 +1017,8 @@ class Loop:
     def check_spec(self) -> list[dict]:
         if self.change:
             return self.check_change()
-        if not self.spec_path.exists():
-            if openspec_mod.project_has_openspec(self.repo):
-                raise PreflightError(f"no OpenSpec change '{self.feature}' (openspec/changes/{self.feature}/). In your "
-                                     f"agent's chat run `/semipilot <what you want>`; "
-                                     f"`semipilot status` lists the changes.")
-            raise PreflightError(f"{self.spec_rel} not found. Set up OpenSpec (`openspec init`, then `semipilot init`) "
-                                 "and write the change with `/semipilot`; the deprecated flow is "
-                                 "`/semipilot-refine <your idea>`, then `/semipilot-spec-critic`.")
-        text = self.spec_text()
-        fm = parse_frontmatter(text)
-        if str(fm.get("status", "")).lower() != "approved":
-            here = self.git.current_branch()
-            elsewhere = [b for b in self.git.local_branches(30) if b != here
-                         and str(parse_frontmatter(self.git.show_file(b, self.spec_rel) or "").get("status", "")).lower() == "approved"]
-            hint = (f" It IS approved on branch {elsewhere[0]}: check out the branch the feature should be built on and "
-                    f"bring the approved {self.spec_rel} there (e.g. `git checkout {elsewhere[0]} -- {self.spec_rel}`)."
-                    if elsewhere else
-                    " Run `/semipilot-spec-critic` in your agent's chat and reply `approve` (or set `status: approved` "
-                    "in its frontmatter yourself).")
-            raise PreflightError(f"{self.spec_rel} is not approved on branch {here} "
-                                 f"(status: {fm.get('status') or 'missing'}).{hint}")
-        crit, untagged = parse_acceptance_criteria(text, self.cfg["preflight"]["criterion_tag_regex"])
-        if untagged:
-            raise PreflightError("acceptance criteria without a machine-checkable [check: ...] tag:\n  - "
-                                 + "\n  - ".join(untagged) + "\nEvery criterion must name a test, lint, typecheck or build check.")
-        if not crit:
-            raise PreflightError("no acceptance criteria found under an '## Acceptance criteria' heading")
-        try:
-            declared = risk_mod.declared_risk(fm)
-            risk_mod.default_risk(self.cfg)
-        except risk_mod.RiskError as e:
-            raise PreflightError(f"{self.spec_rel}: {e}")
-        if declared is None and (self.cfg.get("autonomy") or {}).get("require_risk"):
-            raise PreflightError(f"{self.spec_rel} names no risk tier. Add `risk: low | medium | high` to its frontmatter "
-                                 "(`/semipilot-spec-critic` checks it against the Impact Analysis); "
-                                 "`autonomy.require_risk` is on in .semipilot/config.yaml.")
-        return crit
+        raise PreflightError(f"no OpenSpec change '{self.feature}' ({self.spec_rel}). Say what you want with "
+                             '`semipilot "what I want"`; `semipilot status` lists the changes.')
 
     def check_change(self) -> list[dict]:
         """Preflight for an OpenSpec change: the semipilot schema, `openspec validate`, a check tag on every scenario,
@@ -1061,9 +1033,9 @@ class Loop:
                 f"{rel} uses the OpenSpec schema '{c.schema() or 'spec-driven'}', not 'semipilot': it is a plain "
                 f"OpenSpec change, so build it with /openspec-apply-change. To build it with semipilot, set "
                 f"`schema: semipilot` in {rel}/.openspec.yaml, tag every scenario with [check: <test>] and approve it "
-                f"with /semipilot {self.feature}.")
+                f"with `semipilot spec approve {self.feature}`.")
         if not (c.dir / "proposal.md").exists():
-            raise PreflightError(f"{rel}/proposal.md not found — write the change with /semipilot {self.feature} first")
+            raise PreflightError(f"{rel}/proposal.md not found — the change has no proposal yet")
         if osc.get("validate", True):
             if not openspec_mod.cli_available(self.cfg):
                 raise PreflightError(f"the OpenSpec CLI (`{openspec_mod.cli(self.cfg)[0]}`) is not installed: "
@@ -1091,10 +1063,10 @@ class Loop:
         if dup:
             raise PreflightError(f"check ref(s) used by more than one scenario: {', '.join(dup)} — give each scenario "
                                  "its own test, so the evidence names one scenario per test")
-        problems = c.approval_problems()
+        problems = [] if self.stage.get("planning") else c.approval_problems()  # the plan is part of what you approve
         if problems:
-            raise PreflightError(f"{rel}: {problems[0]}. In your agent's chat run `/semipilot {self.feature}` "
-                                 f"and reply `approve` (it records the approval with `semipilot spec approve {self.feature}`).")
+            raise PreflightError(f"{rel}: {problems[0]}. Have it reviewed with `semipilot spec critique "
+                                 f"{self.feature}`, then approve it with `semipilot spec approve {self.feature}`.")
         declared, _ = c.risk()
         try:
             risk_mod.declared_risk({"risk": declared or ""})
@@ -1134,7 +1106,7 @@ class Loop:
             where = f" on {branch}"
         if problems:
             raise PreflightError(f"{rel}{where}: {problems[0]}. Approve it again on the run branch "
-                                 f"(`/semipilot {self.feature}` → `approve`), then `semipilot go {self.feature}`.")
+                                 f"(`semipilot spec approve {self.feature}`), then `semipilot go {self.feature}`.")
 
     def check_knowledge_layer(self) -> None:
         if not self.kl:
@@ -1144,26 +1116,35 @@ class Loop:
         if r.returncode != 0:
             raise PreflightError(f"knowledge layer unhealthy (`{cmd}` failed) — fix the cards before a run:\n{(r.stdout + r.stderr)[-1500:]}")
         self.log("knowledge layer healthy")
-        if self.tags():
+        known, new = self.split_tags()
+        vocab = self.repo / "docs" / "cards" / "_vocabulary.md"
+        listed = set(re.findall(r"^- `([a-z0-9-]+)`", vocab.read_text(encoding="utf-8"), re.MULTILINE)) if vocab.exists() else set()
+        unknown = [t for t in new if t not in listed]
+        if unknown:
+            raise PreflightError(f"unknown tag(s) {', '.join(unknown)}: not in docs/cards/_vocabulary.md. Fix the spec domains of "
+                                 f"{self.spec_rel} or its `Tags:` line, or add the tag to the vocabulary")
+        if known:
             self.resolved_knowledge()  # unknown tags fail here, before anything is spent
-            self.log(f"knowledge resolved for tags {', '.join(self.tags())}")
+            self.log(f"knowledge resolved for tags {', '.join(known)}")
+        if new:
+            self.log(f"no card yet for {', '.join(new)}: written with the code")
 
     def resolved_knowledge(self) -> str:
         """The reading list for the requirements' tags, resolved once per run by the orchestrator (deterministic, and
         no agent needs shell access to retrieve knowledge)."""
         if self._resolved is None:
-            cmd = self.kb_resolve_cmd.replace("{tags}", shlex.quote(",".join(self.tags())))
+            cmd = self.kb_resolve_cmd.replace("{tags}", shlex.quote(",".join(self.split_tags()[0])))
             r = subprocess.run(cmd, shell=True, cwd=self.repo, capture_output=True, text=True)
             if r.returncode != 0:
                 where = (f"the spec domains of {self.spec_rel} (name them after vocabulary tags) or a `Tags:` line in "
-                         "its proposal.md" if self.change else f"the tags under Knowledge References in {self.spec_rel}")
+                         "its proposal.md")
                 raise PreflightError(f"knowledge layer: `{cmd}` failed — fix {where}, or the cards:\n"
                                      f"{(r.stdout + r.stderr)[-1500:]}")
             self._resolved = r.stdout.strip()
         return self._resolved
 
     def tags(self) -> list[str]:
-        """Tags from `requirements.md > Knowledge References > Tags:` — the retrieval key for the knowledge layer."""
+        """The change's tags (its spec domains, or `Tags:` in the proposal): the retrieval key for the knowledge layer."""
         m = re.search(r"^\s*[-*]?\s*\**Tags\**\s*:\s*(.+)$", self.spec_text(), re.MULTILINE | re.IGNORECASE)
         if not m:
             return []
@@ -1172,17 +1153,14 @@ class Loop:
         bad = [t for t in tags if not re.fullmatch(r"[a-z0-9-]+", t)]
         if bad:  # tags reach a shell command line: only the vocabulary's own alphabet is accepted
             raise PreflightError(f"invalid knowledge tag(s) {', '.join(repr(b) for b in bad)} "
-                                 + (f"from the spec domains / Tags: line of {self.spec_rel}" if self.change else
-                                    f"under Knowledge References in {self.spec_rel}")
-                                 + ": tags are lowercase letters, digits and hyphens")
+                                 + f"from the spec domains / Tags: line of {self.spec_rel}: tags are lowercase letters, digits and hyphens")
         return tags
 
     def kl_context(self) -> dict:
         """Prompt variables describing where module knowledge comes from. With a knowledge layer the orchestrator
         has already resolved the requirements' tags; the agent gets the exact reading list, not a command to run."""
         _, listed = self.instructions()
-        protected = (f"Never modify `docs/cards/`, {listed}, `AGENTS.md`, `CLAUDE.md` or `.github/instructions/` — the "
-                     "semipilot-scribe skill does that after the human review.")
+        protected = f"Never modify {listed}, `AGENTS.md`, `CLAUDE.md` or `.github/instructions/`."
         rule = ""
         if self.change:
             rel = self.change.rel()
@@ -1202,32 +1180,77 @@ class Loop:
                           + ", ".join(f"`{p}`" for p in self.git.local.user)
                           + ". If the feature cannot be built without changing one of them, answer `BLOCKED: <which file and why>`.")
         if self.kl:
-            tags = self.tags()
-            if tags:
-                where = ("This repository has a knowledge layer. Module knowledge comes from it, not from searching the "
-                         f"codebase. The orchestrator resolved the requirements' tags ({', '.join(tags)}); read ONLY the "
-                         "cards (L1) below and the deep docs (L2) a card points you to, and open code only inside the "
-                         "listed code paths (L3):\n\n```\n" + self.resolved_knowledge() + "\n```\n\n")
-            else:
-                where = ("This repository has a knowledge layer, but the requirements list no tags under Knowledge "
-                         "References: read `docs/cards/_vocabulary.md`, pick the 1–4 matching tags, read the cards "
-                         "that own them (`docs/cards/*.md`, `owns:`) and say which tags you used. ")
+            known, new = self.split_tags()
+            where = ("This repository has a knowledge layer: one card per module in `docs/cards/`. Module knowledge comes "
+                     "from it, not from searching the codebase. ")
+            if known:
+                where += (f"The orchestrator resolved the requirements' tags ({', '.join(known)}); read ONLY the "
+                          "cards (L1) below and the deep docs (L2) a card points you to, and open code only inside the "
+                          "listed code paths (L3):\n\n```\n" + self.resolved_knowledge() + "\n```\n\n")
+            if new:
+                where += (f"No card owns {', '.join(f'`{t}`' for t in new)} yet: this change builds that module, and its "
+                          "card is written with the code. ")
             return {"knowledge": where + "Honor every card's `invariants:` and `public_contracts:`. " + protected,
-                    "openspec_rule": rule,
+                    "openspec_rule": rule, "card_rule": self.card_rule(new),
                     "knowledge_updates_rule": (
-                        "Also output `knowledge_updates`: one line per card owning a changed file (`docs/cards/<card>.md: "
-                        "<delta or 'no change'>`), plus `.github/instructions/<area>.instructions.md`, `docs/decisions.md` "
-                        "(ADR title or 'no change'), `docs/dependencies.md`, and the `docs/CHANGELOG.md` line. "
-                        "The semipilot-scribe skill executes this list after the human review; the loop never touches "
-                        "those files.")}
+                        "Also output `knowledge_updates`: one line per card the change creates or makes stale "
+                        "(`docs/cards/<card>.md: <delta>`). The implementer updates the cards in the task that changes the "
+                        "module; do not list cards in `expected_files`.")}
         return {"knowledge": (
             f"Follow the repository's instructions: {listed}, and any `.github/instructions/*.instructions.md` whose "
             "`applyTo` matches the files involved. " + protected),
-            "openspec_rule": rule,
+            "openspec_rule": rule, "card_rule": "- Never create files under `docs/cards/`.",
             "knowledge_updates_rule": "`knowledge_updates` may be omitted (no knowledge layer in this repository)."}
 
+    # ------------------------------------------------------------------ the knowledge layer inside the loop
+    def split_tags(self) -> tuple[list[str], list[str]]:
+        """The change's tags: (owned by a card, not owned yet — a module this change builds)."""
+        owned = set()
+        for f in sorted((self.repo / "docs" / "cards").glob("*.md")):
+            if f.name.startswith("_"):
+                continue
+            m = re.search(r"^owns:\s*(.*?)(?=^\w+:|^---)", f.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+            owned |= set(re.findall(r"[a-z0-9][a-z0-9-]*", m.group(1))) if m else set()
+        tags = self.tags()
+        return [t for t in tags if t in owned], [t for t in tags if t not in owned]
+
+    def card_rule(self, new: list[str]) -> str:
+        """What the implementer does with cards. The text is its work; the scripts check it (`check_cards`)."""
+        system = re.sub(r"[^a-z0-9]+", "-", self.repo.name.lower()).strip("-") or "app"
+        L = ["- Knowledge cards: when this task changes what a card in `docs/cards/` says (its `code:` paths, "
+             "`depends_on:`, `public_contracts:`, `invariants:` or its summary), update that card in this task: the "
+             "stale lines only, at most 80 lines per card. A change the card does not mention needs no card edit.",
+             "- Never edit `docs/cards/_vocabulary.md` or `docs/cards/manifest.json`."]
+        if new:
+            L.append(f"- No card owns the tag(s) {', '.join(new)} yet. The task that creates the module also writes its card "
+                     f"`docs/cards/<tag>.md`: frontmatter `id: {system}.<tag>`, `owns: [<tag>]`, `depends_on: [<ids of cards it "
+                     "imports from>]`, `public_contracts:`, `code:` (existing paths, folders end in /), `docs: []`, "
+                     "`invariants:`, then 3-8 sentences. `docs/cards/_templates/card.template.md` is the template.")
+        return "\n".join(L)
+
+    def is_card(self, path: str) -> bool:
+        return self.kl and path.startswith("docs/cards/") and not path.startswith(("docs/cards/_vocabulary", "docs/cards/_templates/"))
+
+    def check_cards(self, last: bool) -> Optional[str]:
+        """The scripts' part of the knowledge layer, after every attempt: validate the cards, require a card for every
+        tag of the change by its last task, regenerate the manifest. Returns what is wrong, or None. No agent call."""
+        if not self.kl:
+            return None
+        r = subprocess.run(self.kb_validate_cmd, shell=True, cwd=self.repo, capture_output=True, text=True)
+        if r.returncode != 0:
+            return f"### knowledge cards\n`{self.kb_validate_cmd}` failed. Fix the cards you wrote:\n{(r.stdout + r.stderr)[-2000:]}"
+        missing = self.split_tags()[1] if last else []
+        if missing:
+            return (f"### knowledge cards\nNo card owns {', '.join(missing)}. This is the change's last task: write "
+                    f"docs/cards/<tag>.md for the module it built.\n{self.card_rule(missing)}")
+        if self.kb_validate_cmd.rstrip().endswith("validate"):
+            index = self.kb_validate_cmd.rstrip()[: -len("validate")] + "index"
+            subprocess.run(index, shell=True, cwd=self.repo, capture_output=True, text=True)
+        return None
+
+
     def render_implementation_plan(self) -> None:
-        """implementation-plan.md: the plan in the manual pipeline's vocabulary, for the human and for semipilot-scribe."""
+        """implementation-plan.md: the plan for people."""
         if not self.plan:
             return
         L = [f"# Implementation Plan — {self.feature}", "",
@@ -1254,9 +1277,8 @@ class Loop:
             if t.get("interfaces"):
                 L += ["- Interfaces:"] + [f"  - `{i}`" for i in t["interfaces"]]
             L += [""]
-        L += ["## Knowledge Updates Required", "",
-              "What the semipilot-scribe skill must update after the human review (the loop never touches these files):", ""]
-        L += [f"- {k}" for k in self.plan.get("knowledge_updates") or []] or ["- (planner listed none" + (" — check the cards owning the changed files)" if self.kl else ")")]
+        L += ["## Knowledge updates", "", "Cards this change creates or updates, in the task that changes the module:", ""]
+        L += [f"- {k}" for k in self.plan.get("knowledge_updates") or []] or ["- (planner listed none" + ")"]
         L += [""]
         self.lay.implementation_plan(self.feature).write_text("\n".join(L), encoding="utf-8")
 
@@ -1297,6 +1319,10 @@ class Loop:
         self.commit_feature_files("spec and answers")
         if self.git.is_dirty():
             raise PreflightError("working tree is dirty; commit or stash before a run")
+        if self.stage:
+            if self.git.current_branch() != self.stage["branch"]:
+                raise PreflightError(f"the stage builds on {self.stage['branch']}, but {self.git.current_branch()} is checked out")
+            return
         if self.git.branch_exists(self.branch_name()):
             raise PreflightError(f"branch {self.branch_name()} already exists; delete it, or pass --branch <name> "
                                  f"(the pattern is `git.branch` in .semipilot/config.yaml)")
@@ -1350,16 +1376,12 @@ class Loop:
         semipilot branch."""
         self.ensure_gitignore()
         self.check_config()
-        self.check_no_earlier_run()
+        if not self.stage:
+            self.check_no_earlier_run()
         crit = self.check_spec()
         self.check_knowledge_layer()
         self.check_tree(stack=stack)
-        if self.change:
-            self.log(f"{self.feature}: OpenSpec change, {len(crit)} tagged scenario(s), approval valid, tree clean")
-        else:
-            self.log(f"{self.feature}: {len(crit)} tagged acceptance criteria, requirements approved, tree clean")
-            self.log("note: requirements.md features are deprecated since 0.5 and go in 0.6 — "
-                     f"`semipilot migrate {self.feature}` turns this one into an OpenSpec change")
+        self.log(f"{self.feature}: OpenSpec change, {len(crit)} tagged scenario(s), approval valid, tree clean")
 
         # temporary progress for the preflight logs
         pre_id = f"preflight-{self.feature}-{self.now().strftime('%Y%m%d-%H%M%S')}"
@@ -1389,25 +1411,7 @@ class Loop:
             raise PreflightError("working tree is dirty; commit or stash before a run")
 
         # the real run
-        base_branch = (self.cfg.get("_goal") or {}).get("base") or self.git.current_branch()
-        branch = self.branch_name()
-        self.git.create_branch(branch)
-        run_id = f"{self.feature}-{self.now().strftime('%Y%m%d-%H%M%S')}"
-        self.progress = Progress(run_id=run_id, feature=self.feature, branch=branch,
-                                 started_at=self.now().isoformat(), base_commit=self.git.head(),
-                                 base_branch=base_branch)
-        if self.cfg.get("_goal"):
-            self.progress.goal = dict(self.cfg["_goal"])
-        if self.change:
-            self.progress.openspec = {"change": self.change.rel(), "hash": self.change.content_hash(),
-                                      "initial_done": [it.id for it in self.change.task_items() if it.done]}
-        self.decisions_path.parent.mkdir(parents=True, exist_ok=True)
-        self.decisions_path.write_text(f"# Decisions — {self.feature} ({run_id})\n\n"
-                                       "Assumptions the loop made where the spec was silent. Read before the diff.\n\n",
-                                       encoding="utf-8")
-        self.make_runner()
-        self.save()
-        self.log(f"run {run_id} on branch {branch} (from {base_branch})")
+        self.begin_run()
         try:
             self.stage_plan(crit)
             self.gate_plan()
@@ -1420,6 +1424,60 @@ class Loop:
         finally:
             self.finish()
         return self.progress.stop_reason
+
+    def begin_run(self) -> None:
+        """The run's branch (a new one; in a stage the stage's), checkpoint, decisions file and runner."""
+        base_branch = self.stage.get("base") or self.git.current_branch()
+        branch = self.branch_name()
+        if not self.stage:
+            self.git.create_branch(branch)
+        run_id = f"{self.feature}-{self.now().strftime('%Y%m%d-%H%M%S')}"
+        self.progress = Progress(run_id=run_id, feature=self.feature, branch=branch,
+                                 started_at=self.now().isoformat(), base_commit=self.git.head(),
+                                 base_branch=base_branch)
+        if self.change:
+            self.progress.openspec = {"change": self.change.rel(), "hash": self.change.content_hash(),
+                                      "initial_done": [it.id for it in self.change.task_items() if it.done]}
+        self.decisions_path.parent.mkdir(parents=True, exist_ok=True)
+        self.decisions_path.write_text(f"# Decisions — {self.feature} ({run_id})\n\n"
+                                       "Assumptions the loop made where the spec was silent. Read before the diff.\n\n",
+                                       encoding="utf-8")
+        self.make_runner()
+        self.save()
+        self.log(f"run {run_id} on branch {branch} (from {base_branch})")
+
+    def plan_only(self, feedback: str = "") -> str:
+        """Plan a stage's risky change before its approval, so the plan is part of what the person says yes to.
+        Returns `plan_approval` (the plan is there) or the stop reason that prevented it."""
+        self.ensure_gitignore()
+        self.check_config()
+        crit = self.check_spec()
+        self.check_knowledge_layer()
+        self.check_tree()
+        self.begin_run()
+        self.check_agent()
+        self.progress.plan_feedback = feedback.strip()
+        try:
+            self.stage_plan(crit)
+            self.progress.stop_reason = "plan_approval"
+            self.progress.stop_detail = "part of the stage's approval"
+        except HaltRun as h:
+            self.on_halt(h)
+        finally:
+            self.finish()
+        return self.progress.stop_reason
+
+    def accept_plan(self) -> None:
+        """The stage was approved: so is this plan. The build starts from the commit that recorded the approval."""
+        self._load_for_gate(("plan_approval",))
+        if not self.plan:
+            raise PreflightError("the plan is missing (plan.json)")
+        self.progress.plan_approval = {"at": self.now().isoformat(), "plan_sha": self.plan_sha()}
+        if self.change:
+            self.progress.openspec["hash"] = self.change.content_hash()
+        self.progress.base_commit = self.git.head()
+        self.progress.save(self.progress_path)
+        self.commit_state("plan approved")
 
     def end_reason(self) -> str:
         """`completed` only when every task is done; tasks left blocked make it `completed_with_blocked`."""
@@ -1579,8 +1637,7 @@ class Loop:
                 raise HaltRun("blocked", f"the planner needs an answer: {q}")
             plan = Runner.extract_json(res.text)
             errors = (validate_plan(plan, self.cfg, crit, self.git.local, items=self.change_items(),
-                                    forbidden=[openspec_mod.OPENSPEC_DIR + "/"] if self.change else None,
-                                    scope=self.goal_scope())
+                                    forbidden=[openspec_mod.OPENSPEC_DIR + "/"])
                       if plan else ["no JSON object found in planner output"])
             if not errors:
                 return plan
@@ -1950,8 +2007,11 @@ class Loop:
             ok, errors, results = run_checks(self.cfg, self.repo, task_tests=self.task_tests(task))
             self.progress.check_results = results
             if ok:
-                self.commit_task(task, entry, base)
-                return
+                cards = self.check_cards(last=not any(t["status"] in ("pending", "blocked") for t in self.progress.tasks))
+                if not cards:
+                    self.commit_task(task, entry, base)
+                    return
+                ok, errors = False, cards
             if viol == [] and is_contract_error(errors, self.cfg) and entry["contract_fixes"] < self.cfg["budget"]["max_contract_fixes_per_task"]:
                 entry["contract_fixes"] += 1
                 if self.fix_test_contract(task, errors):
@@ -2021,6 +2081,7 @@ class Loop:
             if spec:
                 return False, (f"changed the OpenSpec change or specs ({', '.join(spec)}) — those are the approved "
                                "requirements, never code"), spec
+        changed = [f for f in changed if not self.is_card(f)]
         expected = set(task["expected_files"])
         others = {f for t in self.plan["tasks"] if t["id"] != task["id"] for f in t["expected_files"]} - expected
         extra = [f for f in changed if f not in expected]
@@ -2073,10 +2134,7 @@ class Loop:
 
     @staticmethod
     def summarize(errors: Optional[str]) -> str:
-        if not errors:
-            return "no attempts made"
-        lines = [l for l in errors.splitlines() if l.strip() and not l.startswith("###")]
-        return " | ".join(lines[:3])[:400]
+        return telling(errors) or "no attempts made"
 
     # ------------------------------------------------------------------ rollback
     def rollback(self, task_id: str) -> None:
@@ -2183,17 +2241,16 @@ class Loop:
         L += ["", "## 9. Warnings"] + ([f"- {w}" for w in warn] or ["_None._"])
         L += ["", "## 10. Next steps", "",
               f"- Wrong assumption? `semipilot rollback {p.feature} T<n>` then fix the spec and `semipilot go {p.feature}`"
-              + (f" (an edit to the change needs a new approval: `/semipilot {p.feature}`)" if self.change else ""),
+              f" (an edit to the change needs a new approval: `semipilot spec approve {p.feature}`)",
               f"- Blocked or interrupted? answer in the spec / decisions, then `semipilot go {p.feature}`",
-              "- Happy? review the diff" + (", run the semipilot-scribe skill with implementation-plan.md (cards, ADRs, changelog)" if self.kl else "")
-              + f", then `semipilot go {p.feature}` pushes the branch and opens a draft merge request (or open it "
+              f"- Happy? review the diff, then `semipilot go {p.feature}` pushes the branch and opens a draft merge request (or open it "
                 "yourself; the loop never pushes on its own). Draft below.", ""]
         if p.mr.get("url"):
             L[-2:-2] = [f"- Merge request: {p.mr['url']}"]
         L += ["## 11. PR description draft", "", f"### {p.feature}", ""]
         if self.plan:
             L += [f"- {t['title']}" for t in self.plan["tasks"] if self.progress.task(t["id"])["status"] == "done"]
-        L += ["", f"{'OpenSpec change' if self.change else 'Requirements'}: `{self.spec_rel}` · Plan: `{self.lay.rel(self.lay.implementation_plan(self.feature))}` · Decisions: `{self.decisions_rel}`", "",
+        L += ["", f"OpenSpec change: `{self.spec_rel}` · Plan: `{self.lay.rel(self.lay.implementation_plan(self.feature))}` · Decisions: `{self.decisions_rel}`", "",
               f"Per-call logs: `{self.lay.rel(self.lay.runs)}/{p.run_id}/`", ""]
         out.write_text("\n".join(L), encoding="utf-8")
         return out

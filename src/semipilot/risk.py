@@ -1,16 +1,12 @@
-"""How much of a run a feature may do without a human: its risk tier.
+"""How much a change may do without a person: its risk tier.
 
-One switch per feature instead of one for everything. The tier comes from `risk:` in the requirements' frontmatter
-(written by semipilot-refine, checked at Gate 1) and can only be raised, never lowered, by the paths the accepted
-plan touches (`autonomy.escalate`): a "low" feature that turns out to edit the auth module is not low.
+The tier comes from `## Risk` in the proposal (checked by the critic) and can only be raised, never lowered, by the
+paths the accepted plan touches (`autonomy.escalate`): a "low" change that turns out to edit the auth module is not low.
 
-    low      the checks are the gate: plan, tests, implementation and report run unattended (the v0.2 behaviour)
-    medium   + the run stops once after the critics accept the plan; a human reads implementation-plan.md and
-               runs `semipilot approve` (or `semipilot replan -m "<what to change>"`)
-    high     + the run stops after every task; a human reads that commit and runs `semipilot resume`
-               (or `semipilot rollback`)
-
-What each tier adds is configuration (`autonomy.tiers`), so a team can, for instance, review every task at medium.
+    low      the checks are the gate: plan, tests, implementation and report run unattended
+    medium   + a person approves the plan (in a stage: together with everything else, before anything is built)
+    high     the same, and the request marks its commits "read every one"; `autonomy.tiers.high.task_review: true`
+             also stops a hand-driven run after every task
 """
 from __future__ import annotations
 
@@ -22,7 +18,7 @@ GATES = ("plan_approval", "task_review")
 DEFAULT_GATES = {
     "low": {"plan_approval": False, "task_review": False},
     "medium": {"plan_approval": True, "task_review": False},
-    "high": {"plan_approval": True, "task_review": True},
+    "high": {"plan_approval": True, "task_review": False},
 }
 
 

@@ -16,7 +16,8 @@ Rules:
 - Do not run the full check suite or decide completion; the orchestrator runs the checks. Running the specific
   tests for this task while you work is fine.
 - Do not commit, push, create branches, reset, or clean. The orchestrator owns git.
-- Never modify `.github/copilot-instructions.md`, `AGENTS.md`, `.github/instructions/` or `docs/cards/`.
+- Never modify `.github/copilot-instructions.md`, `AGENTS.md` or `.github/instructions/`.
+{card_rule}
 - Stop when this task is implemented.
 
 Previous attempt's check errors (your changes from that attempt are still in the working tree — FIX them, don't start over):

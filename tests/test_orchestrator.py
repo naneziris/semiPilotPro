@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from semipilot import orchestrator as orch
-from conftest import task_of, ADD_BAD, ADD_OK, MUL_OK, PLAN, QUESTIONS, SPEC, TEST_FILE_GOOD, TEST_FILE_MUL, step, write
+from conftest import task_of, write_change, ADD_BAD, ADD_OK, MUL_OK, PLAN, QUESTIONS, TEST_FILE_GOOD, TEST_FILE_MUL, step, write
 
 
 # ---------------------------------------------------------------- happy path
@@ -28,12 +28,12 @@ def test_happy_path_two_tasks(h):
     rep = h.report()
     assert "Stop reason: **completed**" in rep and "T2" in rep and "PR description draft" in rep
     plan_md = (h.feat / "implementation-plan.md").read_text()
-    assert "### T1 — add function" in plan_md and "Knowledge Updates Required" in plan_md
+    assert "### T1 — add function" in plan_md and "Knowledge updates" in plan_md
     assert "semipilot-scribe" not in rep  # no knowledge layer → no scribe step
     impl_prompts = [c["prompt"] for c in h.calls() if "Implement **only task" in c["prompt"]]
     assert len(impl_prompts) == 2
     assert all("plan.json" not in pr for pr in impl_prompts)
-    assert ".semipilot/features/calc/requirements.md" in impl_prompts[0]
+    assert "openspec/changes/calc/" in impl_prompts[0]
 
 
 def test_every_call_is_a_fresh_process_without_session_flags(h):
@@ -278,7 +278,7 @@ def test_plan_validation_rules(h):
     errs = orch.validate_plan(bad, h.cfg, crit)
     assert any("expected_files > max" in e for e in errs)
     assert any("test_mul' is not covered" in e for e in errs)
-    assert any("does not match any tagged criterion" in e for e in errs)
+    assert any("does not match any [check: ...] tag" in e for e in errs)
     big = json.loads(json.dumps(PLAN))
     big["tasks"][0]["size"] = "L"
     jsonschema = pytest.importorskip("jsonschema")
@@ -318,16 +318,17 @@ def test_invalid_plan_json_reprompts_then_halts(h):
 
 # ---------------------------------------------------------------- spec gate
 def test_untagged_criterion_fails_preflight(h):
-    (h.feat / "requirements.md").write_text("---\nstatus: approved\n---\n# F\n\n## Acceptance criteria\n- add works [check: test_add]\n- looks nice\n")
+    spec = h.change_dir / "specs" / "calc" / "spec.md"
+    spec.write_text(spec.read_text().replace(" [check: test_mul]", ""))
     h.git("commit", "-qam", "spec")
     h.scenario()
     with pytest.raises(orch.PreflightError) as e:
         h.run()
-    assert "looks nice" in str(e.value)
+    assert "Product of two numbers" in str(e.value)
 
 
 def test_unapproved_spec_refused(h):
-    (h.feat / "requirements.md").write_text((h.feat / "requirements.md").read_text().replace("status: approved", "status: draft"))
+    (h.feat / "approval.json").unlink()
     h.git("commit", "-qam", "spec")
     h.scenario()
     with pytest.raises(orch.PreflightError) as e:
@@ -336,13 +337,13 @@ def test_unapproved_spec_refused(h):
     assert not h.calls()  # no agent call before the cheap checks pass
 
 
-def test_missing_spec_points_to_the_skills(h):
-    (h.feat / "requirements.md").unlink()
+def test_a_missing_change_says_how_to_start(h):
+    shutil.rmtree(h.change_dir)
     h.git("commit", "-qam", "rm")
     h.scenario()
     with pytest.raises(orch.PreflightError) as e:
         h.run()
-    assert "/semipilot-refine" in str(e.value) and "/semipilot-spec-critic" in str(e.value)
+    assert "no OpenSpec change 'calc'" in str(e.value) and 'semipilot "what I want"' in str(e.value)
 
 
 # ---------------------------------------------------------------- rollback
@@ -381,9 +382,7 @@ def install_kl(h, healthy=True, tags="calc, math"):
     (h.repo / "docs/cards/math.md").write_text(CARD.format(slug="math", tag="math", code="NOTES.md", body="Maths notes."))
     (h.repo / "scripts/kb").mkdir(parents=True)
     shutil.copy(KB_PY, h.repo / "scripts/kb/kb.py")
-    (h.feat / "requirements.md").write_text((h.feat / "requirements.md").read_text() + f"\n## Knowledge References\n- Tags: {tags}\n")
-    h.git("add", "-A")
-    h.git("commit", "-qm", "kl")
+    h.set_spec(tags=tags)
 
 
 def test_knowledge_layer_is_validated_and_resolved_for_every_agent(h):
@@ -400,7 +399,6 @@ def test_knowledge_layer_is_validated_and_resolved_for_every_agent(h):
         assert "## Read these cards (L1)" in c["prompt"] and "docs/cards/calc.md" in c["prompt"], c["prompt"][:300]
         assert "kb.py resolve" not in c["prompt"]
     assert "add mul to public_contracts" in (h.feat / "implementation-plan.md").read_text()
-    assert "semipilot-scribe" in h.report()
 
 
 def test_unknown_tag_fails_preflight_before_any_agent_call(h):
@@ -408,7 +406,7 @@ def test_unknown_tag_fails_preflight_before_any_agent_call(h):
     h.scenario()
     with pytest.raises(orch.PreflightError) as e:
         h.run()
-    assert "unknown tag" in str(e.value) and "Knowledge References" in str(e.value)
+    assert "unknown tag" in str(e.value) and "Tags:" in str(e.value)
     assert not h.calls()
 
 
@@ -435,32 +433,15 @@ def test_legacy_node_knowledge_layer_still_works(h):
     (h.repo / "docs/cards").mkdir(parents=True)
     (h.repo / "docs/cards/_vocabulary.md").write_text("- `calc`\n")
     (h.repo / "scripts/kb").mkdir(parents=True)
+    (h.repo / "docs/cards/calc.md").write_text(CARD.format(slug="calc", tag="calc", code="NOTES.md", body="Arithmetic."))
     (h.repo / "scripts/kb/kb-validate.mjs").write_text("process.exit(0)")
     (h.repo / "scripts/kb/kb-resolve.mjs").write_text("console.log('## Read these cards (L1)\\ndocs/cards/calc.md')")
-    (h.feat / "requirements.md").write_text((h.feat / "requirements.md").read_text() + "\n## Knowledge References\n- Tags: calc\n")
-    h.git("add", "-A")
-    h.git("commit", "-qm", "kl")
+    h.set_spec(tags="calc")
     h.scenario()
     o, reason = h.run()
     assert reason == "completed" and o.kb_validate_cmd.startswith("node ")
     impl = [c["prompt"] for c in h.calls() if "Implement **only task" in c["prompt"]]
     assert impl and all("docs/cards/calc.md" in p for p in impl)
-
-
-# ---------------------------------------------------------------- legacy single-feature layout
-def test_legacy_github_requirements_layout_is_used_as_is(h):
-    import shutil
-    legacy = h.repo / ".github/requirements"
-    legacy.mkdir(parents=True)
-    (legacy / "requirements.md").write_text((h.feat / "requirements.md").read_text())
-    shutil.rmtree(h.feat)
-    h.git("add", "-A")
-    h.git("commit", "-qm", "legacy")
-    h.scenario()
-    o, reason = h.run()
-    assert reason == "completed"
-    assert (legacy / "report.md").exists() and (legacy / "implementation-progress.json").exists()
-    assert not h.feat.exists()
 
 
 # ------------------------------------------------------------------ project in a subfolder of the repo
@@ -523,9 +504,8 @@ def test_run_refuses_to_start_from_another_semipilot_branch_unless_stack(h):
     assert reason == "completed"
     first = o.progress.branch
     # second feature, standing on the first feature's branch
-    feat2 = h.repo / ".semipilot" / "features" / "calc2"
-    feat2.mkdir()
-    (feat2 / "requirements.md").write_text(SPEC.replace("feature: calc", "feature: calc2").replace("Requirement: calc", "Requirement: calc2"))
+    write_change(h.repo / "openspec" / "changes" / "calc2")
+    orch.openspec_mod.find(h.repo, "calc2").write_approval("T", "low")
     h.git("add", "-A"); h.git("commit", "-q", "-m", "spec calc2")
     o2 = orch.Loop(h.repo, h.cfg, "calc2", sleep_fn=h.sleeps.append)
     with pytest.raises(orch.PreflightError, match="branch of an earlier semipilot run"):
@@ -539,7 +519,7 @@ def test_run_refuses_to_start_from_another_semipilot_branch_unless_stack(h):
 def test_branch_name_follows_config_and_spec_type(h):
     o = h.loop()
     assert o.branch_name() == "feat/calc"
-    (h.feat / "requirements.md").write_text(SPEC.replace("status: approved", "status: approved\ntype: fix"))
+    h.set_spec(type="fix")
     assert o.branch_name() == "fix/calc"
     cfg = json.loads(json.dumps(h.cfg))
     cfg["git"]["branch"] = "feature/{feature}-{date}"
@@ -553,7 +533,7 @@ def test_commit_messages_follow_config_and_spec_type(h):
     o = h.loop()
     assert o.commit_message("Add function (T1)") == "feat(calc): add function (T1)"
     assert o.commit_message("acceptance tests", kind="test") == "test(calc): acceptance tests"
-    (h.feat / "requirements.md").write_text(SPEC.replace("status: approved", "status: approved\ntype: fix"))
+    h.set_spec(type="fix")
     assert o.commit_message("handle zero (T1)") == "fix(calc): handle zero (T1)"
     legacy = json.loads(json.dumps(h.cfg)); del legacy["git"]["commit"]; legacy["git"]["commit_prefix"] = "[bot]"
     assert h.loop(legacy).commit_message("Add function (T1)") == "[bot] add function (T1)"
@@ -621,14 +601,6 @@ def test_role_override_from_project_folder(h):
 
 
 # ---------------------------------------------------------------- review fixes (0.2.0)
-def test_frontmatter_comments_do_not_break_approval_or_branch(h):
-    (h.feat / "requirements.md").write_text(SPEC.replace("status: approved", "type: fix   # conventional type\nstatus: approved   # set by the spec critic"))
-    h.git("commit", "-qam", "commented frontmatter")
-    h.scenario()
-    o, reason = h.run()
-    assert reason == "completed" and h.progress()["branch"] == "fix/calc"
-
-
 def test_blocked_planner_halts_with_the_question(h):
     h.scenario(planner=[step(stdout="I read everything.\nBLOCKED: should totals include tax?")])
     o, reason = h.run()
@@ -667,9 +639,11 @@ def test_transient_error_after_a_branch_switch_never_resets_the_other_branch(h):
 @pytest.mark.parametrize("line,ok", [("- Tags: calc;touch${IFS}pwned", False), ("- **Tags:** calc, math", True)])
 def test_knowledge_tags_are_validated_before_reaching_a_shell(h, line, ok):
     install_kl(h)
-    text = (h.feat / "requirements.md").read_text().replace("- Tags: calc, math", line)
-    (h.feat / "requirements.md").write_text(text)
-    h.git("commit", "-qam", "tags")
+    p = h.change_dir / "proposal.md"
+    p.write_text(p.read_text().replace("Tags: calc, math", line))
+    h.approve()
+    h.git("add", "-A")
+    h.git("commit", "-qm", "tags")
     h.scenario()
     if ok:
         o, reason = h.run()

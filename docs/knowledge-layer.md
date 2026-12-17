@@ -1,6 +1,6 @@
 # The knowledge layer
 
-An optional, deterministic map of your codebase that agents read instead of searching: one **card** per module, a
+A deterministic map of your codebase that agents read instead of searching: one **card** per module, a
 **closed vocabulary** of tags, and `scripts/kb/kb.py`, which turns tags into an exact reading list and keeps the map
 honest. Same tags in, same files out — for every agent, every run, every reviewer.
 
@@ -12,7 +12,7 @@ honest. Same tags in, same files out — for every agent, every run, every revie
 3. **Generated files are validated, not committed** — except one small reviewable index (`manifest.json`).
 4. **Staleness is the #1 failure mode.** Stale metadata loads the wrong files with full confidence. Freshness is
    enforced by a hook and CI, not hoped for.
-5. **Humans own the vocabulary and approve every card.** Agents draft; people decide what is true.
+5. **Humans own the vocabulary.** A new tag appears in the proposal you approve; a card in the request you review.
 
 ## The pieces
 
@@ -80,32 +80,30 @@ through `package.json` `exports` are not followed.
 
 ## Install
 
+`semipilot init` installs it: `kb.py`, its config, the commit hook, the CI workflow, the templates, and the knowledge router in
+`AGENTS.md`. It never overwrites knowledge content. Once per clone, every teammate:
+
 ```bash
-semipilot kb init --system shop           # card ids become shop.<module>
-git config core.hooksPath .githooks       # once per clone, every teammate — the exact path kb init prints
+git config core.hooksPath .githooks       # the exact path `init` prints
 ```
 
-`kb init` copies `kb.py`, its config, the hook, the CI workflow and the templates (vocabulary, card and area
-templates, `docs/README.md`, ADRs, dependencies, changelog), and appends the knowledge router to `AGENTS.md`. It never
-overwrites knowledge content. In a monorepo subfolder, the CI workflow goes to the repository root as
-`knowledge-layer-<project-path>.yml` with `working-directory` set to the project (one workflow per project), and the
-hook path is printed for you. If `core.hooksPath` already points at another hook manager (husky, pre-commit), `kb init`
-says so instead of telling you to replace it — call `.githooks/pre-commit` from your existing hook.
+To install it later, or with another prefix for the card ids: `semipilot kb init --system shop`. Not wanted:
+`semipilot init --no-knowledge`, or `knowledge_layer: {mode: off}`. In a monorepo subfolder the CI workflow goes to the repository
+root, one per project. If `core.hooksPath` already points at another hook manager (husky, pre-commit), call `.githooks/pre-commit`
+from your existing hook.
 
-The loop's own commits skip hooks (`--no-verify`), so a task that renames a card-owned file cannot crash a run; the
-scribe updates the card afterwards and your next commit, and CI, check it.
+**A new project** needs nothing else: every change writes the cards of the modules it builds.
 
-Then fill it: `/semipilot-knowledge bootstrap` in your agent's chat. Inventory → vocabulary (gate) → instructions
-(gate) → card list (gate) → cards in batches of ~5 (gate each) → `drift` to green → handover. Budget ½–2 days of
-review. The kill criterion comes first: if nobody will maintain the cards, stop after the instructions file.
+**An existing codebase** can be mapped once: `/semipilot-knowledge bootstrap` in your agent's chat. Inventory → vocabulary (gate) →
+instructions (gate) → card list (gate) → cards in batches of ~5 (gate each) → `drift` to green. Budget ½–2 days of review. Without
+it, the cards grow with the changes.
 
 ## Day to day
 
 | When | Do | Cost |
 |---|---|---|
 | Starting a change | `/semipilot-knowledge impact <change>` — tags → resolve → impact brief | small |
-| Building with semiPilot | nothing — a change's tags are the OpenSpec spec domains it touches (or its proposal's `Tags:` line); the loop resolves them for every agent | — |
-| After a semiPilot feature | `/semipilot-scribe <feature>` — applies the plan's *Knowledge Updates Required* | small |
+| Building with semiPilot | nothing: the task that changes a module updates its card | no extra agent call |
 | After any other change | `/semipilot-knowledge sync` | small |
 | A new module | `/semipilot-knowledge new-card <module>` | small |
 | After pulling teammates' work | `kb catchup`, fix flagged cards, `kb catchup --mark` | zero to detect |
@@ -115,17 +113,16 @@ review. The kill criterion comes first: if nobody will maintain the cards, stop 
 Retrieval, validation, freshness and enforcement are scripts and cost nothing; tokens are spent once to build the
 knowledge and a little per change to keep it true.
 
-## With the loop
+## In a build
 
-When `docs/cards/_vocabulary.md` and `scripts/kb/kb.py` exist (`knowledge_layer.mode: auto`):
-
-- preflight runs `kb validate` and resolves the requirements' tags — an unhealthy layer or an unknown tag stops the
-  run before anything is spent;
-- every agent call carries the resolved reading list, and the instruction to honor card invariants and contracts;
-- the planner emits `knowledge_updates`, rendered as *Knowledge Updates Required* in `implementation-plan.md`;
-- the loop never writes to cards, instructions, ADRs or the changelog.
-
-Force it with `knowledge_layer: {mode: on | off}`.
+- A change's tags are the OpenSpec spec domains it touches (or its proposal's `Tags:` line). Before every agent call they are
+  resolved to the exact cards, docs and code paths to read.
+- **A new area** of the product gets a tag in the vocabulary. It is in the proposal you approve (*New knowledge areas*).
+- **The implementer updates the card** of the module it changes, in the same task and commit, and writes the card of a module it
+  creates. That is part of the work it does anyway, not another call.
+- **A script checks it** after every attempt: the cards are valid, and by a change's last task every tag has one. If not, the
+  attempt failed and the agent gets the errors. The manifest is regenerated by the script.
+- Agents never touch the vocabulary or the manifest. ADRs, the dependency policy and the instructions file stay yours.
 
 ## Coming from the Node scripts
 

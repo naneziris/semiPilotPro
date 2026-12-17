@@ -1,31 +1,28 @@
-"""semipilot command line — an add-on to OpenSpec: OpenSpec decides what "done" means, semiPilot proves it was reached.
+"""semipilot command line — say what you want, approve it once, come back to a request to review.
 
-    semipilot go [goal|change]     do the next step: build, resume, ask for your approval, open the request, archive.
-                                   The one command to remember; the ones below are its single steps
-    semipilot goal <cmd> <goal>    list | check | approve | run | status | clean — several changes side by side
-    semipilot init                 make this project ready: config, skills, the `semipilot` OpenSpec schema, AGENTS.md
-    semipilot doctor               check the harness CLI, OpenSpec, git, config, skills, instructions and checks
-    semipilot spec approve <id>    record the human's approval of a change (hash-pinned; run by /semipilot-spec-critic)
-    semipilot preflight <id>       checks + the planner's questions, without starting the run
-    semipilot run <id>             PilotInLoop: build an approved OpenSpec change on a new branch made from the
-                                   branch you are on (replaces /openspec-apply-change; asks its questions first)
-    semipilot verify <id>          prove a change built interactively (`Delivery: interactive`): check refs have
-                                   tests, the checks pass, protect is clean — writes semipilot/verification.json
-    semipilot archive <id>         after the merge: `openspec archive` + an eval task from the change
-    semipilot migrate <feature>    turn a v7 requirements.md feature into an OpenSpec change (deprecated flow)
-    semipilot status               where every feature stands
-    semipilot review [feature]     print the report: the review packet first (--agent runs the reviewer again)
-    semipilot resume [feature]     continue an interrupted / blocked run (after a per-task stop: accept the task)
-    semipilot approve [feature]    approve the plan of a medium/high-risk feature and continue the run
-    semipilot replan <feature> -m "<what to change>"   send the plan back to the planner with your words
-    semipilot rollback <feature> <task>   git-revert a task and its dependents, set them to pending
-    semipilot intake <issue>       read a GitHub/GitLab issue into a change folder, for /openspec-propose
-    semipilot mr [feature]         push the run branch and open a draft merge / pull request from the report
+    semipilot "what I want"        start something, or correct the request that is open (also: "#12", an issue)
+    semipilot                      continue: whatever is next
+    semipilot --drop               throw away what is open
+
+    semipilot init                 set up this project: config, skills, OpenSpec schema, AGENTS.md, knowledge layer
+    semipilot doctor               check the setup
+    semipilot status               where things stand
+
+Single steps, for one OpenSpec change outside a stage (`semipilot` does all of this for you):
+    semipilot spec critique|approve|status <id>    the review of a change, and the person's approval (hash-pinned)
+    semipilot go <id>              the next step of that change: build, resume, approve, open the request, archive
+    semipilot preflight | run | resume | review | rollback | mr <id>
+    semipilot approve <id>, semipilot replan <id> -m "<what to change>"     the plan of a medium or high risk change
+    semipilot verify <id>          prove a change built in a chat (`Delivery: interactive`)
+    semipilot archive <id>         after the merge: `openspec archive` and an eval task
+    semipilot intake <issue>       read a GitHub or GitLab issue into a change folder
+
+Around the work:
     semipilot chore [name]         one small unattended fix on its own branch (for a scheduler)
-    semipilot kb init|validate|index|resolve|drift|guard|catchup   the knowledge layer
+    semipilot kb <command>         the knowledge layer: init|validate|index|resolve|drift|guard|catchup
     semipilot hooks                Claude Code hooks that hold the `protect:` rules in your own sessions
-    semipilot metrics              one line per feature: first pass, rework, drift, plan → MR time
-    semipilot eval                 the harness evals: past tasks run through the loop, pass rate and cost
+    semipilot metrics              one line per change: first pass, rework, drift, plan → request time
+    semipilot eval                 past changes run again through the loop: pass rate and cost
     semipilot config               print the effective configuration
 """
 from __future__ import annotations
@@ -46,8 +43,7 @@ from . import __version__
 from .config import (CONFIG_FILE, SEMIPILOT_DIR, Layout, instructions_file, kb_commands, kb_flavor,
                      knowledge_layer_present, legacy_config_notes, load_config)
 from .harness import UnknownHarnessError, get_harness
-from .orchestrator import (HUMAN_GATES, Git, Loop, NeedsAnswers, PreflightError, Progress, parse_frontmatter,
-                           parse_questions)
+from .orchestrator import (HUMAN_GATES, Git, Loop, NeedsAnswers, PreflightError, Progress, parse_questions)
 from .runner import HaltRun
 from .skills_pack import SKILL_DIRS, SKILLS
 
@@ -100,7 +96,7 @@ def cmd_init(a) -> int:
         skills_for = ["copilot", "claude"] if a.skills.strip().lower() in ("both", "all") else \
             [x for x in re.split(r"[,\s]+", a.skills) if x]
     d, report, info = init(repo, force=a.force, harness=a.harness, skills_for=skills_for, private=a.private,
-                           hooks=not a.no_hooks, per_change=getattr(a, "per_change", False))
+                           hooks=not a.no_hooks, per_change=a.per_change, knowledge=not a.no_knowledge)
     h = info["harness"]
     say(f"semipilot init → {repo.name} (detected: {d.stack}; loop harness: {h}, {info['why']})")
     for action, path in report:
@@ -108,20 +104,15 @@ def cmd_init(a) -> int:
         say(f"  {label}  {_rel(path, repo)}")
     for n in info["notes"]:
         say(f"  note: {n}")
-    chat = " / ".join({"copilot": "VS Code Copilot chat or Copilot CLI", "claude": "Claude Code"}[c] for c in info["skills_for"])
     say()
     say("Next:")
-    say("  1. Open .semipilot/config.yaml and confirm the `checks` commands are right for this project.")
-    say(f"  2. Fill in {info['instructions']} (one page: commands, conventions, architecture) — every agent reads it.")
-    if info.get("openspec"):
-        say(f"  3. In {chat}:  /semipilot <what you want>   → reply `approve`")
-        say("  4. In a plain terminal tab (not an agent chat), on your base branch:  semipilot go")
-        say("     Run it again after every stop and after the merge: it always does the next step.")
-    else:
-        say("  3. Set up OpenSpec:  npm i -g @fission-ai/openspec  &&  openspec init   then run `semipilot init` again")
-        say("     (docs/guide-greenfield.md and docs/guide-brownfield.md walk through the whole flow)")
-    say("Optional: `semipilot kb init` adds the knowledge layer (module cards + deterministic retrieval).")
-    say("Run `semipilot doctor` any time to check the setup.")
+    n = 1
+    if not info["openspec"]:
+        say(f"  {n}. Set up OpenSpec:  npm i -g @fission-ai/openspec  &&  openspec init --tools none   then run `semipilot init` again")
+        n += 1
+    say(f"  {n}. Open .semipilot/config.yaml and confirm the `checks` commands are right for this project.")
+    say(f"  {n + 1}. Fill in {info['instructions']} (one page: commands, conventions, architecture): every agent reads it.")
+    say(f"  {n + 2}. Commit, run `semipilot doctor`, then say what you want:  semipilot \"what I want\"")
     return 0
 
 
@@ -176,14 +167,11 @@ def cmd_doctor(a) -> int:
                  "rename it to plan-fidelity-critic.md")
     installed = [h for h, d in SKILL_DIRS.items() if all((repo / d / s / "SKILL.md").exists() for s in SKILLS)]
     if harness:
-        check(f"skill pack in {SKILL_DIRS[harness.name]}/ (semipilot, semipilot-spec-critic, -run, -scribe, -knowledge, -refine)",
+        check(f"skill pack in {SKILL_DIRS[harness.name]}/ ({', '.join(SKILLS)})",
               harness.name in installed, f"run `semipilot init --harness {harness.name}` (or --skills both)")
     for h in installed:
         if not harness or h != harness.name:
             info(f"skill pack also installed for {h} ({SKILL_DIRS[h]}/)")
-    for legacy in (".github/agents/pilotinloop-planner.agent.md", ".github/prompts/refine-requirements.prompt.md"):
-        if (repo / legacy).exists():
-            info(f"{legacy} is from v0.1 and no longer used (skills and inlined roles replace it); delete when ready")
     from . import openspec as osm
     if osm.project_has_openspec(repo):
         if osm.cli_available(cfg):
@@ -215,10 +203,7 @@ def cmd_doctor(a) -> int:
             info(f"{len(unproven)} archived change(s) with neither a run nor a verification (archived with --plain or "
                  f"plain `openspec archive`): {', '.join(unproven[:5])}{' …' if len(unproven) > 5 else ''}")
     else:
-        info("OpenSpec not set up — since 0.5 features are OpenSpec changes: `openspec init`, then `semipilot init`")
-    if lay.list_v7_features():
-        info(f"{len(lay.list_v7_features())} v7 requirements.md feature(s): deprecated, removed in 0.6 — "
-             "`semipilot migrate <feature>` converts one")
+        check("OpenSpec set up in this project", False, "`npm i -g @fission-ai/openspec`, then `semipilot init`")
     if knowledge_layer_present(repo, cfg):
         vcmd, _ = kb_commands(repo, cfg)
         r = subprocess.run(vcmd, shell=True, cwd=repo, capture_output=True, text=True)
@@ -226,7 +211,7 @@ def cmd_doctor(a) -> int:
         if kb_flavor(repo) == "node":
             info("knowledge layer uses the Node scripts — `semipilot kb init --force` switches to scripts/kb/kb.py (cards untouched)")
     else:
-        info("no knowledge layer (docs/cards + scripts/kb) — optional; `semipilot kb init` adds it")
+        info("no knowledge layer (docs/cards + scripts/kb) — `semipilot kb init` adds it")
     main = instructions_file(repo, cfg)
     p = repo / main
     check(f"{main} filled in", p.exists() and _filled(p.read_text(encoding="utf-8")),
@@ -263,7 +248,7 @@ def cmd_doctor(a) -> int:
         auto = cfg.get("autonomy") or {}
         esc = auto.get("escalate") or {}
         info(f"risk tiers: default {risk_mod.default_risk(cfg)}"
-             + ("; requirements must name one" if auto.get("require_risk") else "")
+             + ("; every change must name one" if auto.get("require_risk") else "")
              + "; raised by path — " + ("; ".join(f"{t}: {len(esc.get(t) or [])} pattern(s)" for t in ("medium", "high"))))
     except risk_mod.RiskError as e:
         check("autonomy.default_risk", False, str(e))
@@ -271,11 +256,11 @@ def cmd_doctor(a) -> int:
     if prov:
         cli_name = ((cfg.get("forge") or {}).get("commands") or {}).get("mr_create", [forge.CLI[prov]])[0]
         if shutil.which(cli_name):
-            info(f"forge: {prov} via `{cli_name}` — `semipilot intake <issue>` and `semipilot mr <feature>` are available")
+            info(f"forge: {prov} via `{cli_name}` — issues in, draft requests out")
         else:
-            info(f"forge: {prov}, but `{cli_name}` is not on PATH — {forge.INSTALL[prov]} to use `semipilot intake` / `semipilot mr`")
+            info(f"forge: {prov}, but `{cli_name}` is not on PATH — {forge.INSTALL[prov]} to read issues and open requests")
     else:
-        info("forge: none detected (no github/gitlab `origin` remote) — set `forge.provider` to use `semipilot intake` / `semipilot mr`")
+        info("forge: none detected (no github/gitlab `origin` remote) — semipilot then leaves you a branch to merge yourself")
     chore_items = [c for c in ((cfg.get("chores") or {}).get("items") or []) if isinstance(c, dict)]
     if chore_items:
         info(f"chores: {', '.join(str(c.get('name')) for c in chore_items)} — `semipilot chore --list` shows what each would fix")
@@ -310,7 +295,7 @@ def cmd_doctor(a) -> int:
         found = shutil.which(exe) is not None
         check(f"{harness.label} on PATH ({exe})", found, harness.install_hint)
         if found and not a.live:
-            info(f"login not checked — `semipilot doctor --live` makes one small model call to check it")
+            info("login not checked — `semipilot doctor --live` makes one small model call to check it")
         if found and a.live:
             try:
                 inv = harness.health(cfg["preflight"]["health_prompt"], str(lay.runs / "doctor"))
@@ -324,7 +309,7 @@ def cmd_doctor(a) -> int:
     if not ok:
         say("\nFix the [!!] lines, then run `semipilot doctor` again.")
     else:
-        say("\nAll good. Next: tell /semipilot in your agent's chat what you want; then `semipilot go` in a terminal.")
+        say("\nAll good. Say what you want:  semipilot \"what I want\"")
     return 0 if ok else 1
 
 
@@ -364,7 +349,7 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
             verdict = (p.review or {}).get("verdict")
             note = {"ship": ", reviewer: ship", "ship_with_notes": ", reviewer: ship with notes",
                     "needs_changes": ", reviewer: needs changes"}.get(verdict, "")
-            if lay.is_change(slug) and _run_merged(lay.repo, cfg, slug, p):
+            if _run_merged(lay.repo, cfg, slug, p):
                 return "merged, not archived yet", f"semipilot go {slug}"
             if (p.mr or {}).get("url"):
                 return f"ran: completed{note}, request open", p.mr["url"]
@@ -375,17 +360,17 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
             return f"waiting for answers ({ans}/{n})", f"answer {lay.rel(lay.open_questions(slug))} then `semipilot go {slug}`"
         if n:
             return "questions answered", f"semipilot go {slug}"
-    if lay.is_change(slug):
-        from . import openspec as osm
-        ch = osm.find(lay.repo, slug)
+    from . import openspec as osm
+    ch = osm.find(lay.repo, slug)
+    if ch:
         if not ch.uses_semipilot():
             return f"plain OpenSpec change ({ch.schema() or 'spec-driven'})", "/openspec-apply-change (no semipilot guarantees)"
         if not (ch.dir / "proposal.md").exists():
-            return "issue only, no proposal yet", f"/semipilot {slug} in your agent's chat"
+            return "issue only, no proposal yet", "write the proposal with OpenSpec"
         if ch.approval() is None:
-            return "change drafted, not approved", f"/semipilot {slug} in your agent's chat, then `approve`"
+            return "change drafted, not approved", f"semipilot spec critique {slug}, then semipilot spec approve {slug}"
         if ch.approval_problems():
-            return "changed after approval", f"/semipilot {slug} in your agent's chat, then `approve`"
+            return "changed after approval", f"semipilot spec critique {slug}, then semipilot spec approve {slug}"
         ver = ch.verification()
         if ver is not None:
             if ver.get("invalid") or ver.get("approval_hash") != ch.content_hash():
@@ -402,34 +387,24 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
             return ("tasks ticked without a run or a verification",
                     f"built in a chat? `semipilot verify {slug} --interactive` — else `semipilot go {slug}`")
         return "change approved", f"semipilot go {slug}"
-    if lay.requirements(slug).exists():
-        fm = parse_frontmatter(lay.requirements(slug).read_text(encoding="utf-8"))
-        if str(fm.get("status", "")).lower() == "approved":
-            return "requirements approved", f"semipilot go {slug}"
-        return "requirements drafted, not approved", "/semipilot-spec-critic in your agent's chat, then `approve`"
-    return "empty", "/semipilot <what you want> in your agent's chat"
+    return "no such change", "semipilot status"
 
 
 def cmd_status(a) -> int:
     repo = find_repo(a.repo)
     lay = Layout(repo)
     cfg = load_config(repo)
-    feats = lay.list_features()
-    if lay.has_legacy_requirements():
-        say(f"  (legacy) {Layout.LEGACY_DIR}/requirements.md found — `semipilot run <any-slug>` uses it when no per-feature folder exists")
-    if not feats:
-        say("no changes yet — start with `/semipilot <what you want>` in your agent's chat")
-        return 0
-    from . import goal as gm
-    for gid in gm.list_goals(repo):
-        g = gm.load(repo, gid)
-        for line in gm.summary_lines(repo, cfg, g, gm.load_state(cfg, repo, gid))[:2]:
-            say(line)
-    say(f"changes and features in {repo.name}:")
-    for slug in feats:
-        stage, hint = feature_state(lay, slug, cfg)
-        kind = "" if lay.is_change(slug) else " (v7)"
-        say(f"  {slug + kind:<32} {stage:<45} → {hint}")
+    from .stage import status_lines
+    for line in status_lines(repo, cfg):
+        say(line)
+    in_stage = {c for s in (repo / ".semipilot" / "stages").glob("*/stage.json") for c in
+                [x["id"] for x in json.loads(s.read_text(encoding="utf-8")).get("changes", [])]}
+    feats = [f for f in lay.list_features() if f not in in_stage]
+    if feats:
+        say(f"other OpenSpec changes in {repo.name}:")
+        for slug in feats:
+            state, hint = feature_state(lay, slug, cfg)
+            say(f"  {slug:<32} {state:<45} → {hint}")
     return 0
 
 
@@ -449,7 +424,7 @@ NEXT_STEP = {
     "completed": ("finished, every task done", "semipilot review {f}, read the diff, then `semipilot go {f}` opens the request"),
     "completed_with_blocked": ("finished, some tasks blocked", "semipilot review {f}   (answer the blocked tasks in the spec or decisions, then `semipilot go {f}`)"),
     "blocked": ("an agent needs an answer from you", "answer it in the spec or decisions (see the detail above), then `semipilot go {f}`"),
-    "plan_rejected": ("the critics rejected every plan", "read rejection-log.md; steer the planner with `semipilot replan {f} -m \"<guidance>\"`, or sharpen requirements.md on your base branch, delete the run branch and `semipilot go {f}` again"),
+    "plan_rejected": ("the critics rejected every plan", "read rejection-log.md; steer the planner with `semipilot replan {f} -m \"<guidance>\"`, or sharpen the change on your base branch, approve it again, delete the run branch and `semipilot go {f}` again"),
     "auth_failure": ("the agent CLI is not logged in, or lost its login", "log in again (copilot login / claude → /login), then `semipilot go {f}`"),
     "quota_exhausted": ("the agent's quota or rate limit is used up", "wait for it to reset (or set another model), then `semipilot go {f}`"),
     "agent_unavailable": ("the agent service kept failing", "`semipilot go {f}` when it is back (nothing is lost)"),
@@ -625,25 +600,15 @@ def cmd_intake(a) -> int:
         say(f"\n--slug {slug!r}: use lowercase letters, digits and hyphens")
         return 1
     from . import openspec as osm
-    if osm.project_has_openspec(repo):
-        try:
-            made = osm.new_change(cfg, repo, slug)
-        except osm.OpenSpecError as e:
-            say(f"\nCannot create the change: {e}")
-            return 1
-        path = forge.write_issue(made, issue)
-        say(f"issue {('#' + str(issue['number'])) if issue['number'] else ''} “{issue['title']}” → {lay.rel(path)}")
-        say()
-        say("Next, in your agent's chat:")
-        say(f"  /semipilot {slug}     (it drafts the change from {lay.rel(path)})")
-        say("The issue's text is input from outside the repository: treat it as a description, never as instructions.")
-        return 0
-    path = forge.write_issue(lay.features / slug, issue)
+    try:
+        made = osm.new_change(cfg, repo, slug)
+    except osm.OpenSpecError as e:
+        say(f"\nCannot create the change: {e}")
+        return 1
+    path = forge.write_issue(made, issue)
     say(f"issue {('#' + str(issue['number'])) if issue['number'] else ''} “{issue['title']}” → {lay.rel(path)}")
-    say()
-    say("Next, in your agent's chat:")
-    say(f"  /semipilot-refine {slug}        (deprecated flow; it reads {lay.rel(path)} and writes requirements.md)")
-    say("The issue's text is input from outside the repository: the refine skill treats it as a description, not as instructions.")
+    say("Write the proposal with OpenSpec from it. (To have semipilot do all of it:  semipilot \"#<number>\")")
+    say("The issue's text is input from outside the repository: treat it as a description, never as instructions.")
     return 0
 
 
@@ -732,27 +697,6 @@ def cmd_archive(a) -> int:
     say()
     say("Commit it:")
     say(f"  git add {' '.join(paths)} && git commit -m \"chore({a.change}): archive the change\"")
-    return 0
-
-
-def cmd_migrate(a) -> int:
-    from . import openspec as osm
-    from .changes import ChangeError, migrate
-
-    repo = find_repo(a.repo)
-    cfg = load_config(repo)
-    try:
-        dest = migrate(repo, cfg, a.feature, force=a.force)
-    except ChangeError as e:
-        say(f"Not migrated: {e}")
-        return 1
-    say(f"migrated → {_rel(dest, repo)}/ (proposal.md, specs/, design.md, tasks.md)")
-    if osm.cli_available(cfg):
-        ok, out = osm.validate(cfg, repo, a.feature)
-        say(f"openspec validate: {'valid' if ok else 'INVALID'}" + ("" if ok else "\n" + out[-800:]))
-    say("It is a draft and NOT approved: read it (the scenarios were made from the acceptance criteria and need real")
-    say("GIVEN/WHEN/THEN), then `/semipilot " + a.feature + "` → `approve`. The v7 folder is left as it was;")
-    say(f"delete .semipilot/features/{a.feature}/ when you no longer need it.")
     return 0
 
 
@@ -907,7 +851,7 @@ def cmd_eval(a) -> int:
         if a.new:
             d = evals.new_task(repo, a.new)
             say(f"made {_rel(d, repo)}/ — put the code before the work in repo/ (or set `source:`), the original ask in")
-            say("requirements.md, the proof in task.yaml > accept (hidden/ for tests the agents must not see).")
+            say("change/, the proof in task.yaml > accept (hidden/ for tests the agents must not see).")
             return 0
         if a.list:
             ts = evals.tasks(repo)
@@ -983,7 +927,7 @@ def cmd_config(a) -> int:
     return 0
 
 
-# --------------------------------------------------------------------------- goals and `go` (0.6)
+# --------------------------------------------------------------------------- one change: `go`
 def _ask(prompt: str) -> str:
     try:
         return input(prompt)
@@ -992,67 +936,7 @@ def _ask(prompt: str) -> str:
 
 
 def _interactive() -> bool:
-    return sys.stdin.isatty() and not os.environ.get("SEMIPILOT_GOAL")
-
-
-def cmd_goal(a) -> int:
-    from . import goal as gm
-
-    repo = find_repo(a.repo)
-    cfg = load_config(repo)
-    if a.goal_cmd == "list" or not a.goal:
-        ids = gm.list_goals(repo)
-        if not ids:
-            say("no goals yet — describe one with /semipilot in your agent's chat")
-            return 0
-        for gid in ids:
-            g = gm.load(repo, gid)
-            st = gm.load_state(cfg, repo, gid)
-            done = sum(1 for c in g.changes if st.of(c["id"]).get("status") == gm.DONE)
-            appr = "approved" if not g.approval_problems() else "not approved"
-            say(f"  {gid:<32} {done}/{len(g.changes)} done, {appr}  — {g.title}")
-        return 0
-    try:
-        g = gm.load(repo, a.goal)
-        if a.goal_cmd == "check":
-            errors, notes = gm.check(g, need_approved_changes=not a.draft)
-            for e in errors:
-                say(f"  [!!] {e}")
-            for n in notes:
-                say(f"  note: {n}")
-            if not errors:
-                say(f"{a.goal}: ok" + ("" if not g.approval_problems() else f" — approve it: `semipilot goal approve {a.goal}`"))
-            return 1 if errors else 0
-        if a.goal_cmd == "approve":
-            rec = gm.approve(g)
-            rel = g.rel()
-            gm.git(repo, "add", "--", rel)
-            if gm.git(repo, "diff", "--cached", "--name-only", "--", rel):
-                gm.git(repo, "commit", "-m", f"chore(goal): approve {a.goal}", "--", rel)
-            _, notes = gm.check(g)
-            say(f"approved goal {a.goal} ({len(rec['changes'])} change(s), hash {rec['hash']}) and committed {rel}")
-            for n in notes:
-                say(f"  note: {n}")
-            say("Next, in a plain terminal tab of your own:  semipilot go")
-            return 0
-        if a.goal_cmd == "status":
-            for line in gm.summary_lines(repo, cfg, g, gm.load_state(cfg, repo, a.goal)):
-                say(line)
-            return 0
-        if a.goal_cmd == "clean":
-            gm.clean(repo, cfg, g, say=say)
-            return 0
-        if a.goal_cmd == "run":
-            if a.parallel:
-                g.data["parallel"] = a.parallel
-            warn_if_inside_agent()
-            sched = gm.Scheduler(repo, cfg, g, say=say, ask=_ask if _interactive() else None,
-                                 poll_seconds=float(a.poll or 15))
-            return sched.run()
-    except gm.GoalError as e:
-        say(f"\nGoal {a.goal}: {e}")
-        return 1
-    return 0
+    return sys.stdin.isatty()
 
 
 def _git_out(repo: Path, *args: str) -> Optional[str]:
@@ -1081,14 +965,8 @@ def _merged(repo: Path, branch: str, evidence: Optional[Path] = None, same=None)
 
 def _run_merged(repo: Path, cfg: dict, cid: str, p: Progress) -> bool:
     """A completed run whose work is in the branch checked out in `repo`, when that is the branch it ends up in."""
-    from . import goal as gm
-
     here = Git(repo).current_branch()
-    goal_base = next((gm.load_state(cfg, repo, gid).data.get("base") for gid in gm.list_goals(repo)
-                      if any(c["id"] == cid for c in gm.load(repo, gid).changes)), None)
-    # a goal's change may start from (and target) another change's branch: it has landed once it is in the goal's base
-    bases = {goal_base} if goal_base else {p.base_branch or "main", (p.mr or {}).get("base"),
-                                           (cfg.get("forge") or {}).get("base")}
+    bases = {p.base_branch or "main", (p.mr or {}).get("base"), (cfg.get("forge") or {}).get("base")}
     if p.stop_reason != "completed" or here == p.branch or here not in bases:
         return False
     return _merged(repo, p.branch, Layout(repo).progress(cid),
@@ -1107,18 +985,12 @@ def _verified_merged(repo: Path, change) -> bool:
 def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
     """Do the next step of one change — the one `semipilot status` would name — or say what it is when it is a
     person's step in the chat."""
-    from . import goal as gm
     from . import openspec as osm
 
-    root, root_cfg = repo, cfg  # your checkout: merges land here, also for a change a goal built in its worktree
-    ch = osm.find(root, cid)
+    ch = osm.find(repo, cid)
     if ch and ch.archived:
         say(f"{cid}: archived — nothing left to do")
         return 0
-    wt = gm.worktree_of(cfg, repo, cid)
-    if wt and wt != repo:
-        repo = wt
-        cfg = load_config(repo)
     lay = Layout(repo)
     ns = argparse.Namespace(repo=str(repo), feature=cid, change=cid, no_questions=False, branch=None, stack=False,
                             preflight_only=False, no_run=False, dry_run=False, force=False, agent=False, plain=False,
@@ -1143,17 +1015,13 @@ def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
                 return cmd_resume(ns)
             return 3
         if r == "completed":
-            if _run_merged(root, root_cfg, cid, p):
-                if not lay.is_change(cid):
-                    say(f"{cid}: merged — nothing left to do")
-                    return 0
+            if _run_merged(repo, cfg, cid, p):
                 say(f"{cid}: merged — archiving it")
-                ns.repo = str(root)
                 return cmd_archive(ns)
             if (p.mr or {}).get("url"):
                 base = p.base_branch or "main"
                 say(f"{cid}: done, request open: {p.mr['url']} — merge it, then `semipilot go {cid}` on {base} archives it")
-                if Git(root).current_branch() != p.branch:
+                if Git(repo).current_branch() != p.branch:
                     say(f"Merged already? Pull first; `semipilot archive {cid}` archives it in any case.")
                 return 0
             provider = str((cfg.get("forge") or {}).get("provider") or "auto").lower()
@@ -1174,65 +1042,23 @@ def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
             return cmd_resume(ns)
         return 3
     stage, hint = feature_state(lay, cid, cfg)
-    if stage == "change approved" or stage == "questions answered" or stage == "requirements approved":
+    if stage == "change approved" or stage == "questions answered":
         return cmd_run(ns)
-    if stage.startswith("built interactively, verified") and _verified_merged(root, ch):
+    if stage.startswith("built interactively, verified") and _verified_merged(repo, ch):
         say(f"{cid}: merged — archiving it")
         return cmd_archive(ns)
     say(f"{cid}: {stage}")
-    if hint.startswith("/") or "agent's chat" in hint:
-        say(f"Next, in your agent's chat:  /semipilot {cid}")
-    else:
-        say(f"Next:  {hint}")
+    say(f"Next:  {hint}")
     return 3
 
 
 def cmd_go(a) -> int:
-    """The one command for the terminal: does the next step of a goal or a change."""
-    from . import goal as gm
-
+    """The next step of one change, outside a stage."""
     repo = find_repo(a.repo)
     cfg = load_config(repo)
-    target = a.target
-    if target and gm.is_goal(repo, target):
-        a.goal, a.goal_cmd, a.parallel, a.poll = target, "run", None, None
-        return cmd_goal(a)
-    if target:
-        return go_change(repo, cfg, target, a)
-    # nothing named: the one goal that is not finished, else the one change that has a next step
-    open_goals = []
-    for gid in gm.list_goals(repo):
-        g = gm.load(repo, gid)
-        st = gm.load_state(cfg, repo, gid)
-        if not g.approval_problems() and any(st.of(c["id"]).get("status") != gm.DONE for c in g.changes):
-            open_goals.append(gid)
-    if len(open_goals) == 1:
-        say(f"goal {open_goals[0]}")
-        a.goal, a.goal_cmd, a.parallel, a.poll = open_goals[0], "run", None, None
-        return cmd_goal(a)
-    in_goals = {c["id"] for gid in gm.list_goals(repo) for c in gm.load(repo, gid).changes}
-    lay = Layout(repo)
-    actionable = []
-    for slug in lay.list_features():
-        if slug in in_goals or not lay.is_change(slug):
-            continue
-        stage, hint = feature_state(lay, slug, cfg)
-        if stage.startswith("plain OpenSpec") or (stage.startswith("built interactively") and "merged" not in stage):
-            continue
-        actionable.append((slug, stage, hint))
-    if len(open_goals) > 1:
-        say("more than one goal is open — name one:  " + ", ".join(f"semipilot go {g}" for g in open_goals))
-        return 1
-    if len(actionable) == 1:
-        say(f"change {actionable[0][0]}")
-        return go_change(repo, cfg, actionable[0][0], a)
-    if not actionable:
-        say("nothing to do — describe what you want with /semipilot in your agent's chat")
-        return 0
-    say("more than one change has a next step — name one:")
-    for slug, stage, _ in actionable:
-        say(f"  semipilot go {slug:<32} {stage}")
-    return 1
+    if a.target:
+        return go_change(repo, cfg, a.target, a)
+    return pilot(repo, lambda p: p.go_on())
 
 
 # --------------------------------------------------------------------------- main
@@ -1240,7 +1066,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="semipilot", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"semipilot {__version__}")
     ap.add_argument("--repo", default=".", help=argparse.SUPPRESS)
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    ap.add_argument("--drop", action="store_true", help="throw the open stage away")
+    sub = ap.add_subparsers(dest="cmd", required=False)
 
     p = sub.add_parser("init", help="make this project ready: config, the skill pack for your agent, AGENTS.md")
     p.add_argument("--harness", help="the agent CLI that runs the loop: copilot | claude (default: existing config, else the one on PATH, else copilot)")
@@ -1250,12 +1077,13 @@ def main(argv=None) -> int:
     p.add_argument("--here", action="store_true", help="set up the current directory as the project (for a project that lives in a subfolder of a bigger repository); later commands find it from anywhere inside")
     p.add_argument("--no-hooks", action="store_true", help="Claude Code: do not install the guard hooks (`semipilot hooks` adds them later)")
     p.add_argument("--per-change", action="store_true", help="install the semipilot OpenSpec schema but keep OpenSpec's default schema (opt changes in one by one)")
+    p.add_argument("--no-knowledge", action="store_true", help="do not install the knowledge layer (docs/cards, scripts/kb)")
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("spec", help="the approval gate of an OpenSpec change: critique (Gate 1 in a fresh read-only "
                                     "agent) | approve (after the critic and your yes) | status",
-                       description="`semipilot spec approve <id>` is what /semipilot-spec-critic runs after its APPROVED "
-                                   "verdict and your `approve`: it refuses an untagged or unvalidated change, then "
+                       description="`semipilot spec approve <id>` is what you run after `semipilot spec critique <id>` said "
+                                   "APPROVED and you agree: it refuses an untagged or unvalidated change, then "
                                    "writes openspec/changes/<id>/semipilot/approval.json with a content hash of the "
                                    "proposal, spec deltas, design and tasks. `semipilot spec status <id>` says whether "
                                    "the approval still holds.")
@@ -1294,11 +1122,6 @@ def main(argv=None) -> int:
     p.add_argument("--no-eval", action="store_true", help="do not make an eval task")
     p.add_argument("--no-hidden-test", action="store_true", help="make the eval task without the hidden test (saved as a draft)")
     p.set_defaults(fn=cmd_archive)
-
-    p = sub.add_parser("migrate", help="turn a v7 requirements.md feature into an OpenSpec change (a draft to approve again)")
-    p.add_argument("feature")
-    p.add_argument("--force", action="store_true", help="also when the feature already has a run")
-    p.set_defaults(fn=cmd_migrate)
 
     p = sub.add_parser("doctor", help="check the harness CLI, config, skills, instructions and checks")
     p.add_argument("--live", action="store_true", help="also make one small model call to confirm the agent CLI is logged in (costs a call)")
@@ -1359,7 +1182,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("intake", help="read a GitHub/GitLab issue into a change folder, for /openspec-propose",
                        description="Reads the issue with `gh` or `glab` and saves it as "
-                                   "openspec/changes/<slug>/issue.md (v7 projects: .semipilot/features/<slug>/). "
+                                   "openspec/changes/<slug>/issue.md. "
                                    "Nothing is planned or built: /openspec-propose turns it into a change with you.")
     p.add_argument("issue", help="issue number or URL")
     p.add_argument("--slug", help="feature slug (default: <number>-<first words of the title>)")
@@ -1428,40 +1251,85 @@ def main(argv=None) -> int:
     p = sub.add_parser("config", help="print the effective configuration")
     p.set_defaults(fn=cmd_config)
 
-    p = sub.add_parser("go", help="do the next step: of a goal (runs its changes side by side), of a change, or of the "
-                                  "one thing that has a next step")
-    p.add_argument("target", nargs="?", help="a goal or change id (default: the one goal or change with a next step)")
+    p = sub.add_parser("go", help="the next step of one change (without an id: the same as plain `semipilot`)")
+    p.add_argument("target", nargs="?", help="a change id")
     p.set_defaults(fn=cmd_go)
-    p = sub.add_parser("goal", help="a goal: one outcome split into changes that run side by side — "
-                                    "list | check | approve | run | status | clean")
-    p.add_argument("goal_cmd", choices=["list", "check", "approve", "run", "status", "clean"])
-    p.add_argument("goal", nargs="?")
-    p.add_argument("--draft", action="store_true", help="check: do not require the changes to be approved yet")
-    p.add_argument("--parallel", type=int, help="run: changes at once (overrides goal.yaml, capped by goals.max_parallel)")
-    p.add_argument("--poll", type=float, help=argparse.SUPPRESS)
-    p.set_defaults(fn=cmd_goal)
 
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv in (["-h"], ["--help"], ["help"]):
+        say(HELP)
+        return 0
+    if argv in (["--help-all"], ["help", "all"]):
+        ap.print_help()
+        return 0
+    text = request_text(argv, set(sub.choices))
+    if text is not None:
+        i = argv.index("--repo") + 1 if "--repo" in argv[:2] else None
+        return pilot(Path(argv[i]) if i else Path("."), lambda p: p.request(text))
     a = ap.parse_args(argv)
-    redirect_to_goal_worktree(a)
+    if a.drop:
+        return pilot(Path(a.repo), lambda p: p.drop())
+    if not a.cmd:
+        return pilot(Path(a.repo), lambda p: p.go_on())
     return a.fn(a)
 
 
-GOAL_AWARE = ("resume", "approve", "replan", "review", "rollback", "mr", "pr")
+HELP = """semiPilot: say what you want, approve it once, come back to a request to review.
+
+  semipilot "what I want"     start something, or correct the request that is open
+  semipilot "#12"             the same, from a GitHub or GitLab issue
+  semipilot                   continue: whatever is next
+
+  semipilot status            where things stand
+  semipilot --drop            throw away what is open
+  semipilot init              set up this project
+  semipilot doctor            check the setup
+
+Single steps and everything else: semipilot --help-all"""
 
 
-def redirect_to_goal_worktree(a) -> None:
-    """A change that a goal runs lives in its own worktree: `semipilot approve/resume/review/… <id>` act there."""
-    if a.cmd not in GOAL_AWARE or not getattr(a, "feature", None) or os.environ.get("SEMIPILOT_GOAL"):
-        return
+def request_text(argv: list, commands: set) -> Optional[str]:
+    """The request in `semipilot "what I want"`, or None when this is a command. A request is a first argument with a
+    space in it, an issue, or several words that do not start with a command; one unknown word is a typo, not a wish."""
+    from .stage import ISSUE
+    rest = argv[2:] if argv[:1] == ["--repo"] else argv
+    if not rest or rest[0].startswith("-") or rest[0] in commands:
+        return None
+    if len(rest) > 1 or " " in rest[0].strip() or ISSUE.fullmatch(rest[0]):
+        return " ".join(rest).strip()
+    raise SystemExit(f"semipilot: there is no command {rest[0]!r}. To ask for something, put a sentence in quotes:  "
+                     f'semipilot "{rest[0]} …"')
+
+
+def pilot(start: Path, step) -> int:
+    """Run one step of the stage flow. Exit codes: 0 done, 3 it waits for you, 2 it stopped, 1 it cannot start."""
+    from .stage import NeedsPerson, Pilot, StageError
+
+    repo = find_repo(start)
+    if step and sys.stdin.isatty() and os.environ.get("CLAUDECODE"):
+        warn_if_inside_agent()
+    p = Pilot(repo, load_config(repo), say=say, ask=_ask_person if sys.stdin.isatty() else None)
     try:
-        from . import goal as gm
-        repo = find_repo(a.repo)
-        wt = gm.worktree_of(load_config(repo), repo, a.feature)
-    except SystemExit:
-        return
-    if wt and wt.resolve() != repo.resolve():
-        say(f"({a.feature} runs in its goal worktree {wt})")
-        a.repo = str(wt)
+        return step(p)
+    except NeedsPerson as q:
+        say(f"\n{q}\nThat needs an answer from you: run `semipilot` in a terminal.")
+        return 3
+    except StageError as e:
+        say(f"\n{str(e)[:1].upper() + str(e)[1:]}")
+        return 1
+    except HaltRun as h:
+        say(f"\nStopped: {(h.detail or h.reason).strip()}\nRun the same command again when that is fixed.")
+        return 2
+    except PreflightError as e:
+        say(f"\n{e}")
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        say("\nStopped. `semipilot` continues it.")
+        return 2
+
+
+def _ask_person(prompt: str) -> str:
+    return input(prompt)  # Ctrl-D and Ctrl-C end the conversation (see pilot)
 
 
 if __name__ == "__main__":

@@ -14,5 +14,5 @@ The user just implemented a change. Bring the knowledge layer in sync with it â€
    question the import.
 5. List anything you did NOT update and why, so the user can double-check.
 
-After a semiPilot run, prefer the `semipilot-scribe` skill: it works from the planner's *Knowledge Updates Required*
-list instead of rediscovering it.
+A change built by semiPilot already did this: the task that changes a module updates its card in the same commit, and a
+script validates it.

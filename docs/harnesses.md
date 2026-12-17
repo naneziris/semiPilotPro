@@ -1,13 +1,6 @@
 # Harnesses: GitHub Copilot CLI and Claude Code
 
-semiPilot has two halves, and they use agents differently:
-
-| Half | Agent use | Supported |
-|---|---|---|
-| **Interactive** (OpenSpec propose, Gate 1, run/review help, scribe, knowledge) | Skills in a chat (OpenSpec's and semiPilot's) | VS Code Copilot chat, Copilot CLI, Claude Code — any mix, per person |
-| **Unattended loop** (plan → critics → tests → implement) | One headless process per call | Copilot CLI **or** Claude Code — one per project (`harness:`) |
-
-A team can chat in different tools and still share one loop runtime. Pick the loop harness per project:
+Everything semiPilot does runs through one agent CLI per project, one headless process per call. What you type is the same on both:
 
 ```bash
 semipilot init --harness copilot     # or claude — writes `harness:` into .semipilot/config.yaml
@@ -79,18 +72,19 @@ Lists replace the default list (they are not merged), so copy the defaults from 
 | Error-text patterns | seeded, **unverified** — see [design/copilot-cli-findings.md](design/copilot-cli-findings.md) | from Claude Code's documented error messages |
 | Whole loop against a fake CLI (every guardrail, outages, quota, rollback, resume) | 56 orchestrator tests | the same 56 + 3 Claude-only (structured errors, cost) |
 
-Do one supervised run on a throwaway feature before relying on a harness, and look for calls classified `unknown`
+Do one supervised run on a throwaway change before relying on a harness, and look for calls classified `unknown`
 in `.semipilot/runs/<run>/` — their signature belongs in `failure_patterns`.
 
 ## Cost and speed
 
 Every call is a fresh agent session: no context carries over, by design. That makes each call pay the harness's
 startup context: on Claude Code 2.1.304 a call that only replies "OK" was measured at $0.07–$0.18 (its system prompt
-and tool definitions; the lower figure with the prompt cache warm). A typical feature makes 1 questions call,
+and tool definitions; the lower figure with the prompt cache warm). A typical full build makes
 1–2 planner calls, 2–4 critic calls, 1 test-writer call and 1–3 implementer calls per task. Preflight and `doctor`
 make no model call of their own (`doctor --live` does, on request).
 
-A run also makes one reviewer call at the end.
+It ends with one reviewer call. A stage adds a scope call (two when you change a suggestion), a draft call and one critic call per
+change. A light build is one call.
 
 Measure first: the report's *Agent usage* lines show calls and minutes **by role** on both harnesses, plus dollars
 (Claude Code) or premium requests and tokens (Copilot CLI, when its session files are readable; set

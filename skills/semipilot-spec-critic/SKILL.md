@@ -1,11 +1,11 @@
 ---
 name: semipilot-spec-critic
-description: "Gate 1 of semiPilot for OpenSpec. Reviews an OpenSpec change folder (proposal, spec deltas, design, tasks) for observable tagged scenarios, coverage, feasibility, edge cases, size and risk tier, replies APPROVED or REJECTED with the required fix, and on the human's `approve` records a hash-pinned approval with `semipilot spec approve` so `semipilot run` may build it. Use when the user asks to review, critique, check or approve a change or spec, or says 'spec-critic', 'gate 1', 'is this change ready'. Never writes code and never edits the change."
+description: "Gate 1 of semiPilot for OpenSpec. Reviews an OpenSpec change folder (proposal, spec deltas, design, tasks) for observable tagged scenarios, coverage, feasibility, edge cases, size and risk tier, replies APPROVED or REJECTED with the required fix, and on the human's `approve` records a hash-pinned approval with `semipilot spec approve` so `semipilot run` may build it. semiPilot runs this review by itself for every change of a stage. Use when the user asks to review, critique or check an OpenSpec change by hand, or says 'spec-critic', 'gate 1', 'is this change ready'. Never writes code and never edits the change."
 license: MIT
 argument-hint: "[change-id] | approve"
 metadata:
   author: Nikos Aneziris
-  version: "0.6.1"
+  version: "0.7.0"
   suite: semipilot
 ---
 
@@ -25,8 +25,6 @@ never grades it: you are the separate reviewer.
   last in this conversation — see *Recording approval*.
 - A change whose `.openspec.yaml` schema is not `semipilot` (and the project default is not either) is a plain
   OpenSpec change: say so and stop — it is built with `/openspec-apply-change`, not with semiPilot.
-- Deprecated v7 flow: if the user names a `.semipilot/features/<slug>/requirements.md`, follow
-  [references/legacy-requirements.md](references/legacy-requirements.md) instead.
 
 You never edit the change. Fixes go back to the author through OpenSpec (`/openspec-propose` again, or editing the
 artifacts), and the change comes back to you.
@@ -98,12 +96,8 @@ Only after an APPROVED verdict **and** an explicit yes from the user (`approve`,
    with who approved, when, the risk tier and a content hash of the proposal, spec deltas, design and tasks. If it
    refuses, show its message: the verdict was wrong — say so and give the fix.
 2. Never write or edit `approval.json` yourself, by any means. The command is the gate.
-3. Tell the user the next step. `Delivery: interactive`: build it on a branch of its own with
-   `/openspec-apply-change <id>` (the schema's apply instruction covers how), commit, then `semipilot verify <id>`
-   in a terminal; after the merge, `semipilot archive <id>`. Otherwise, in a plain terminal tab on their base branch:
-   `semipilot go <id>` (it asks the planner's questions first, then runs; run it again whenever it stops). For `medium` or `high`, add that the run stops for them —
-   once to approve the plan (`semipilot approve`), and at `high` after every task (`semipilot resume`). Any edit to the
-   change after this needs a new approval: preflight compares the hash.
+3. Tell the user the next step: `semipilot go <id>` in a terminal, on their base branch. `Delivery: interactive`: build it
+   on a branch of its own, commit, then `semipilot verify <id>`. Any edit to the change after this needs a new approval.
 
 Never approve on your own initiative, never approve a REJECTED change.
 

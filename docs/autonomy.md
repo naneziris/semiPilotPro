@@ -1,38 +1,22 @@
-# Autonomy: risk tiers and the review gate
+# Risk and review
 
-The loop can generate far more than a person can read. The limit on what it should do unattended is therefore not
-what it can build but **what can be verified cheaply**: where a machine can prove "done", it may run alone; where
-only a person can catch a wrong call, a person looks. 0.3 makes that a setting per feature instead of one setting
-for everything, and spends machine time on making the human's review shorter.
+semiPilot can build far more than a person can read. The limit on what it should do alone is therefore not what it can build but
+**what can be verified cheaply**: where a machine can prove "done", it runs alone; where only a person can catch a wrong call, a
+person looks.
 
-## Risk tiers
+## Risk
 
-Every requirements file names a tier in its frontmatter:
+Every change has a risk, the first word of `## Risk` in its proposal, followed by one sentence on what the tests would not catch.
+The critic rejects one that is missing or too low.
 
-```markdown
----
-feature: export-orders-csv
-type: feat
-risk: medium
-status: approved
----
-```
+| Risk | What it adds | For |
+|---|---|---|
+| `low` | nothing: your checks are the gate | mistakes the tests catch and a revert undoes |
+| `medium` | you approve the plan, together with the stage | decisions that outlive the change: a schema, an API shape, a new dependency between modules |
+| `high` | the same, and the request says *Read every commit* | auth, money, migrations and deletion, public contracts, AI features that act on user data |
 
-| Tier | What stops the run | What you do | Use it for |
-|---|---|---|---|
-| `low` | nothing | review the report at the end | mistakes the tests catch and a revert undoes |
-| `medium` | once, after the critics accept the plan | read `implementation-plan.md`, then `semipilot approve <feature>` | design decisions that outlive the feature: a schema, an API shape, a new dependency between modules |
-| `high` | the plan, and then every finished task | also read each commit, then `semipilot resume <feature>` | auth, money, migrations and deletion, public contracts — where a wrong call is expensive and tests would not show it |
-
-The tier is the first word of the `## Risk` section of an OpenSpec change's `proposal.md` (the `semipilot` schema
-asks for it, followed by one sentence on what the tests would not catch; v7: `risk:` in the requirements'
-frontmatter). `/semipilot-spec-critic` rejects a tier that is missing or lower than the Impact implies. A change
-without one gets
-`autonomy.default_risk` (`low`, the 0.2 behaviour); `autonomy.require_risk: true` makes preflight refuse them.
-
-**The plan can raise the tier, never lower it.** A plan whose files match a pattern under `autonomy.escalate` runs
-at least at that tier, whatever the requirements say — a "low" feature that turns out to edit the auth module is
-not low. Out of the box, these paths mean at least `medium`:
+**Paths can raise the risk, never lower it.** A plan whose files match `autonomy.escalate` is at least that risky, whatever the
+proposal says. Out of the box:
 
 ```yaml
 autonomy:
@@ -42,110 +26,49 @@ autonomy:
     high: []
 ```
 
-Replace the lists with your own sensitive paths (a list in your config replaces the default). The report says when
-a tier was raised and by which files.
+Your list replaces the default. In a stage, a change that only turns out to be risky while it is planned is left out and proposed
+again with its plan in the next stage ([stages.md](stages.md#risk)). If that happens for a path you trust, take the path out.
 
-What a tier adds is itself configuration, so a team can, for example, review every task already at `medium`:
-
-```yaml
-autonomy:
-  tiers:
-    medium: {plan_approval: true, task_review: true}
-```
-
-Do not make everything `high`. A person asked to read every commit of a harmless change stops reading carefully,
-and then the gate means nothing where it matters.
-
-### The plan-approval stop
-
-```
-Your turn: the plan is ready and waits for your approval (this feature's risk tier asks for it)  [plan_approval]
-Next:    read implementation-plan.md, then `semipilot approve calc`   (to change it: `semipilot replan calc -m "…"`)
-```
-
-Nothing has been built: no tests, no code. Reading a plan of a page or two is the cheapest review in the whole
-process — you are reviewing the decisions before they become two thousand lines.
-
-- `semipilot approve <feature>` records your approval (with a hash of the plan) and continues the run.
-  `--no-run` only records it; `semipilot resume` continues later.
-- `semipilot replan <feature> -m "use the existing OrderQuery, do not add a second query class"` drops the plan and
-  plans again with your words in front of the planner, above the critics'. The new plan goes through the critics and
-  stops for approval again. Your feedback is logged in `rejection-log.md`.
-- An approval covers the plan it was given for. If the plan changes afterwards, the run stops for approval again.
-
-### The per-task stop
-
-```
-Your turn: a task is done and waits for your review (this feature's risk tier asks for it)  [task_review]
-  risk tier high: T2 is done — read `git show 4167ad88`, then `semipilot resume calc` (or `semipilot rollback calc T2`)
-```
-
-`resume` means "I read it, go on". `rollback` reverts the task (and anything built on it); fix the requirements,
-then `resume` builds it again and stops again. The last task has no stop of its own — the end of the run is its
-review.
-
-Exit code 3 means "waiting for you" (questions, plan approval, task review); 2 is every other stop.
+Do not make everything `high`. A person asked to read every commit of a harmless change stops reading carefully, and then the
+word means nothing where it matters.
 
 ## Red before green
 
-Locked tests are the loop's definition of done, so a test that cannot fail is a hole in the gate. Right after the
-tests are locked — before any implementation exists — each task's tests are run and **must fail**. A task whose
-tests already pass is flagged:
+Locked tests are the definition of done, so a test that cannot fail is a hole in the gate. Right after the tests of a full build
+are locked, before any implementation exists, each task's tests are run and **must fail**. One that already passes is flagged in
+the report and the request. It usually means that the test asserts nothing about the change, or that the behaviour exists already.
 
-- in the report's review packet (*Red first: **no***) and under *Needs attention*;
-- as a warning naming the test files, for you to read.
-
-It usually means the test asserts nothing about the change, or the behaviour already exists. The same step flags
-an acceptance ref that no locked test file names ("nothing checks those criteria").
-
-```yaml
-tests:
-  red_check: warn      # warn | halt (stop the run: tests_not_red) | off
-```
-
-It needs a check whose command uses `{task_tests}`; without one it is skipped (`doctor` says so).
+It needs a check whose command uses `{task_tests}`; `tests.red_check: off` turns it off, `halt` makes it a reason to stop.
 
 ## The reviewer agent
 
-After the last task, one read-only call (`reviewer` role) reads the whole diff and grades it against a rubric:
-spec fidelity, test honesty, boundaries, simplicity, failure handling, security and data, readability, assumptions.
-Each item is scored pass / concern / fail with evidence naming a file; findings are listed by severity; and it names
-the three to six places a human should open first.
+After the last task of a full build, one read-only call reads the whole diff and grades it: spec fidelity, test honesty,
+boundaries, simplicity, failure handling, security and data, readability, assumptions. It names the places a person should open
+first.
 
-What it is, and is not:
+- It is **advice**. It never blocks anything and cannot change anything.
+- It is **not a second approval**. An agent grading an agent's work shares its blind spots. A clean rubric proves nothing.
+- The rubric is yours to change: copy `src/semipilot/roles/reviewer.md` to `.semipilot/roles/reviewer.md`. `review.agent: false`
+  turns the call off.
 
-- It is **advice to the reviewer**. It never blocks a run, never edits anything (read-only permission profile, and
-  the tree is checked after the call), and a reviewer that cannot run — quota, outage — is a note in the report, not
-  a failed run. `semipilot review <feature> --agent` runs it again.
-- It is **not a second approval**. An agent grading an agent's work shares its blind spots. A blocker or a failed
-  rubric item forces the verdict to *needs changes* whatever label the agent chose, but a clean rubric proves
-  nothing: the report says so in the line under the table.
-- The rubric is yours to change: copy `src/semipilot/roles/reviewer.md` to `.semipilot/roles/reviewer.md` and edit
-  it — add the things your team's reviews actually catch.
-- It costs one call per run. `models.reviewer` picks its model (a strong one pays here: it runs once and reads
-  everything); `review.agent: false` turns it off.
+## The report
 
-## The review packet
+`openspec/changes/<id>/semipilot/report.md` of every full build, also the source of its section in the request:
 
-`report.md` now opens with section 0, built so the first ten minutes of your review go to the right places:
-
-| Part | Source |
+| Part | What it tells you |
 |---|---|
-| Risk tier, reviewer verdict, *Needs attention* | facts the orchestrator recorded: blockers, failed final checks, blocked tasks, tests green before the code |
-| **Read first** | assumptions from `decisions.md`, the reviewer's blockers and majors, its read-first list, test-fixer edits, files outside the plan, retries |
-| **Evidence per acceptance criterion** | criterion → `[check:]` ref → locked test file → task → status and commit → red first? |
-| **Where the change is** | files by size of change, with the task that planned each (or ***not in the plan***) |
-| **Reading order** | `git show <sha>` per task, in dependency order |
-| **Reviewer agent — rubric** | the eight scores with evidence, then the findings |
+| Risk, reviewer verdict, *Needs attention* | facts: blockers, failed final checks, tests green before the code |
+| **Read first** | assumptions, the reviewer's blockers and majors, test fixes, files outside the plan, retries |
+| **Evidence per scenario** | scenario → test → task → commit → red first? |
+| **Where the change is**, **reading order** | files by size, with the task that planned each; `git show` per task |
+| **Rubric** | the reviewer's scores with evidence |
 
-The packet is built from what the orchestrator observed; the reviewer agent is one input among several. With the
-reviewer off, everything but its own lines is still there.
+It makes the review faster; it does not make it optional. If a branch is merged on the strength of a green rubric, nobody has read
+the code, and the gap between what exists and what anybody understands grows with every stage, with the tests green.
 
-`semipilot mr <feature>` turns the same material into the merge request's description — see [forge.md](forge.md).
+## By hand
 
-## What this does not solve
-
-The packet makes the review faster; it does not make it optional. If the branch is merged on the strength of a
-green rubric, the code is unread, and the gap between what exists and what anybody understands grows with every
-run — quietly, with the tests green. Risk tiers and the packet exist so that the reading you do is spent where it
-matters, not so that you can stop.
+For a single change outside a stage ([openspec.md](openspec.md#a-change-you-wrote-yourself)) the gates are stops of the run:
+`semipilot go <id>` shows the plan and asks for your yes; `semipilot replan <id> -m "<what to change>"` sends it back.
+`autonomy.tiers.<tier>.task_review: true` adds a stop after every task: `go` accepts it, `semipilot rollback <id> <task>` rejects
+it. Exit code 3 means "waiting for you".

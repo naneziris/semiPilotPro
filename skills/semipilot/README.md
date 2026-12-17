@@ -1,14 +1,20 @@
-# semipilot — the one entry point
+# semipilot
 
-Tell it what you want, in your words: `/semipilot the export button should respect the filters`.
+Ask about what semiPilot did, in your agent's chat: *where are we*, *why was the import left out*, *what should I read
+first in this request*, *what did it assume*.
 
-It decides the path (direct edit, small change built in the chat, bug fix, feature, or a goal of several changes
-that run side by side), drafts the OpenSpec change(s), has a fresh read-only critic review them
-(`semipilot spec critique`), and shows you one summary. Reply `approve`; it records the approvals. Then one command
-in a terminal of your own: `semipilot go` — run it again whenever it stops, it always does the next step.
+semiPilot itself runs in a terminal, with two things to type:
 
-Call it with an id (`/semipilot add-csv-export`) to pick up where a change or goal stands: questions to answer, a
-plan waiting, a stopped run, a finished run to review.
+```
+semipilot "what I want"     start something, or correct the request that is open
+semipilot                   continue: whatever is next
+```
 
-- [references/triage.md](references/triage.md) — how it chooses the path, the size, the risk tier and the delivery
-- [references/goals.md](references/goals.md) — the goal.yaml format and what the scheduler guarantees
+The skill reads `semipilot status`, the reports and the commits, and walks you through the review. It never starts,
+approves, pushes or merges anything. You do not need it to use semiPilot.
+
+| File | Purpose |
+|---|---|
+| `SKILL.md` | What it explains, and what it never does |
+| `references/reading-the-report.md` | A change's report, section by section, in order of risk |
+| `references/stop-reasons.md` | Every reason a change stopped, and the next step |

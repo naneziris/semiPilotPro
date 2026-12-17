@@ -59,18 +59,18 @@ protect:
 Every block says what was blocked, why, and the way forward. The matched value itself never appears, only where it
 is and its first four characters.
 
-In the loop:
+In a change run by hand:
 
 ```
 Stopped: an agent changed a protected file or added what looks like a credential; nothing was committed  [protected_change]
   the implementer (T2): src/lib/db.ts:14 adds what looks like an AWS access key (AKIA…): credentials never go into
   the repository. Way forward: take the value out of the change and read it from the environment or a secret
   store. If the match is a false positive, narrow that pattern in `protect.diff_patterns` (`paths` / `exclude`) in
-  .semipilot/config.yaml. Nothing was committed; the attempt was discarded. Then `semipilot resume <feature>`.
+  .semipilot/config.yaml. Nothing was committed; the attempt was discarded. Then `semipilot`.
 ```
 
-The run stops instead of retrying: an agent reaching for credentials is something a person should see. The task's
-attempt does not count, and `resume` continues from that task. The report lists the finding in its checkpoint
+It stops instead of retrying: an agent reaching for credentials is something a person should see. In a stage, the change is
+undone and listed in the request with this reason, and the rest is built. The report lists the finding in its checkpoint
 (`protect`) and never the value.
 
 In a chore, the chore fails (`protected change: …` in `semipilot chore --history`) and its branch is dropped.

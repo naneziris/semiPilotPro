@@ -8,13 +8,16 @@ Writes (never overwrites your config or your instructions; --force refreshes onl
                                       claude  → .claude/skills/   (Claude Code)
     .claude/hooks/, .claude/settings.json   Claude Code only: hooks that hold the `protect:` rules in your own
                                     sessions (`semipilot hooks`; skip with --no-hooks)
+    scripts/kb/, docs/cards/ …      the knowledge layer (`semipilot kb init`; skip with --no-knowledge, off in private
+                                    mode): one short card per module, written by the loop with the code
     AGENTS.md                       one-page instructions every agent reads (only if no instructions file exists)
     CLAUDE.md                       `@.github/copilot-instructions.md` — only for Claude Code when that is your only
                                     instructions file (Claude Code reads AGENTS.md or CLAUDE.md, not Copilot's file)
-    openspec/schemas/semipilot/     the `semipilot` OpenSpec schema (0.5), when the project uses OpenSpec; and
+    openspec/schemas/semipilot/     the `semipilot` OpenSpec schema, when the project uses OpenSpec; and
     openspec/config.yaml            `schema: semipilot` as the project default (unless --per-change)
 
-OpenSpec itself is a prerequisite and is not initialised for you: run `openspec init` first.
+In a project without OpenSpec it first runs `openspec init --tools none` (no chat skills: semipilot needs only the
+folders and the CLI).
 """
 from __future__ import annotations
 
@@ -34,10 +37,10 @@ LEGACY_FILES = {
     ".github/agents/pilotinloop-planner.agent.md": "PilotInLoop roles are inlined into every call since v0.2",
     ".github/agents/pilotinloop-spec-critic.agent.md": "PilotInLoop roles are inlined into every call since v0.2",
     ".github/agents/pilotinloop-plan-critic.agent.md": "PilotInLoop roles are inlined into every call since v0.2",
-    ".github/prompts/refine-requirements.prompt.md": "replaced by the semipilot-refine skill (/semipilot-refine)",
-    ".github/prompts/spec-critic.prompt.md": "replaced by the semipilot-spec-critic skill (/semipilot-spec-critic)",
-    ".github/agents/refiner.agent.md": "replaced by the semipilot-refine skill",
-    ".github/agents/spec-critic.agent.md": "replaced by the semipilot-spec-critic skill",
+    ".github/prompts/refine-requirements.prompt.md": "replaced by `semipilot \"what I want\"`",
+    ".github/prompts/spec-critic.prompt.md": "the critic runs by itself since 0.7",
+    ".github/agents/refiner.agent.md": "replaced by `semipilot \"what I want\"`",
+    ".github/agents/spec-critic.agent.md": "the critic runs by itself since 0.7",
 }
 
 
@@ -78,6 +81,14 @@ def set_default_schema(repo: Path) -> bool:
     cfg.parent.mkdir(parents=True, exist_ok=True)
     cfg.write_text(new, encoding="utf-8")
     return True
+
+
+def init_openspec(repo: Path) -> bool:
+    """`openspec init --tools none` in a project without OpenSpec. False when the CLI is missing or it failed."""
+    if not osm.cli_available({}):
+        return False
+    r = osm.run_cli({}, repo, "init", "--tools", "none", timeout=120)
+    return r.returncode == 0 and osm.project_has_openspec(repo)
 
 
 def normalize_harness(name: Optional[str]) -> Optional[str]:
@@ -135,8 +146,8 @@ tests:
 #   wall_clock_seconds: 21600
 #   max_cost_usd: null     # stop a run at this spend (Copilot: needs cost.premium_request_usd, or use max_premium_requests)
 
-# How much a feature may do without you is `risk: low | medium | high` in its requirements (docs/autonomy.md).
-# A plan touching one of these paths runs at least at `medium` (it stops once for you to approve the plan).
+# How much a change may do without you follows its risk (docs/autonomy.md): low, medium or high.
+# A plan touching one of these paths is at least `medium`: its plan is part of what you approve.
 # Uncomment to set your own list ([] = none):
 # autonomy:
 #   escalate:
@@ -222,7 +233,7 @@ def set_private(cfg_file: Path, local_paths: Optional[list] = None) -> bool:
 
 def init(repo: Path, force: bool = False, harness: Optional[str] = None,
          skills_for: Optional[list] = None, private: bool = False, hooks: bool = True,
-         per_change: bool = False) -> tuple[Detected, list, dict]:
+         per_change: bool = False, knowledge: bool = True) -> tuple[Detected, list, dict]:
     """Returns (detected stack, [(action, path)], info) where info has harness, why, skills_for, notes."""
     repo = Path(repo).resolve()
     lay = Layout(repo)
@@ -232,8 +243,6 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
     chats = [normalize_harness(x) for x in (skills_for or [h])]
     notes: list = []
     if knowledge_layer_present(repo, {}):
-        notes.append("knowledge layer detected (docs/cards + scripts/kb): the skills and the loop use it; run the "
-                     "semipilot-scribe skill after each review")
         if kb_flavor(repo) == "node":
             notes.append("the knowledge layer still uses the Node scripts — `semipilot kb init --force` adds "
                          "scripts/kb/kb.py and switches the hook and CI to it (cards untouched)")
@@ -247,6 +256,9 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
     if private and set_private(lay.config) and report and report[-1] == ("skip", lay.config):
         report[-1] = ("update", lay.config)
     _write(lay.root / ".gitignore", "runs/\nlast-run\n", report)
+    cfg_now = yaml.safe_load(lay.config.read_text(encoding="utf-8")) or {}
+    if not osm.project_has_openspec(repo) and not cfg_now.get("private") and init_openspec(repo):
+        report.append(("write", repo / osm.OPENSPEC_DIR))
     if osm.project_has_openspec(repo):
         install_schema(repo, force, report)
         cfg_file = repo / osm.OPENSPEC_DIR / "config.yaml"
@@ -267,10 +279,8 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
             if v and not osm.tested(v):
                 notes.append(f"OpenSpec {v} is outside the range this semipilot was tested with ({osm.tested_range()})")
     else:
-        lay.features.mkdir(parents=True, exist_ok=True)
-        notes.append("OpenSpec is not set up in this project: since 0.5 features are OpenSpec changes. Run "
-                     "`openspec init` (it asks which chats to set up), then `semipilot init` again to install the "
-                     "semipilot schema. Until then the deprecated requirements.md flow still works.")
+        notes.append("OpenSpec is not set up in this project, and semipilot needs it: `npm i -g @fission-ai/openspec`, "
+                     "`openspec init --tools none`, then `semipilot init` again")
 
     for c in dict.fromkeys(chats):
         report += install_skills(repo, c, force=force)
@@ -279,10 +289,17 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
     if not (repo / main).exists():
         _write(repo / "AGENTS.md", agents_md(repo, d), report)
         main = "AGENTS.md"
+    layer = cfg_now.get("knowledge_layer") or {}
+    if knowledge and not cfg_now.get("private") and str(layer.get("mode", "auto")).lower() != "off":
+        from .kbcmd import kb_init
+        kb_report, kb_notes = kb_init(repo)
+        report += [r for r in kb_report if r[0] != "skip"]
+        notes += kb_notes
     if "claude" in chats or h == "claude":
         claude_md = repo / "CLAUDE.md"
-        if main == ".github/copilot-instructions.md" and not (repo / "AGENTS.md").exists() and not claude_md.exists():
-            _write(claude_md, "@.github/copilot-instructions.md\n", report)
+        if main == ".github/copilot-instructions.md" and not claude_md.exists():
+            also = "@AGENTS.md\n" if (repo / "AGENTS.md").exists() else ""
+            _write(claude_md, also + "@.github/copilot-instructions.md\n", report)
         elif claude_md.exists() and (repo / "AGENTS.md").exists() and "AGENTS.md" not in claude_md.read_text(encoding="utf-8"):
             notes.append("CLAUDE.md exists, so Claude Code will not read AGENTS.md — add a line `@AGENTS.md` to CLAUDE.md")
     if hooks and ("claude" in chats or h == "claude"):
@@ -303,7 +320,6 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
     for path, why_legacy in LEGACY_FILES.items():
         if (repo / path).exists():
             notes.append(f"{path} is no longer used ({why_legacy}); delete it when you are ready")
-    cfg_now = yaml.safe_load(lay.config.read_text(encoding="utf-8")) or {} if lay.config.exists() else {}
     if cfg_now.get("private") or ((cfg_now.get("git") or {}).get("local_paths")):
         from .config import load_config, local_set, sync_excludes
         excl = sync_excludes(repo, load_config(repo))

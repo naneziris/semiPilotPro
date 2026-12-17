@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 from semipilot.cli import main
@@ -42,12 +43,12 @@ def test_detect_unknown_leaves_todo(tmp_path):
     assert d.notes
 
 
-SKILL_NAMES = ["semipilot", "semipilot-knowledge", "semipilot-refine", "semipilot-run", "semipilot-scribe", "semipilot-spec-critic"]
+SKILL_NAMES = ["semipilot", "semipilot-knowledge", "semipilot-spec-critic"]
 
 
 def test_init_writes_only_what_is_needed_and_never_overwrites(tmp_path):
     repo = mkrepo(tmp_path, {"pyproject.toml": "[project]\nname='x'\n", ".github/copilot-instructions.md": "# mine\n"})
-    d, report, info = init(repo, harness="copilot")
+    d, report, info = init(repo, harness="copilot", knowledge=False)
     written = sorted(str(p.relative_to(repo)) for a, p in report if a == "write")
     assert written == sorted([".semipilot/config.yaml", ".semipilot/.gitignore"] + [f".agents/skills/{n}" for n in SKILL_NAMES])
     assert info["harness"] == "copilot" and info["instructions"] == ".github/copilot-instructions.md"
@@ -57,8 +58,36 @@ def test_init_writes_only_what_is_needed_and_never_overwrites(tmp_path):
     assert "harness: copilot" in (repo / ".semipilot/config.yaml").read_text()
     assert (repo / ".agents/skills/semipilot-knowledge/scripts/kb.py").exists()
     (repo / ".semipilot/config.yaml").write_text("checks: []\n")
-    init(repo)
+    init(repo, knowledge=False)
     assert (repo / ".semipilot/config.yaml").read_text() == "checks: []\n"  # re-run is a no-op
+
+
+def test_init_installs_the_knowledge_layer_and_keeps_its_script_current(tmp_path):
+    repo = mkrepo(tmp_path, {"pyproject.toml": "[project]\nname='x'\n"})
+    init(repo, harness="claude")
+    kb, vocab = repo / "scripts/kb/kb.py", repo / "docs/cards/_vocabulary.md"
+    assert kb.exists() and vocab.exists() and "knowledge-router" in (repo / "AGENTS.md").read_text()
+    r = subprocess.run([sys.executable, str(kb), "validate"], cwd=repo, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr                        # healthy before the first card exists
+    kb.write_text("# an older version\n")
+    vocab.write_text(vocab.read_text() + "- `billing` — invoices\n")
+    d, report, info = init(repo)
+    assert "def " in kb.read_text() and "`billing`" in vocab.read_text()  # the script is ours, the words are yours
+    assert ("update", kb) in report
+
+
+def test_init_leaves_the_knowledge_layer_out_in_private_mode(tmp_path):
+    repo = mkrepo(tmp_path, {"pyproject.toml": ""})
+    init(repo, harness="claude", private=True)
+    assert not (repo / "scripts/kb").exists() and not (repo / "docs").exists()
+
+
+def test_init_removes_the_skills_that_are_gone(tmp_path):
+    repo = mkrepo(tmp_path, {"pyproject.toml": "", ".claude/skills/semipilot-run/SKILL.md": "x",
+                             ".claude/skills/my-own/SKILL.md": "x"})
+    d, report, info = init(repo, harness="claude")
+    assert ("remove", repo / ".claude/skills/semipilot-run") in report
+    assert (repo / ".claude/skills/my-own/SKILL.md").exists()
 
 
 def test_init_for_claude_code(tmp_path):
@@ -75,13 +104,13 @@ def test_init_for_claude_code(tmp_path):
 def test_init_claude_with_only_copilot_instructions_gets_a_claude_md_pointer(tmp_path):
     repo = mkrepo(tmp_path, {".github/copilot-instructions.md": "# ours\n"})
     init(repo, harness="claude")
-    assert (repo / "CLAUDE.md").read_text().strip() == "@.github/copilot-instructions.md"
+    assert (repo / "CLAUDE.md").read_text().split() == ["@AGENTS.md", "@.github/copilot-instructions.md"]
 
 
 def test_init_skills_for_both_chats_and_switching_harness(tmp_path):
     repo = mkrepo(tmp_path, {"pyproject.toml": ""})
     d, report, info = init(repo, harness="copilot", skills_for=["copilot", "claude"])
-    assert (repo / ".agents/skills/semipilot-refine/SKILL.md").exists() and (repo / ".claude/skills/semipilot-refine/SKILL.md").exists()
+    assert (repo / ".agents/skills/semipilot-spec-critic/SKILL.md").exists() and (repo / ".claude/skills/semipilot-spec-critic/SKILL.md").exists()
     assert any("twice" in n for n in info["notes"])
     d, report, info = init(repo, harness="claude")  # existing config: only the harness line changes
     assert "harness: claude" in (repo / ".semipilot/config.yaml").read_text()
@@ -100,15 +129,13 @@ def test_cli_init_and_status(tmp_path, capsys):
     assert main(["--repo", str(repo), "init"]) == 0
     assert "detected: python" in capsys.readouterr().out
     assert main(["--repo", str(repo), "status"]) == 0
-    assert "no changes yet" in capsys.readouterr().out
-    feat = repo / ".semipilot/features/hello"
-    feat.mkdir(parents=True)
-    (feat / "requirements.md").write_text("---\nstatus: draft\n---\n# R\n")
+    assert "Nothing is being built" in capsys.readouterr().out
+    change = repo / "openspec/changes/hello"
+    change.mkdir(parents=True)
+    (change / ".openspec.yaml").write_text("schema: semipilot\n")
+    (change / "proposal.md").write_text("# Proposal: Hello\n")
     main(["--repo", str(repo), "status"])
-    assert "not approved" in capsys.readouterr().out
-    (feat / "requirements.md").write_text("---\nstatus: approved\n---\n# S\n## Acceptance criteria\n- x [check: a]\n")
-    main(["--repo", str(repo), "status"])
-    assert "requirements approved" in capsys.readouterr().out
+    assert "change drafted, not approved" in capsys.readouterr().out
     assert main(["--repo", str(repo), "doctor", "--offline"]) in (0, 1)
 
 
@@ -123,7 +150,7 @@ def test_init_here_and_root_discovery_in_a_subfolder(tmp_path, capsys, monkeypat
     out = capsys.readouterr().out
     assert "semipilot init → api" in out
     assert (api / ".semipilot" / "config.yaml").exists()
-    assert any((api / d / "semipilot-refine" / "SKILL.md").exists() for d in (".agents/skills", ".claude/skills"))
+    assert any((api / d / "semipilot-spec-critic" / "SKILL.md").exists() for d in (".agents/skills", ".claude/skills"))
     assert not (repo / ".semipilot").exists() and not (repo / ".agents").exists() and not (repo / ".claude").exists()
     # after init: found from anywhere inside the project, and the git root is still not it
     (api / "src").mkdir()
@@ -136,21 +163,36 @@ def test_init_here_and_root_discovery_in_a_subfolder(tmp_path, capsys, monkeypat
 def test_rerun_refreshes_skills_from_another_version_but_never_the_config(tmp_path):
     repo = mkrepo(tmp_path, {"pyproject.toml": ""})
     init(repo, harness="claude")
-    skill = repo / ".claude/skills/semipilot-refine/SKILL.md"
-    skill.write_text(skill.read_text().replace('version: "0.6.1"', 'version: "0.1.9"'))
+    skill = repo / ".claude/skills/semipilot-spec-critic/SKILL.md"
+    skill.write_text(skill.read_text().replace('version: "0.7.0"', 'version: "0.1.9"'))
     (repo / ".semipilot/config.yaml").write_text("harness: claude\nchecks: [{name: t, cmd: x}]\n")
     d, report, info = init(repo, force=True)
-    assert ("update", repo / ".claude/skills/semipilot-refine") in report
-    assert 'version: "0.6.1"' in skill.read_text()
+    assert ("update", repo / ".claude/skills/semipilot-spec-critic") in report
+    assert 'version: "0.7.0"' in skill.read_text()
     assert (repo / ".semipilot/config.yaml").read_text() == "harness: claude\nchecks: [{name: t, cmd: x}]\n"
     d, report, info = init(repo)
-    assert ("skip", repo / ".claude/skills/semipilot-refine") in report  # current version: kept
+    assert ("skip", repo / ".claude/skills/semipilot-spec-critic") in report  # current version: kept
 
 
 def test_init_never_downgrades_newer_skills(tmp_path):
     repo = mkrepo(tmp_path, {"pyproject.toml": ""})
     init(repo, harness="claude")
-    skill = repo / ".claude/skills/semipilot-run/SKILL.md"
-    skill.write_text(skill.read_text().replace('version: "0.6.1"', 'version: "0.9.0"'))
+    skill = repo / ".claude/skills/semipilot-knowledge/SKILL.md"
+    skill.write_text(skill.read_text().replace('version: "0.7.0"', 'version: "0.9.0"'))
     d, report, info = init(repo)
-    assert ("skip", repo / ".claude/skills/semipilot-run") in report and 'version: "0.9.0"' in skill.read_text()
+    assert ("skip", repo / ".claude/skills/semipilot-knowledge") in report and 'version: "0.9.0"' in skill.read_text()
+
+
+def test_init_sets_up_openspec_when_its_cli_is_there(tmp_path, monkeypatch):
+    from semipilot import initcmd
+    repo = mkrepo(tmp_path, {"pyproject.toml": ""})
+
+    def fake(r):
+        (r / "openspec").mkdir()
+        (r / "openspec" / "config.yaml").write_text("schema: spec-driven\n")
+        return True
+    monkeypatch.setattr(initcmd, "init_openspec", fake)
+    d, report, info = init(repo, harness="claude")
+    assert info["openspec"] and ("write", repo / "openspec") in report
+    assert (repo / "openspec/schemas/semipilot/schema.yaml").exists()
+    assert "schema: semipilot" in (repo / "openspec/config.yaml").read_text()

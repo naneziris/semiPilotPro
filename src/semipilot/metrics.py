@@ -84,7 +84,7 @@ def collect(repo: Path) -> list[dict]:
     rows, seen = [], set()
     paths = [(slug, lay.progress(slug)) for slug in lay.list_features()]
     paths += [(cid, d / osm.SP_SUBDIR / "implementation-progress.json") for cid, d in osm.list_archived(repo)]
-    for slug, path in paths:  # keyed by change id: active and archived changes, and v7 features
+    for slug, path in paths:  # keyed by change id: active and archived changes
         if not path.exists() or str(path) in seen:
             continue
         seen.add(str(path))

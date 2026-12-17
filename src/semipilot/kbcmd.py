@@ -3,9 +3,9 @@
     semipilot kb init [--system <prefix>] [--force]     install scripts, templates, hook and CI into the project
     semipilot kb validate | index [--check] | resolve --tags a,b | drift | guard | catchup [--mark]
 
-`kb init` never overwrites knowledge content (cards, vocabulary, docs, instructions). `--force` refreshes only the
-mechanical files semipilot owns: scripts/kb/kb.py, the pre-commit hook and the CI workflow — which is also how a
-knowledge layer installed with the earlier Node scripts is upgraded.
+`semipilot init` runs `kb init` for you. It never overwrites knowledge content (cards, vocabulary, docs, instructions);
+scripts/kb/kb.py is always brought to this version. `--force` also refreshes the pre-commit hook and the CI workflow,
+which is how a knowledge layer installed with the earlier Node scripts is upgraded.
 """
 from __future__ import annotations
 
@@ -44,9 +44,10 @@ def kb_init(project: Path, system: str = "", force: bool = False) -> tuple[list,
     report: list = []
     notes: list = []
 
-    def put(rel_dest: Path, content: str, mechanical: bool = False, executable: bool = False) -> None:
+    def put(rel_dest: Path, content: str, mechanical: bool = False, executable: bool = False,
+            refresh: bool = False) -> None:
         dest = rel_dest
-        if dest.exists() and not (force and mechanical):
+        if dest.exists() and (not (refresh or force and mechanical) or dest.read_text(encoding="utf-8") == content):
             report.append(("skip", dest))
             return
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +60,8 @@ def kb_init(project: Path, system: str = "", force: bool = False) -> tuple[list,
     def sub(text: str) -> str:
         return text.replace("{{SYSTEM}}", system).replace("{{REPO_NAME}}", project.name)
 
-    put(project / "scripts/kb/kb.py", kb_script().read_text(encoding="utf-8"), mechanical=True, executable=True)
+    put(project / "scripts/kb/kb.py", kb_script().read_text(encoding="utf-8"), mechanical=True, executable=True,
+        refresh=True)  # semipilot owns the script: the project always has the one this version knows
     put(project / "scripts/kb/kb.config.json", template("kb.config.json"))
     put(project / ".githooks/pre-commit", template("pre-commit"), mechanical=True, executable=True)
     # one workflow per project: a second project in the same monorepo gets its own file, never the first one's

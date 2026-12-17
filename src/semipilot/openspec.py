@@ -1,7 +1,6 @@
 """OpenSpec adapter: read an OpenSpec change folder into what the loop needs, write approval and progress back.
 
-From 0.5 a feature can be an OpenSpec change (`openspec/changes/<id>/`) instead of a v7 requirements folder. OpenSpec
-owns the change — proposal, spec deltas, design, tasks, the lifecycle and the lasting `openspec/specs/`. semiPilot
+A change is an OpenSpec change (`openspec/changes/<id>/`). OpenSpec owns it — proposal, spec deltas, design, tasks, the lifecycle and the lasting `openspec/specs/`. semiPilot
 only reads it, adds files under the change's `semipilot/` subfolder, and ticks `tasks.md` boxes as tasks are verified.
 
     openspec/changes/<id>/
@@ -447,7 +446,7 @@ class Change:
         old, new = a.get("files") or {}, self.file_hashes()
         changed = sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
         return [f"changed after approval: {', '.join(changed) or '(files differ)'} — an edit after approval needs a "
-                f"new approval (`/semipilot {self.id}` in the chat, then `approve`)"]
+                f"new approval (`semipilot spec critique {self.id}`, then `semipilot spec approve {self.id}`)"]
 
     # ------------------------------------------------------------------ interactive delivery
     @property
@@ -464,7 +463,7 @@ class Change:
 
     # ------------------------------------------------------------------ for the loop
     def requirements_text(self, tag_regex: str = DEFAULT_TAG_REGEX) -> str:
-        """The change as the v7 requirements text the orchestrator already understands (in memory only): frontmatter
+        """The change as the one text the orchestrator reads (in memory only): frontmatter
         (status, risk, type, issue), the title, the tags and one tagged acceptance criterion per scenario."""
         risk, _ = self.risk()
         status = "approved" if not self.approval_problems() else "draft"

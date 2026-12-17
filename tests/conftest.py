@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -7,10 +8,13 @@ from pathlib import Path
 import pytest
 
 from semipilot import orchestrator as orch
+from semipilot import openspec as osm
 from semipilot.config import load_config
+from semipilot.initcmd import schema_source
 
 HERE = Path(__file__).resolve().parent
 FAKE = HERE / "fake_agent.py"
+FAKE_OPENSPEC = HERE / "fake_openspec.py"
 FEATURE = "calc"
 HARNESSES = ("copilot", "claude")
 
@@ -24,17 +28,61 @@ ERRORS = {
                "quota": "You've hit your session limit · resets 3:45pm"},
 }
 
-SPEC = """---
-feature: calc
-status: approved
----
-# Requirement: calc
+CHANGE_PROPOSAL = """# Proposal: Calc
 
-Add two tiny pure functions.
+## Why
 
-## Acceptance criteria
-- add(a, b) returns the sum [check: test_add]
-- mul(a, b) returns the product [check: test_mul]
+The project needs two tiny pure functions.
+
+## What Changes
+
+- Add `add` and `mul`.
+
+## Capabilities
+
+### New Capabilities
+- `calc`: arithmetic helpers
+
+### Modified Capabilities
+
+## Impact
+
+- New calc package.
+
+## Risk
+
+low — the tests would not catch overflow on very large integers.
+"""
+
+CHANGE_SPEC = """# Spec Delta
+
+## Purpose
+
+Arithmetic helpers the rest of the project builds on.
+
+## ADDED Requirements
+
+### Requirement: Addition
+The system SHALL add two integers.
+
+#### Scenario: Sum of two numbers [check: test_add]
+- **WHEN** add is called with 2 and 3
+- **THEN** it returns 5
+
+### Requirement: Multiplication
+The system SHALL multiply two integers.
+
+#### Scenario: Product of two numbers [check: test_mul]
+- **WHEN** mul is called with 2 and 3
+- **THEN** it returns 6
+"""
+
+CHANGE_TASKS = """# Tasks
+
+## 1. Arithmetic
+
+- [ ] 1.1 Add the add function; verify test_add passes
+- [ ] 1.2 Add the mul function; verify test_mul passes
 """
 
 NO_QUESTIONS = "# Open questions — calc\n\nNone — the spec is complete enough to plan.\n"
@@ -84,8 +132,22 @@ def write(path, content):
     return {"write": path, "content": content}
 
 
+def write_change(change_dir: Path, risk: str = "low", **lines) -> None:
+    """The `calc` change: two requirements, one tagged scenario each. `lines`: proposal lines such as Type="fix"."""
+    (change_dir / "specs" / "calc").mkdir(parents=True, exist_ok=True)
+    (change_dir / ".openspec.yaml").write_text("schema: semipilot\ncreated: 2026-12-01\n")
+    extra = "".join(f"\n{k.capitalize()}: {v}\n" for k, v in lines.items())
+    (change_dir / "proposal.md").write_text(CHANGE_PROPOSAL.replace("low —", f"{risk} —") + extra)
+    (change_dir / "specs" / "calc" / "spec.md").write_text(CHANGE_SPEC)
+    (change_dir / "design.md").write_text("# Design\n\n## Context\n\nTwo modules.\n")
+    (change_dir / "tasks.md").write_text(CHANGE_TASKS)
+
+
 class Harness:
-    def __init__(self, tmp_path: Path, subdir: str = "", harness: str = "copilot"):
+    """A throwaway repo with `calc` as an approved OpenSpec change (semipilot schema)."""
+    covers = False  # must a plan name the tasks.md items it covers?
+
+    def __init__(self, tmp_path: Path, subdir: str = "", harness: str = "copilot", approve: bool = True):
         self.harness = harness
         self.err = ERRORS[harness]
         # subdir="apps/api": the project is a subfolder of the git repository (monorepo layout)
@@ -100,9 +162,17 @@ class Harness:
         self._git("init", "-q", "-b", "main")
         self._git("config", "user.email", "t@t")
         self._git("config", "user.name", "t")
-        self.feat = self.repo / ".semipilot" / "features" / FEATURE
-        self.feat.mkdir(parents=True)
-        (self.feat / "requirements.md").write_text(SPEC)
+        os_dir = self.repo / "openspec"
+        (os_dir / "specs").mkdir(parents=True)
+        (os_dir / "changes" / "archive").mkdir(parents=True)
+        (os_dir / "config.yaml").write_text("schema: semipilot\n")
+        shutil.copytree(schema_source(), os_dir / "schemas" / "semipilot")
+        self.change_dir = os_dir / "changes" / FEATURE
+        write_change(self.change_dir)
+        self.feat = self.change_dir / "semipilot"
+        if approve:
+            self.approve()
+        (self.repo / ".semipilot").mkdir()
         (self.repo / ".semipilot" / ".gitignore").write_text("runs/\nlast-run\n")
         (self.git_root / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
         self._git("add", "-A")
@@ -121,7 +191,16 @@ class Harness:
             {"name": "build", "cmd": f"{sys.executable} -c \"import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path('calc').rglob('*.py')]\""},
             {"name": "tests", "cmd": f"{sys.executable} -B -m pytest -q -p no:cacheprovider {{task_tests}}"},
         ]
+        self.cfg["openspec"] = {"command": f"{sys.executable} {FAKE_OPENSPEC}", "validate": True, "strict": False,
+                                "require_tasks_coverage": self.covers, "eval_on_archive": True}
+        self.os_calls = tmp_path / "openspec-calls.jsonl"
+        os.environ["FAKE_OPENSPEC_CALLS"] = str(self.os_calls)
+        os.environ.pop("FAKE_OPENSPEC_INVALID", None)
         self.sleeps = []
+
+    def approve(self):
+        c = osm.find(self.repo, FEATURE)
+        c.write_approval("Tester <t@t>", c.risk()[0] or "low")
 
     def _git(self, *a):
         return subprocess.run(["git", *a], cwd=self.git_root, capture_output=True, text=True, check=True).stdout
@@ -150,10 +229,10 @@ class Harness:
     def loop(self, cfg=None):
         return orch.Loop(self.repo, cfg or self.cfg, FEATURE, sleep_fn=self.sleeps.append)
 
-    def set_spec(self, **frontmatter):
-        """Rewrite the approved spec with extra frontmatter keys (e.g. risk="medium") and commit it."""
-        extra = "".join(f"{k}: {v}\n" for k, v in frontmatter.items())
-        (self.feat / "requirements.md").write_text(SPEC.replace("status: approved\n", "status: approved\n" + extra))
+    def set_spec(self, **kw):
+        """Rewrite the change with another risk tier or proposal lines (risk="medium", type="fix"), approve, commit."""
+        write_change(self.change_dir, **kw)
+        self.approve()
         self._git("add", "-A")
         self._git("commit", "-q", "-m", "spec")
 
@@ -219,107 +298,22 @@ def h_sub(tmp_path, request):
 
 
 # ---------------------------------------------------------------- OpenSpec changes (0.5)
-FAKE_OPENSPEC = HERE / "fake_openspec.py"
-
-CHANGE_PROPOSAL = """# Proposal: Calc
-
-## Why
-
-The project needs two tiny pure functions.
-
-## What Changes
-
-- Add `add` and `mul`.
-
-## Capabilities
-
-### New Capabilities
-- `calc`: arithmetic helpers
-
-### Modified Capabilities
-
-## Impact
-
-- New calc package.
-
-## Risk
-
-low — the tests would not catch overflow on very large integers.
-"""
-
-CHANGE_SPEC = """# Spec Delta
-
-## Purpose
-
-Arithmetic helpers the rest of the project builds on.
-
-## ADDED Requirements
-
-### Requirement: Addition
-The system SHALL add two integers.
-
-#### Scenario: Sum of two numbers [check: test_add]
-- **WHEN** add is called with 2 and 3
-- **THEN** it returns 5
-
-### Requirement: Multiplication
-The system SHALL multiply two integers.
-
-#### Scenario: Product of two numbers [check: test_mul]
-- **WHEN** mul is called with 2 and 3
-- **THEN** it returns 6
-"""
-
-CHANGE_TASKS = """# Tasks
-
-## 1. Arithmetic
-
-- [ ] 1.1 Add the add function; verify test_add passes
-- [ ] 1.2 Add the mul function; verify test_mul passes
-"""
-
 PLAN_OS = json.loads(json.dumps(PLAN))
 PLAN_OS["tasks"][0]["covers"] = ["1.1"]
 PLAN_OS["tasks"][1]["covers"] = ["1.2"]
 
 
 class OpenSpecHarness(Harness):
-    """The same throwaway repo, with the feature as an approved OpenSpec change `calc` (semipilot schema)."""
+    """The same repo, where the plan must cover every tasks.md item (the default in real projects)."""
+    covers = True
 
     def __init__(self, tmp_path: Path, harness: str = "copilot", approve: bool = True):
-        super().__init__(tmp_path, harness=harness)
-        import shutil
-        from semipilot import openspec as osm
-        from semipilot.initcmd import schema_source
-        shutil.rmtree(self.repo / ".semipilot" / "features")
-        os_dir = self.repo / "openspec"
-        (os_dir / "specs").mkdir(parents=True)
-        (os_dir / "changes" / "archive").mkdir(parents=True)
-        (os_dir / "config.yaml").write_text("schema: semipilot\n")
-        shutil.copytree(schema_source(), os_dir / "schemas" / "semipilot")
-        self.change_dir = os_dir / "changes" / FEATURE
-        (self.change_dir / "specs" / "calc").mkdir(parents=True)
-        (self.change_dir / ".openspec.yaml").write_text("schema: semipilot\ncreated: 2026-12-01\n")
-        (self.change_dir / "proposal.md").write_text(CHANGE_PROPOSAL)
-        (self.change_dir / "specs" / "calc" / "spec.md").write_text(CHANGE_SPEC)
-        (self.change_dir / "design.md").write_text("# Design\n\n## Context\n\nTwo modules.\n")
-        (self.change_dir / "tasks.md").write_text(CHANGE_TASKS)
-        self.feat = self.change_dir / "semipilot"
-        if approve:
-            osm.find(self.repo, FEATURE).write_approval("Tester <t@t>", "low")
-        self._git("add", "-A")
-        self._git("commit", "-q", "-m", "openspec change")
-        self.cfg["openspec"] = {"command": f"{sys.executable} {FAKE_OPENSPEC}", "validate": True, "strict": False,
-                                "require_tasks_coverage": True, "eval_on_archive": True}
-        self.os_calls = tmp_path / "openspec-calls.jsonl"
-        os.environ["FAKE_OPENSPEC_CALLS"] = str(self.os_calls)
-        os.environ.pop("FAKE_OPENSPEC_INVALID", None)
+        super().__init__(tmp_path, harness=harness, approve=approve)
 
     def scenario(self, planner=None, **kw):
         super().scenario(planner=planner or [step(stdout=json.dumps(PLAN_OS))], **kw)
 
     def change(self):
-        from semipilot import openspec as osm
         return osm.find(self.repo, FEATURE)
 
     def ticks(self, ref="HEAD"):
@@ -337,3 +331,10 @@ def hs(tmp_path, request):
 def hsc(tmp_path):
     """The OpenSpec repo on the Copilot harness only."""
     return OpenSpecHarness(tmp_path, harness="copilot")
+
+
+@pytest.fixture(autouse=True)
+def no_real_openspec(monkeypatch):
+    """`semipilot init` must not find an OpenSpec CLI that happens to be installed on this machine."""
+    from semipilot import initcmd
+    monkeypatch.setattr(initcmd, "init_openspec", lambda repo: False)

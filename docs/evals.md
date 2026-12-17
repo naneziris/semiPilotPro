@@ -19,7 +19,7 @@ harness-evals/
   evals.yaml                 runs: 3                (optional; also `variants: [base, …]`)
   login-redirect/
     task.yaml
-    requirements.md          approved, with tagged criteria: exactly what the loop gets
+    change/                  an OpenSpec change (semipilot schema): exactly what the loop gets
     open-questions.md        optional: the planner's questions, answered (else the run logs assumptions)
     repo/                    the code before the work
     hidden/                  optional: copied in only after the run (acceptance tests no agent sees)
@@ -36,24 +36,25 @@ accept:                              # after the run, with hidden/ copied in: al
 timeout_minutes: 60
 ```
 
-A good task is one feature the loop should finish in one run, taken from real past work: the commit before the work
-is `source.ref`, the ask is `requirements.md`, and the proof is a test written from the merged result and put in
+A good task is one change the loop should finish in one run, taken from real past work: the commit before the work
+is `source.ref`, the ask is `change/`, and the proof is a test written from the merged result and put in
 `hidden/`, so the loop's own test-writer cannot see it. The acceptance commands decide; the loop's own checks
 passing is not enough.
 
 ## A task from an archived OpenSpec change
 
-Writing tasks by hand is the expensive part of evals. From 0.5 every archived change can become one:
+Writing tasks by hand is the expensive part of evals. Every change semiPilot builds is prepared as one, without an agent call. It
+stays a `draft` until it has a hidden test. Let an independent agent write that test when you want to use it:
 
 ```bash
-semipilot eval --from-change export-orders-csv      # also run by `semipilot archive` (openspec.eval_on_archive)
+semipilot eval --from-change export-orders-csv      --force   # writes the hidden test (one agent call)
 ```
 
 ```
 harness-evals/export-orders-csv/
   task.yaml            source: {git: <repo>, ref: <the run's base commit>}; accept: the hidden test's command;
                        config: {openspec: {validate: false}}; from_change: {id, merged, base, hidden_test_model}
-  change/              the archived change folder — the trial's input (approval kept; every tasks.md box unticked)
+  change/              the archived change folder — the trial's input (every tasks.md box unticked)
   open-questions.md    the answers the run had
   hidden/              the hidden acceptance test — only if it passed the gate
   hidden-draft/        the rejected attempt, when it did not

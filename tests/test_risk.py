@@ -22,7 +22,7 @@ def test_assess_declared_default_and_escalation(hc):
     cfg = hc.cfg
     assert risk.assess({}, cfg)["effective"] == "low" and risk.assess({}, cfg)["declared"] is None
     r = risk.assess({"risk": "High"}, cfg)
-    assert r["effective"] == "high" and r["gates"] == {"plan_approval": True, "task_review": True}
+    assert r["effective"] == "high" and r["gates"] == {"plan_approval": True, "task_review": False}
     # the plan's paths can raise the tier, never lower it
     r = risk.assess({"risk": "low"}, cfg, ["src/auth/session.py", "src/ui/button.py"])
     assert r["effective"] == "medium" and r["escalated_by"] == ["src/auth/session.py"]
@@ -49,10 +49,14 @@ def test_invalid_risk_is_refused_before_anything_is_spent(hc):
 
 def test_require_risk_refuses_requirements_without_a_tier(hc):
     hc.cfg["autonomy"]["require_risk"] = True
+    p = hc.change_dir / "proposal.md"
+    p.write_text(p.read_text().split("## Risk")[0])
+    hc.approve()
+    hc.git("commit", "-qam", "no risk")
     hc.scenario()
     with pytest.raises(orch.PreflightError) as e:
         hc.run()
-    assert "names no risk tier" in str(e.value)
+    assert "no `## Risk` section" in str(e.value)
     hc.set_spec(risk="low")
     _, reason = hc.run()
     assert reason == "completed"
@@ -60,7 +64,6 @@ def test_require_risk_refuses_requirements_without_a_tier(hc):
 
 # ---------------------------------------------------------------- low: nothing stops the run
 def test_low_risk_runs_straight_through(h):
-    h.set_spec(risk="low")
     h.scenario()
     _, reason = h.run()
     assert reason == "completed"
@@ -130,8 +133,8 @@ def test_plan_touching_a_sensitive_path_raises_the_tier(hc):
     _, reason = hc.run()
     assert reason == "plan_approval"
     r = hc.progress()["risk"]
-    assert r["declared"] is None and r["effective"] == "medium" and "calc/add.py" in r["escalated_by"]
-    assert "raised from the default" in hc.report()
+    assert r["declared"] == "low" and r["effective"] == "medium" and "calc/add.py" in r["escalated_by"]
+    assert "raised from low" in hc.report()
 
 
 def test_an_approved_plan_that_changes_needs_approval_again(hc):
@@ -148,8 +151,9 @@ def test_an_approved_plan_that_changes_needs_approval_again(hc):
     assert reason == "plan_approval"
 
 
-# ---------------------------------------------------------------- high: one stop after every task
-def test_high_risk_stops_after_each_task_until_the_last(h):
+# ---------------------------------------------------------------- task_review: one stop after every task
+def test_task_review_stops_after_each_task_until_the_last(h):
+    h.cfg["autonomy"]["tiers"]["high"]["task_review"] = True
     h.set_spec(risk="high")
     h.scenario()
     _, reason = h.run()
@@ -170,6 +174,7 @@ def test_high_risk_stops_after_each_task_until_the_last(h):
 
 
 def test_rejecting_a_task_at_its_review_redoes_it(hc):
+    hc.cfg["autonomy"]["tiers"]["high"]["task_review"] = True
     hc.set_spec(risk="high")
     hc.scenario()
     hc.run()

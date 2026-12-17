@@ -1,7 +1,7 @@
 {
   "name": "semipilot",
-  "version": "0.6.1",
-  "description": "semiPilot skill pack for OpenSpec: Gate 1 review of an OpenSpec change with a hash-pinned approval, operate the unattended PilotInLoop build loop (instead of /openspec-apply-change), keep a deterministic knowledge layer (module cards + kb.py) in sync. Also the deprecated v7 refine skill.",
+  "version": "0.7.0",
+  "description": "semiPilot skill pack: explain and review what semiPilot built, review one OpenSpec change by hand, build a knowledge layer for an existing codebase.",
   "author": {
     "name": "Nikos Aneziris",
     "url": "https://github.com/naneziris"

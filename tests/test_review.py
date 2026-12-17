@@ -81,7 +81,7 @@ def test_reviewer_runs_once_after_the_last_task_and_opens_the_report(h):
     assert rep.index("## 0. Review packet") < rep.index("## 1. Assumptions")
     assert "Reviewer agent: **ship**" in rep and "### Read first" in rep
     assert "calc/add.py — the only logic" in rep                # the reviewer's read-first list
-    assert "### Evidence per acceptance criterion" in rep and "`tests/test_calc.py`" in rep
+    assert "### Evidence per scenario" in rep and "`tests/test_calc.py`" in rep
     assert "### Where the change is" in rep and "| `calc/add.py` | +2/-0 | T1 |" in rep
     assert "### Reading order" in rep and f"git show {h.task('T1')['commit'][:8]}" in rep
     assert "it points, it does not decide" in rep

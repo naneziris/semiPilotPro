@@ -45,39 +45,16 @@ def load_config(repo: Path, path: Optional[Path] = None) -> dict:
             cfg[section]["plan-fidelity-critic"] = old["spec-critic"]
     cfg["_path"] = str(user_path)
     cfg["_user"] = user
-    apply_goal_env(cfg)
     return cfg
 
 
-def apply_goal_env(cfg: dict) -> None:
-    """A run started by a goal's scheduler (goal.py) gets the goal in $SEMIPILOT_GOAL: its id, the paths the change
-    may touch, the branch its request targets, and its share of the goal's budget (only ever lowers a cap)."""
-    import json
-    import os
-    raw = os.environ.get("SEMIPILOT_GOAL")
-    if not raw:
-        return
-    try:
-        g = json.loads(raw)
-    except ValueError:
-        return
-    if not isinstance(g, dict):
-        return
-    cfg["_goal"] = {k: g.get(k) for k in ("id", "scope", "base") if g.get(k)}
-    for key, cap in (g.get("budget") or {}).items():
-        if key in ("max_cost_usd", "max_premium_requests") and cap:
-            mine = cfg["budget"].get(key)
-            cfg["budget"][key] = min(float(mine), float(cap)) if mine else float(cap)
-
-
 class Layout:
-    """Where semipilot keeps things inside a repo. One feature = one folder; everything human-facing is
-    Markdown next to each other, everything noisy is untracked under runs/."""
+    """Where semipilot keeps things inside a repo: next to each OpenSpec change in its `semipilot/` subfolder (archived
+    with it), and everything noisy untracked under `.semipilot/runs/`."""
 
     def __init__(self, repo: Path):
         self.repo = Path(repo).resolve()
         self.root = self.repo / SEMIPILOT_DIR
-        self.features = self.root / "features"
         self.runs = self.root / "runs"
         self.config = self.root / CONFIG_FILE
         self.last_run = self.root / "last-run"
@@ -88,13 +65,8 @@ class Layout:
     def rel(self, p: Path) -> str:
         return str(p.relative_to(self.repo))
 
-    # Artifact names are the semiPilotPro / PilotInLoop v2 names on purpose — do not rename.
-    LEGACY_DIR = ".github/requirements"   # single-feature layout of the manual pipeline
-
-    # ---- OpenSpec changes (0.5): a feature id that names `openspec/changes/<id>/` is that change. semiPilot's files
-    # for it live in the change's `semipilot/` subfolder, so they are archived with it.
     def change_dir(self, slug: str) -> Optional[Path]:
-        """The change folder for `slug`: active first, then the newest archived one; None for a v7 feature."""
+        """The change folder for `slug`: active first, then the newest archived one; None when there is none."""
         from . import openspec
         return openspec.active_dir(self.repo, slug) or openspec.archived_dir(self.repo, slug)
 
@@ -102,29 +74,15 @@ class Layout:
         return self.change_dir(slug) is not None
 
     def spec_root(self, slug: str) -> Path:
-        """Where the human's spec work lives: the change folder, or the v7 feature folder."""
-        d = self.change_dir(slug)
-        return d if d else self.feature_dir(slug)
+        """Where the spec lives: the change folder (the one that would exist, for an unknown id)."""
+        from . import openspec
+        return self.change_dir(slug) or self.repo / openspec.CHANGES_DIR / slug
 
     def feature_dir(self, slug: str) -> Path:
-        """Per-feature folder. For an OpenSpec change: `openspec/changes/<id>/semipilot/`. If the manual pipeline's
-        single `.github/requirements/requirements.md` exists and the per-feature file does not, that legacy folder
-        is used so `@refiner` output is picked up as-is."""
-        cd = self.change_dir(slug)
-        if cd is not None:
-            return cd / "semipilot"
-        new = self.features / slug
-        legacy = self.repo / self.LEGACY_DIR
-        if not (new / "requirements.md").exists() and (legacy / "requirements.md").exists():
-            return legacy
-        return new
+        return self.spec_root(slug) / "semipilot"
 
     def requirements(self, slug: str) -> Path:
-        """The approved spec: v7 `requirements.md`, or the change's `proposal.md` for an OpenSpec change."""
-        cd = self.change_dir(slug)
-        if cd is not None:
-            return cd / "proposal.md"
-        return self.feature_dir(slug) / "requirements.md"
+        return self.spec_root(slug) / "proposal.md"
 
     def open_questions(self, slug: str) -> Path:
         return self.feature_dir(slug) / "open-questions.md"
@@ -151,19 +109,10 @@ class Layout:
         """Paths the orchestrator owns; never counted in scope/diff checks, committed as state."""
         return [self.rel(self.feature_dir(slug)) + "/", self.rel(self.runs) + "/"]
 
-    def list_v7_features(self) -> list[str]:
-        return sorted(p.name for p in self.features.iterdir() if p.is_dir()) if self.features.exists() else []
-
-    def list_changes(self) -> list[str]:
+    def list_features(self) -> list[str]:
+        """The active OpenSpec changes."""
         from . import openspec
         return openspec.list_active(self.repo)
-
-    def list_features(self) -> list[str]:
-        """Active OpenSpec changes and v7 feature folders (a v7 folder whose id is also a change is that change)."""
-        return sorted(set(self.list_v7_features()) | set(self.list_changes()))
-
-    def has_legacy_requirements(self) -> bool:
-        return (self.repo / self.LEGACY_DIR / "requirements.md").exists()
 
 
 KB_PY = "scripts/kb/kb.py"

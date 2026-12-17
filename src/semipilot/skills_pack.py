@@ -15,7 +15,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Optional
 
-SKILLS = ("semipilot", "semipilot-refine", "semipilot-spec-critic", "semipilot-run", "semipilot-scribe", "semipilot-knowledge")
+SKILLS = ("semipilot", "semipilot-spec-critic", "semipilot-knowledge")
+RETIRED = ("semipilot-refine", "semipilot-run", "semipilot-scribe")  # installed by versions before 0.7
 
 # Project-level skill folders each harness's chat reads (and the CLI where it differs).
 #   GitHub Copilot — VS Code chat (Copilot harness) and Copilot CLI both read `.agents/skills/` (also `.github/skills/`);
@@ -27,12 +28,12 @@ IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "Thumbs.db"
 def skills_root() -> Path:
     try:
         packaged = Path(str(resources.files("semipilot").joinpath("skills")))
-        if (packaged / "semipilot-refine" / "SKILL.md").exists():
+        if (packaged / "semipilot" / "SKILL.md").exists():
             return packaged
     except (ModuleNotFoundError, TypeError):  # pragma: no cover
         pass
     checkout = Path(__file__).resolve().parents[2] / "skills"
-    if (checkout / "semipilot-refine" / "SKILL.md").exists():
+    if (checkout / "semipilot" / "SKILL.md").exists():
         return checkout
     raise FileNotFoundError("semipilot's skills/ folder is missing — reinstall, or keep the downloaded folder whole")
 
@@ -90,4 +91,8 @@ def install_skills(project: Path, harness: str, force: bool = False, names: Opti
             shutil.rmtree(dest)
         shutil.copytree(src, dest, ignore=IGNORE)
         report.append((action, dest))
+    for name in RETIRED if names is None else ():
+        if (dest_root / name / "SKILL.md").exists():
+            shutil.rmtree(dest_root / name)
+            report.append(("remove", dest_root / name))
     return report

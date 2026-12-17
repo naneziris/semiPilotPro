@@ -40,8 +40,8 @@ python3 scripts/kb/kb.py catchup [--mark]            # cards teammates' changes 
 3. Read ONLY what it returned. If a module you know is involved is missing, fix the card (a missing `depends_on` or
    tag) — don't quietly work around it, or the layer rots.
 
-In agent chat, the `semipilot-knowledge` skill's *impact* workflow does this end to end, and semiPilot's
-`semipilot-refine` skill does it as part of writing requirements.
+In agent chat, the `semipilot-knowledge` skill's *impact* workflow does this end to end. semiPilot does it
+by itself for every change it builds.
 
 ## Workflow 2 — after changing code
 
@@ -53,7 +53,7 @@ Stale cards are the #1 failure mode — confidently wrong metadata is worse than
    stale one).
 3. `drift` tells you when your imports now cross a card boundary you didn't declare. Declare it, or question the import.
 
-After a semiPilot run, the `semipilot-scribe` skill does this from the planner's *Knowledge Updates Required* list.
+A change built by semiPilot has already done this, in the commit that changed the code.
 
 ## Workflow 3 — adding a module
 

@@ -1,10 +1,6 @@
-"""OpenSpec change lifecycle commands: `semipilot spec approve`, `semipilot verify`, `semipilot archive`,
-`semipilot migrate`.
-
-    /openspec-propose ─▶ /semipilot-spec-critic ─▶ semipilot spec approve ─▶ semipilot run ─▶ review ─▶ mr ─▶ merge
-                                                   (hash-pinned approval)                                    │
-                                                                       semipilot archive ◀────────────────────┘
-                                                                       (openspec archive + an eval task)
+"""The life of one OpenSpec change around its build: the critic (`critique`), the person's hash-pinned approval
+(`approve`), the proof of a chat-built change (`verify`) and `openspec archive` with an eval task (`archive`). stage.py
+calls these for every change of a stage; the single-step commands call them for one.
 
 A change whose proposal says `Delivery: interactive` is built in an agent chat (or by hand) instead of the loop,
 then proven with `semipilot verify` (every check ref has a test, the checks pass, protect finds nothing, the risk
@@ -14,8 +10,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import re
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -241,7 +235,7 @@ def verification_problems(repo: Path, c: "osm.Change") -> tuple[list[str], list[
     if v.get("invalid") or not v.get("commit"):
         return [f"{c.rel(c.verification_path)} is not a valid verification (`semipilot verify {c.id}`)"], []
     if v.get("approval_hash") != c.content_hash():
-        return [f"the change was edited after `semipilot verify` — approve it again, then verify again"], []
+        return ["the change was edited after `semipilot verify` — approve it again, then verify again"], []
     covered = [f for f in v.get("changed_files") or [] if not f.startswith(osm.OPENSPEC_DIR + "/")]
     r = subprocess.run(["git", "merge-base", "--is-ancestor", v["commit"], "HEAD"], cwd=repo, capture_output=True)
     if r.returncode != 0 and not _landed_without_history(repo, c, v, covered):
@@ -265,9 +259,10 @@ def run_checkpoint(c: "osm.Change") -> Optional[dict]:
         return None
 
 
-def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=print) -> Path:
+def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=print, on_branch: bool = False) -> Path:
     """`openspec archive <id>` after the merge — refused for a semipilot change without a completed run, so
-    unverified work cannot silently become part of the lasting specs. Returns the archived folder."""
+    unverified work cannot silently become part of the lasting specs. `on_branch`: a stage archives on its own branch,
+    so the merge brings the code and the specs together. Returns the archived folder."""
     c = osm.find(repo, change_id, archived_ok=False)
     if not c:
         done = osm.archived_dir(repo, change_id)
@@ -280,7 +275,7 @@ def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=prin
                               f"{problems[0]}")
         v = c.verification()
         here = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
-        if v.get("branch") and here == v["branch"] and v["branch"] != v.get("base_branch"):
+        if not on_branch and v.get("branch") and here == v["branch"] and v["branch"] != v.get("base_branch"):
             raise ChangeError(f"you are on the work branch {here}: archive after the merge, on the base branch "
                               f"({v.get('base_branch') or 'main'})")
         for w in warnings:
@@ -298,7 +293,7 @@ def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=prin
             raise ChangeError(f"the semipilot run of '{change_id}' did not complete (stop reason: "
                               f"{cp.get('stop_reason') or 'none'}); finish it, or pass --plain")
         here = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
-        if cp.get("branch") and here == cp.get("branch"):
+        if not on_branch and cp.get("branch") and here == cp.get("branch"):
             raise ChangeError(f"you are on the run branch {here}: archive after the merge, on the base branch "
                               f"({cp.get('base_branch') or 'main'})")
     elif not c.uses_semipilot():
@@ -319,110 +314,8 @@ def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=prin
     return moved
 
 
-# ----------------------------------------------------------------------------- migrate (v7 → change)
-def _sections(text: str) -> dict:
-    out, cur = {}, None
-    for line in text.splitlines():
-        m = re.match(r"^##\s+(.+?)\s*$", line)
-        if m:
-            cur = m.group(1).strip().lower()
-            out[cur] = []
-            continue
-        if cur is not None:
-            out[cur].append(line)
-    return {k: "\n".join(v).strip() for k, v in out.items()}
-
-
-def _pick(sections: dict, *names: str) -> str:
-    for n in names:
-        for k, v in sections.items():
-            if n in k and v:
-                return v
-    return ""
-
-
-def _scenario_name(text: str) -> str:
-    words = re.sub(r"[`*_]", "", text).split()
-    name = " ".join(words[:8])
-    return (name[:1].upper() + name[1:]).rstrip(".,;:") or "Scenario"
-
-
-def migrate(repo: Path, cfg: dict, slug: str, force: bool = False, now: Optional[dt.datetime] = None) -> Path:
-    """Turn a v7 feature (`.semipilot/features/<slug>/requirements.md`) into an OpenSpec change with the semipilot
-    schema. The result is a draft: review it, then approve it again with /semipilot-spec-critic."""
-    from .orchestrator import parse_acceptance_criteria, parse_frontmatter
-
-    now = now or dt.datetime.now(dt.timezone.utc)
-    lay = Layout(repo)
-    v7 = lay.features / slug
-    req = v7 / "requirements.md"
-    if not req.exists():
-        raise ChangeError(f"no v7 feature '{slug}' ({lay.rel(req)} not found)")
-    if not osm.valid_id(slug):
-        raise ChangeError(f"'{slug}' is not a valid change id (lowercase letters, digits, hyphens)")
-    dest = Path(repo) / osm.CHANGES_DIR / slug
-    if dest.exists():
-        raise ChangeError(f"{dest.relative_to(repo)} exists already")
-    prog = v7 / "implementation-progress.json"
-    if prog.exists() and not force:
-        raise ChangeError(f"'{slug}' already has a run ({lay.rel(prog)}): finish it as a v7 feature (0.5 still runs "
-                          "it), or pass --force to migrate anyway (the run's checkpoint stays in the v7 folder)")
-    text = req.read_text(encoding="utf-8")
-    fm = parse_frontmatter(text)
-    crit, untagged = parse_acceptance_criteria(text, cfg["preflight"]["criterion_tag_regex"])
-    sec = _sections(text)
-    tm = re.search(r"^#\s+(?:Requirement:\s*)?(.+)$", text, re.MULTILINE)
-    title = tm.group(1).strip() if tm else slug.replace("-", " ")
-    tagm = re.search(r"^\s*[-*]?\s*\**Tags\**\s*:\s*(.+)$", text, re.MULTILINE | re.IGNORECASE)
-    tags = [t.strip().strip("`*_") for t in re.split(r"[,\s]+", tagm.group(1))] if tagm else []
-    tags = [t for t in tags if re.fullmatch(r"[a-z0-9-]+", t)]
-    domain = tags[0] if tags else re.sub(r"[^a-z0-9-]", "-", slug)
-    risk = str(fm.get("risk") or "").lower()
-    why = _pick(sec, "problem", "context", "why", "background") or f"Migrated from {lay.rel(req)}."
-    scope = _pick(sec, "scope", "what")
-    impact = _pick(sec, "impact")
-    assumptions = _pick(sec, "assumption")
-
-    (dest / "specs" / domain).mkdir(parents=True)
-    (dest / ".openspec.yaml").write_text(f"schema: {osm.SCHEMA_NAME}\ncreated: {now.date().isoformat()}\n", encoding="utf-8")
-    P = [f"# Proposal: {title}", "", "## Why", "", why, "", "## What Changes", "",
-         scope or "\n".join(f"- {c['text']}" for c in crit) or "- (describe the change)", "",
-         "## Capabilities", "", "### New Capabilities", f"- `{domain}`: {title}", "", "### Modified Capabilities", "",
-         "## Impact", "", impact or "- (fill in: affected modules, contracts at risk, invariants)", "",
-         "## Risk", "", (f"{risk} — " if risk in osm.TIERS else "low — ")
-         + "(migrated: say in one sentence what the tests would not catch)", ""]
-    if tags:
-        P += [f"Tags: {', '.join(tags)}", ""]
-    if fm.get("type") and fm.get("type") != "feat":
-        P += [f"Type: {fm['type']}", ""]
-    (dest / "proposal.md").write_text("\n".join(P), encoding="utf-8")
-    S = ["# Spec Delta", "", "## Purpose", "", f"{title} — migrated from a semiPilot v7 requirements file.", "",
-         "## ADDED Requirements", "", f"### Requirement: {title}",
-         f"The system SHALL {title[:1].lower() + title[1:]} as the scenarios below describe.", ""]
-    for c in crit:
-        S += [f"#### Scenario: {_scenario_name(c['text'])} [check: {c['ref']}]",
-              f"- **WHEN** the behaviour is exercised", f"- **THEN** {c['text']}", ""]
-    for u in untagged:
-        S += [f"#### Scenario: {_scenario_name(u)}", "- **WHEN** the behaviour is exercised", f"- **THEN** {u}", ""]
-    (dest / "specs" / domain / "spec.md").write_text("\n".join(S), encoding="utf-8")
-    D = ["# Design", "", "## Context", "", f"Migrated from `{lay.rel(req)}`.", ""]
-    if assumptions:
-        D += ["## Decisions", "", assumptions, ""]
-    (dest / "design.md").write_text("\n".join(D), encoding="utf-8")
-    T = ["# Tasks", "", "## 1. Implementation", ""]
-    T += [f"- [ ] 1.{i} Deliver: {c['text']} — verify `{c['ref']}` passes" for i, c in enumerate(crit, 1)] or \
-         ["- [ ] 1.1 Implement the change and verify every scenario's check passes"]
-    (dest / "tasks.md").write_text("\n".join(T) + "\n", encoding="utf-8")
-    if (v7 / "issue.md").exists():
-        shutil.copy2(v7 / "issue.md", dest / "issue.md")
-    if (v7 / "open-questions.md").exists():
-        (dest / osm.SP_SUBDIR).mkdir(exist_ok=True)
-        shutil.copy2(v7 / "open-questions.md", dest / osm.SP_SUBDIR / "open-questions.md")
-    return dest
-
-
 # ----------------------------------------------------------------------------- critique (0.6)
-def critique(repo: Path, cfg: dict, change_id: str, log=print) -> tuple[str, str, Path]:
+def critique(repo: Path, cfg: dict, change_id: str, log=print, sleep_fn=None) -> tuple[str, str, Path]:
     """Gate 1 in a fresh, read-only agent process (role `gate-critic`): the author of a change never grades it,
     whichever chat wrote it. Returns (APPROVED | REJECTED | UNKNOWN, the verdict block, where it was saved).
 
@@ -459,7 +352,8 @@ def critique(repo: Path, cfg: dict, change_id: str, log=print) -> tuple[str, str
     ])
     lay = Layout(repo)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    runner = Runner(cfg, lay.runs / f"critique-{change_id}-{stamp}", cwd=repo)
+    runner = Runner(cfg, lay.runs / f"critique-{change_id}-{stamp}", cwd=repo,
+                    **({"sleep_fn": sleep_fn} if sleep_fn else {}))
     try:
         runner.harness.tier = c.risk()[0] or "low"
     except Exception:  # noqa: BLE001

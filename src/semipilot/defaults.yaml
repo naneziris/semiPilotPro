@@ -3,7 +3,7 @@
 # `semipilot config` prints the effective result.
 
 # Which agent CLI runs the loop: copilot (GitHub Copilot CLI) | claude (Claude Code).
-# The interactive steps (refine, spec-critic) run in whichever chat you like; this only picks the loop's runtime.
+# Everything semipilot does runs through this one CLI.
 harness: copilot
 
 runner:
@@ -25,7 +25,10 @@ models:
   implementer: null
   reviewer: null                 # reads the whole diff once per run: a strong model pays for itself here
   chore: null
-  gate-critic: null              # `semipilot spec critique`: Gate 1 in a fresh process — as strong as the planner
+  gate-critic: null              # reviews every drafted change in a fresh process — as strong as the planner
+  scoper: null                   # reads your request and the code, asks the questions, splits the work into a stage
+  drafter: null                  # writes the OpenSpec changes of a stage
+  builder: null                  # light builds and direct edits: one agent, proven with `semipilot verify`
 
 # `models:` left empty → `model_preset` decides. auto: on Claude Code the deciding roles (planner, critics, reviewer)
 # get `opus` and the building roles `sonnet` (the CLI's aliases for the newest of each); on Copilot CLI, whose model
@@ -47,6 +50,9 @@ effort:
   reviewer: auto
   chore: auto
   gate-critic: auto
+  scoper: auto
+  drafter: auto
+  builder: auto
   health: null
 
 # A task's last attempt (and the attempt after the same error came back twice) runs on a stronger model with more
@@ -72,6 +78,9 @@ roles:
   chore: write
   health: none
   gate-critic: read
+  scoper: read
+  drafter: write                 # only what it writes under openspec/changes/<its changes>/ is kept
+  builder: write
 
 harnesses:
   copilot:
@@ -254,6 +263,26 @@ infra:
   max_total_outage_seconds: 9000
   unknown_as_transient_once: true
   retry_window: null
+  # The agent's usage limit (a Claude session or weekly limit, a Copilot quota). A stage waits for the reset and goes
+  # on by itself; the hand-driven commands (`run`, `go`) stop, unless you set wait_for_quota: true.
+  wait_for_quota: false
+  quota_poll_minutes: 30         # how often to look again when the message does not say when it resets
+  max_quota_wait_hours: 12       # longer than this in one change: stop and say so
+
+# A stage: what `semipilot "…"` builds after one approval (docs/stages.md).
+stage:
+  max_changes: 4                 # changes per stage; every one more makes the request longer to review
+  max_hours: 12                  # working time (waiting for a usage limit not counted); then it stops and reports
+  wait_for_quota: true
+  light_attempts: 3              # attempts of a light build before it is undone and listed
+  branch: "stage/{id}"
+  keep_awake: true               # macOS: caffeinate while it builds
+
+# Telling you that a stage is done or needs you. desktop: macOS / Linux notification. command: a shell command of your
+# own, run with SEMIPILOT_TITLE and SEMIPILOT_MESSAGE set, e.g. 'curl -s -d "$SEMIPILOT_MESSAGE" ntfy.sh/<your-topic>'.
+notify:
+  desktop: true
+  command: null
 
 budget:
   max_retries_per_task: 3
@@ -270,19 +299,20 @@ budget:
 cost:
   premium_request_usd: null
 
-# How much of a run a feature may do without a human. The tier is `risk:` in the requirements' frontmatter
-# (semipilot-refine proposes it, Gate 1 checks it), or default_risk when the requirements name none. The plan can
-# only raise it: a plan touching a path under `escalate` gets at least that tier, whatever the requirements say.
-#   low     the checks are the gate; nothing stops the run
-#   medium  + one stop after the critics accept the plan:  semipilot approve <feature>
-#   high    + one stop after every task:                   semipilot resume <feature>  /  semipilot rollback
+# How much a change may do without a person. The tier is the first word of `## Risk` in its proposal (the critic checks
+# it), or default_risk when it names none. A plan can only raise it: one that touches a path under `escalate` gets at
+# least that tier, whatever the proposal says.
+#   low     the checks are the gate
+#   medium  + a person approves the plan. In a stage that is part of the one approval, before anything is built; a
+#           single change run by hand stops for it (`semipilot approve <id>`)
+#   high    the same, and the request marks its commits "read every one"
 autonomy:
   default_risk: low
-  require_risk: false            # true = preflight refuses requirements without `risk:`
+  require_risk: false            # true = a change without `## Risk` is refused
   tiers:
     low: {plan_approval: false, task_review: false}
     medium: {plan_approval: true, task_review: false}
-    high: {plan_approval: true, task_review: true}
+    high: {plan_approval: true, task_review: false}   # task_review: true = stop after every task (hand-driven runs)
   escalate:                      # globs on the plan's files; `**/x/**` also matches a top-level x/
     medium:
       - "**/auth/**"
@@ -398,9 +428,9 @@ tests:
   red_check: warn
 
 # Knowledge layer (docs/cards + scripts/kb). auto = use it when present.
-# When present: preflight runs validate_cmd; before every loop call the orchestrator runs resolve_cmd with the tags
-# in requirements.md > Knowledge References and hands the agent the exact reading list; the plan carries a
-# Knowledge Updates section for the semipilot-scribe skill.
+# When present: the cards are validated before a run; before every agent call the orchestrator resolves the change's tags
+# (its spec domains) into an exact reading list; and the task that changes a module updates its card in the same commit
+# (a script checks it: no extra agent call). `semipilot init` installs it.
 # `auto` commands: `scripts/kb/kb.py` (Python, v0.2+) when present, else the Node scripts of earlier installs.
 knowledge_layer:
   mode: auto                     # auto | on | off
@@ -424,7 +454,7 @@ preflight:
   quota_check_cmd: null
   criterion_tag_regex: "\\[check:\\s*(?P<ref>[^\\]]+)\\]"
 
-# OpenSpec (0.5): a feature can be an OpenSpec change (`openspec/changes/<id>/`, schema `semipilot`). OpenSpec decides
+# OpenSpec: every piece of work is an OpenSpec change (`openspec/changes/<id>/`, schema `semipilot`). OpenSpec decides
 # what "done" means; the loop proves it was reached. docs/openspec.md.
 openspec:
   command: openspec        # the CLI, or the path of the standalone binary (`openspec install`)
@@ -435,7 +465,7 @@ openspec:
 
 # Trial semipilot in a team repository without committing it: semipilot's own files (.semipilot/, the skill pack,
 # the knowledge-layer tooling, an AGENTS.md / CLAUDE.md that git does not track) go into .git/info/exclude and are
-# never committed. The run branch then holds only the feature's code commits — a clean PR.
+# never committed. The run branch then holds only the code commits — a clean PR.
 private: false
 
 git:
@@ -443,25 +473,24 @@ git:
   # project (e.g. ".github/", "package.json"). The clean-tree check ignores them, no commit includes them, resets
   # keep them, and agents may not change them (a plan that needs to is rejected; an edit is reverted).
   local_paths: []
-  # Name of the branch a run creates (from the branch you are on). Placeholders: {type} = the spec's
-  # frontmatter `type:` (feat, fix, chore, ...; default feat), {feature} = the feature slug, {date} = YYYYMMDD.
+  # Name of the branch a run creates (from the branch you are on). Placeholders: {type} = the
+  # proposal's `Type:` line (feat, fix, chore, ...; default feat), {feature} = the change id, {date} = YYYYMMDD.
   # Follow your repository's convention here, e.g. "feature/{feature}" or "{type}/{feature}-{date}".
   branch: "{type}/{feature}"
   # Commit messages (conventional commits, no bot marker: the branch is reviewed by a human before it merges).
   # Placeholders: {type} (feat/fix/... from the spec, or test/docs/chore for the loop's own commits),
-  # {feature} = the feature slug as scope, {subject} = what the commit does.
+  # {feature} = the change id as scope, {subject} = what the commit does.
   commit: "{type}({feature}): {subject}"
 
 # Where issues and merge requests live. auto = from the `origin` remote's URL (github.com → gh, gitlab → glab);
 # set it explicitly for a self-hosted GitLab or GitHub Enterprise. Needs that CLI installed and logged in.
-#   semipilot intake <issue>     the issue's text → .semipilot/features/<slug>/issue.md, for /semipilot-refine
-#   semipilot mr <feature>       push the run branch and open a merge / pull request from the report
+# A stage reads issues (`semipilot "#12"`) and opens its draft request through it.
 forge:
   provider: auto                 # auto | github | gitlab | none
   remote: origin
   base: null                     # the request's target branch; null = the branch the run was started from
   draft: true
-  open_mr: manual                # manual = only `semipilot mr`; auto = also right after a run that completed
+  open_mr: manual                # for a single change run by hand: manual = only `semipilot mr`; auto = right after it completed
   commands: {}                   # override a command line: issue_view, mr_create (lists; see docs/configuration.md)
   # The description carries the end of each check's output from the final full-suite run, so "done" comes with
   # its proof. Lines per check (0 = names and pass/fail only).
@@ -491,17 +520,3 @@ evals:
   hidden_test:
     model: null            # null: models.reviewer (then the CLI default)
     harness: null          # null: the project's harness
-
-# Goals (`semipilot goal …`, `semipilot go`): one outcome split into OpenSpec changes that run side by side, each in its
-# own git worktree. The goal's own goal.yaml can set `parallel` and `budget` too (it wins).
-goals:
-  parallel: 2                    # changes running at once
-  max_parallel: 3                # a goal.yaml cannot ask for more (your review is the real bottleneck)
-  budget:                        # shared by all the changes of a goal; each change gets a share of what is left
-    max_premium_requests: null
-    max_cost_usd: null
-    wall_clock_hours: 12
-  worktree_dir: "~/.semipilot/worktrees"   # <dir>/<repo>/<goal>/<change>
-  setup: auto                    # commands that make a fresh worktree ready for the checks; auto = from the lockfile
-                                 # (npm ci, pnpm/yarn/bun install --frozen-lockfile); [] = none
-  copy: [".env", ".env.local", ".env.test"]   # untracked files the checks need, copied into each worktree if present

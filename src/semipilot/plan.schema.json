@@ -7,7 +7,7 @@
   "properties": {
     "feature": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
     "knowledge_updates": {
-      "description": "Knowledge Updates Required — what @scribe must update after the human review (cards, instructions, ADR, dependencies, changelog). Rendered into implementation-plan.md.",
+      "description": "The cards the change creates or makes stale; each is updated by the task that changes its module. Rendered into implementation-plan.md.",
       "type": "array",
       "items": { "type": "string" }
     },

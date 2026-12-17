@@ -8,125 +8,109 @@ Requirements mistakes are expensive: a misread idea becomes a large, coherent, w
 are cheap: a failing check is information, and a loop can act on it. So human time goes to intent (what, why, and
 how we will know it works) and to review; machines do the middle under rules they cannot negotiate.
 
-Two refinements since 0.3. **The middle is not the same for every feature**: a loop may run alone only as far as
-its result can be verified cheaply, so each feature carries a risk tier that says where a person looks —
-nowhere (`low`), at the plan (`medium`), at the plan and every task (`high`). And **the back is prepared**: the one
-step that does not scale is a person reading the result, so the report opens with a packet that tells them where to
-read first. Both are in [autonomy.md](autonomy.md).
+Three things follow.
 
-Since 0.5 the front is written with **OpenSpec** ([openspec.md](openspec.md)): OpenSpec decides what "done" means
-(proposal, behaviour specs, design, tasks, the lasting specs), and semiPilot proves it was reached. semiPilot replaces
-one OpenSpec step — apply — and adds the gates around it; everything it adds is checked mechanically.
+- **One approval, before anything is built.** Questions, specs and the plan of the risky part are all in front of you at
+  once. After that nothing waits for you for hours.
+- **What cannot be finished is left out, not waited for.** A stuck or suddenly risky change is undone and listed; the rest is
+  delivered.
+- **The back is prepared.** Reading the result is the one step that does not scale, so the request says where to read first.
+
+OpenSpec decides what "done" means (proposal, behaviour specs, design, tasks, the lasting specs), and semiPilot proves it was
+reached. semiPilot writes the changes in OpenSpec's format, takes over how they are built and proven, and lets OpenSpec merge
+the specs once they are. Everything it adds is checked mechanically ([openspec.md](openspec.md)).
 
 ## The flow
 
-| Step | Who | Where | Output |
-|---|---|---|---|
-| 0. Intake (optional) | `semipilot intake <issue>` | terminal | `openspec/changes/<id>/issue.md` — the issue as source material |
-| 1. Propose | you + `/openspec-propose` (the `semipilot` schema) | agent chat | the change: `proposal.md` with `## Risk`, spec deltas whose every scenario is tagged `[check: <ref>]`, `design.md`, `tasks.md` |
-| 2. Gate 1 | `semipilot-spec-critic`, then **you** | agent chat | `semipilot/approval.json`, pinned to a hash of the change — the one approval |
-| 3. Questions | planner (questions-only), then **you** | terminal + editor | `open-questions.md`, answered |
-| 4. Plan | planner | loop | `plan.json` → `implementation-plan.md` |
-| 5. Gates 2a/2b | plan-fidelity critic, plan critic | loop | accept, or reject with fixes (2 rounds max) |
-| 5b. Plan approval | **you**, at `medium` and `high` risk | terminal | `semipilot approve`, or `semipilot replan -m "…"` |
-| 6. Tests first | test-writer, then the red check | loop | one locked test file per task, committed; each must fail before the code exists |
-| 7. Implement | implementer, one fresh process per task | loop | one commit per task, or a blocked task |
-| 7b. Task review | **you**, at `high` risk | terminal | `semipilot resume` (accept) or `semipilot rollback` after each task |
-| 8. Verify | the orchestrator | loop | your checks after every attempt; full suite at the end |
-| 8b. Reviewer | reviewer, read-only, once | loop | a rubric verdict, findings, what to read first |
-| 9. Report | the orchestrator | loop | `report.md` opening with the review packet, `decisions.md`, a PR draft |
-| 10. Review | **you** (+ `semipilot-run`) | terminal + chat | rollback / resume / accept |
-| 11. Close | `semipilot-scribe`, then **you** | agent chat + terminal | cards and docs in sync; `semipilot mr` opens the draft request |
-| 12. Archive | `semipilot archive`, after the merge | terminal | `openspec archive` (deltas → `openspec/specs/`), an eval task from the change |
+| Step | Who | Output |
+|---|---|---|
+| 1. Say it | **you**: `semipilot "…"` | |
+| 2. Scope | scoper | an edit, or a stage of 1–4 changes, the risky one first, the rest for later |
+| 3. Questions | scoper, then **you** | at most three, each with a suggestion |
+| 4. Write it down | drafter | the OpenSpec changes: proposal with `## Risk`, spec deltas whose every scenario is tagged `[check: <test>]`, tasks |
+| 5. Critique | gate critic, a fresh process | APPROVED, or what has to change |
+| 6. Plan the risky one | planner, two critics | the plan you will approve |
+| 7. Approve | **you**: `y` | one approval per change, pinned to a hash of its files |
+| 8. Build, full | planner → critics → test-writer → implementer per task → reviewer | one commit per task, a report |
+| 8. Build, light | builder, then `verify` | one commit, a proof |
+| 9. Archive | OpenSpec, on the branch | the deltas in `openspec/specs/`, an eval task |
+| 10. Request | the program | one draft request, pushed |
+| 11. Review and merge | **you** | |
+| 12. Next | **you**: `semipilot` | the next stage |
 
-For an OpenSpec change every task also ticks the `tasks.md` items it `covers`, in its own commit, after the checks
-pass. (The deprecated v7 flow — `/semipilot-refine` → `requirements.md` → `status: approved` — still runs in 0.5.)
+[stages.md](stages.md) describes the same from the outside.
 
-## Tagged scenarios (acceptance criteria)
+## Tagged scenarios
 
-Every scenario heading — in v7, every acceptance criterion — ends with `[check: <ref>]`, naming the test (or `lint` / `typecheck` / `build`) that proves it.
-This is the contract that lets the middle run unattended:
+Every scenario heading ends with `[check: <ref>]`, naming the test (or `lint` / `typecheck` / `build`) that proves it. This is
+the contract that lets the middle run unattended:
 
-- preflight refuses a spec with an untagged criterion;
-- the planner may only reference tagged refs, and plan validation checks coverage **both ways** (every ref covered by
-  a task, every task's refs real);
+- a change with an untagged scenario is not built;
+- the planner may only use tagged refs, and coverage is checked **both ways** (every ref covered by a task, every task's refs
+  real);
 - the test-writer names one test after each ref;
 - each task's test run is scoped to the test files containing its refs (`{task_tests}`).
 
 ## The roles
 
-| Role | Permission profile | Sees | Produces |
+| Role | May | Sees | Produces |
 |---|---|---|---|
-| planner | read | requirements, answers, instructions, resolved knowledge, the code | questions, or the plan JSON |
-| plan-fidelity critic | read | the plan, requirements, answers, knowledge | `{"verdict", "issues"}` — does the plan deliver the approved spec (it does not review the spec again; Gate 1 did) |
-| plan critic | read | the plan, instructions, area rules, cards, dependency policy | `{"verdict", "issues"}` — conventions, sizing, contracts |
-| test-writer | write | criteria, task interfaces, test conventions | locked tests, one file per task |
-| implementer | write | **one task only**, requirements, answers, decisions, the locked tests' names | code for that task |
-| test-fixer | write | a contract error (import/name/signature) in a locked test | a minimal, logged fix — never an assertion change |
-| reviewer | read | requirements, answers, decisions, the plan, the whole diff (read-only git) | `{"verdict", "rubric", "findings", "read_first"}` — advice for the human, never a gate |
-| chore | write | **one finding** and the chore's instruction (`semipilot chore` only) | one small fix |
+| scoper | read | your words, the project | an edit, or the stage: changes, risk, questions, packages, later |
+| drafter | write, kept only in the change folders | the scope, your answers, objections | the OpenSpec changes |
+| gate critic | read | one change, the checklist | APPROVED or REJECTED |
+| planner | read | the change, the code, resolved knowledge | the plan |
+| plan-fidelity critic, plan critic | read | the plan and the change; conventions, sizing, contracts | accept, or issues |
+| test-writer | write | scenarios, interfaces, test conventions | locked tests, one file per task |
+| implementer | write | **one task only**, the names of the locked tests | code and the module's card |
+| test-fixer | write | an import or signature error in a locked test | a minimal, logged fix, never an assertion |
+| builder | write | one small change, or an edit | tests and code of a light build |
+| reviewer | read | the whole diff of a change | advice: a rubric, findings, what to read first |
+| chore | write | one finding (`semipilot chore` only) | one small fix |
 
-Each role is a prompt the orchestrator composes for every call: the role definition (`src/semipilot/roles/`) followed
-by the task. Nothing depends on harness-specific agent files, so the same roles run on Copilot CLI and Claude Code.
-The implementer never sees the plan: `plan.json` lives outside the repository during the run.
+Each role is a prompt the program composes for every call, in a fresh process. Nothing depends on agent files of one tool, so
+the same roles run on Claude Code and Copilot CLI. The author of anything never grades it.
 
-## What the orchestrator enforces
+## What the program enforces
 
-After every agent call, independent of what the agent says it did:
+After every agent call, whatever the agent says it did:
 
 | Rule | On violation |
 |---|---|
-| Locked tests unchanged (SHA-256 per file) | changes reverted, attempt counted, the agent told why |
-| Only the task's files (+ a small tolerance), never another task's | attempt reverted; twice → task blocked |
-| Diff ≤ per-task cap; run total ≤ per-run cap | task blocked / run stops |
-| The run branch is still checked out | run halts (`guardrail_violation`) and switches back |
-| All configured checks pass | retry with the failed diff still in place and the errors in the prompt |
-| The same error twice | task blocked (stuck), tree reset to the last good commit |
-| A contract error in a locked test | one logged test-fixer pass; the change is flagged for review |
-| Locked tests fail before any implementation (red check) | a task whose tests already pass is flagged in the report (`tests.red_check: halt` stops the run) |
-| The tier's gates: plan approved by a human, each task accepted | the run stops with `plan_approval` / `task_review` and waits |
-| The reviewer changed nothing | anything it touched is reset |
-| Spend under `budget.max_cost_usd` / `max_premium_requests` | the run stops between tasks (`budget_exhausted`) |
+| Locked tests unchanged (SHA-256 per file) | reverted, attempt counted, the agent told why |
+| Only the task's files (+ a small tolerance), never another task's, never the approved change | reverted; twice → stuck |
+| Diff ≤ per-task and per-change cap | stuck |
+| The branch is still checked out | the build halts and switches back |
+| All configured checks pass | retry with the failed diff in place and the errors in the prompt |
+| The same error twice | one attempt with a stronger model, then stuck |
+| Locked tests fail before any implementation (full build) | a test that already passes is flagged in the request |
+| Protected files untouched, no keys in the diff | nothing is committed |
+| A module's card is valid, and exists by the last task | retry with the errors |
+| Read-only roles changed nothing | whatever they touched is reset |
+| Spend and time under the caps | stops between tasks |
 
 **Done means your checks pass.** The agent is never asked whether it is finished.
 
 ## Assumptions, not guesses
 
-When the spec is silent, an agent must either choose the **most reversible** option and log it in `decisions.md`
-(what was unclear, what it chose, the alternatives, how to undo it), or stop with `BLOCKED: <question>`. The report
-puts these assumptions first, because a wrong one is the thing you most need to catch. `rollback` reverts a task and
-everything that depends on it, so fixing a wrong assumption costs one command.
+What would change the specs is asked before you approve. When something small turns out to be open during the build, an agent
+chooses the **most reversible** option and logs it in `decisions.md` (what was unclear, what it chose, the alternatives), or
+stops with `BLOCKED: <question>`, and the change is left out with that question as the reason. The request points at the
+assumptions first, because a wrong one is what you most need to catch.
 
-## Failures that are not the task's fault
+## Failures that are not the work's fault
 
 Every call is classified: ok · task failure · transient · fatal · quota · unknown.
 
-- **Transient** (5xx, 429, overloaded, network): exponential backoff with jitter, the tree reset, the same call
-  retried; the task's attempt counter is untouched. A circuit breaker stops the run after a sustained outage
-  (`agent_unavailable`); `resume` continues.
-- **Fatal** (not logged in, bad credentials) and **quota** (premium requests, usage limit, credit balance): halt
-  immediately — waiting would not help.
-- **Unknown**: treated as transient once, then as a task failure; the raw output is in the call log.
+- **Transient** (5xx, overloaded, network): backoff, the tree reset, the same call again; the attempt does not count. After a
+  long outage the stage pauses.
+- **Quota** (a Claude limit, premium requests): a stage waits for the reset and goes on.
+- **Fatal** (not logged in): the stage pauses and notifies you.
+- **Unknown**: retried once, then counted as a failure; the raw output is in the call log.
 
-## The knowledge layer (optional)
+## When not to use it
 
-With `docs/cards/` and `scripts/kb/kb.py`, the requirements name 1–4 tags; the orchestrator resolves them once
-(`kb resolve`) and gives every agent the same exact reading list — cards, deep docs, code paths. Agents need no
-shell access to retrieve knowledge, and nobody greps. The planner lists *Knowledge Updates Required*; the loop never
-writes to cards or instructions — `semipilot-scribe` does, after your review. See
-[knowledge-layer.md](knowledge-layer.md).
-
-## When not to use the loop
-
-- No meaningful test suite in the area you are changing — fix that first, or use the skills interactively.
+- No meaningful tests in the area you are changing. Fix that first; semiPilot can do it: `semipilot "cover the pricing module
+  with tests for what it does today"`.
 - Exploratory work where you do not yet know what "done" looks like.
-- Changes that are mostly judgement: UX polish, naming, architecture direction.
-- Very large changes. The schema asks for a first slice above ~8 tasks, and the critic rejects a change that ignores it; take it.
-- Faster than you can read. Your review is the bottleneck: running more loops only deepens the pile in front of it.
-  That is why parallelism is limited to whole changes of one approved [goal](goals.md) — never tasks inside a change,
-  never two changes that may touch the same files — and capped (`goals.parallel: 2`, at most `goals.max_parallel:
-  3`). Parallel runs finish sooner; they do not review faster. Keep the tiers honest so low-risk changes need only
-  a quick look, and keep the reviewer on a different model from the implementer.
-
-The skills are useful on their own in all of these cases: a tagged spec reviewed at Gate 1 makes interactive agent
-work better too.
+- Changes that are mostly taste: polish, naming, architecture direction.
+- Faster than you can read. Your review is the bottleneck, which is why there is one open stage at a time.

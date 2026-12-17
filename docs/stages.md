@@ -1,0 +1,110 @@
+# Stages: what happens between `y` and the request
+
+A **stage** is one to four OpenSpec changes that you approve together, that are built one after another on one branch,
+and that you review as one draft request. `semipilot "…"` proposes one, `y` builds it. [shortcut.md](../shortcut.md)
+shows the conversation; this page says what happens behind it.
+
+```
+ semipilot "what I want"
+   │  scope        one agent reads the project: an edit, or 1–4 changes (the rest is "later")
+   │  questions    at most three, each with a suggestion
+   │  drafts       one agent writes the OpenSpec changes; scripts check them
+   │  critic       a fresh, read-only agent grades every change; what it rejects is fixed or shown to you
+   │  risky plan   the one risky change is planned and its plan reviewed
+   ▼
+ your y            the only stop. Approvals are pinned to a hash of every file
+   │  your checks  run once, before hours are spent on a project that is already red
+   │  build        change by change: full or light. A stuck one is undone and listed
+   │  archive      OpenSpec merges the specs, on the branch
+   ▼
+ one draft request ──▶ you merge it ──▶ semipilot ──▶ the next stage
+```
+
+## What decides "full" or "light"
+
+semiPilot decides and says so in the proposal.
+
+| | Full build | Light build |
+|---|---|---|
+| For | everything else | one small behaviour in one place, low risk |
+| How | planner → two critics → locked tests that must fail first → a fresh agent per task → your checks after every attempt → reviewer agent | one agent writes tests and code; then scripts prove it |
+| Proven | tests came first and failed; each task stayed in its files | every scenario has a test, all checks pass, nothing protected was touched |
+
+A light build does not prove that its tests were written before the code. The request says so.
+
+## Risk
+
+`low`, `medium` or `high`, with the reason in the proposal. Medium and high are shown as **risky**: auth, money,
+permissions, migrating or deleting data, public contracts, prompts and tools of an AI feature that acts on user data.
+Paths under `autonomy.escalate` (migrations, `*.sql`, auth, CI files) make a change risky whatever it says.
+
+- A stage has **at most one** risky change. It goes first, so nothing is built on top of a surprise.
+- Its plan is made before you approve and is part of what you approve.
+- A later change that turns out to be risky while it is planned is **left out** and listed. It comes back in the next
+  stage with its plan. A project whose every change needs a migration therefore gets short stages. If you trust that
+  path, take it out of `autonomy.escalate.medium`.
+- For a **high** risk change the request starts with *Read every commit of …*. Please do.
+
+## While it builds
+
+| What happens | What semiPilot does |
+|---|---|
+| An attempt fails | tries again with the errors, at most three times, the last time with a stronger model |
+| A change is stuck | undoes it, skips what needs it, builds the rest |
+| The agent's usage limit is reached | waits for the reset and goes on (`stage.wait_for_quota`) |
+| The service is down | waits and retries; pauses after a long outage |
+| Login lost, or twelve hours of work are over | pauses and notifies you. `semipilot` continues |
+| The terminal or the machine goes away | `semipilot` continues where it stopped |
+| Your Mac would go to sleep | it is kept awake while it builds (`caffeinate`). A closed lid still sleeps |
+
+It never waits for an answer during the build. You are notified once, at the end or at a pause: a desktop notification,
+and your own command if you set one, for example to your phone:
+
+```yaml
+notify:
+  command: 'curl -s -d "$SEMIPILOT_MESSAGE" ntfy.sh/my-secret-topic'
+```
+
+## New packages
+
+Agents cannot install anything. If a stage needs a package, the proposal names it (*New packages, installed when you
+approve*) and your `y` installs it with your project's own package manager. A package that turns out to be missing during
+the build leaves that change stuck.
+
+## The knowledge layer
+
+`semipilot init` installs it ([knowledge-layer.md](knowledge-layer.md)). It costs no extra agent call: the task that
+changes a module updates its card in the same commit, and a script checks it. A new area of the product appears in the
+proposal as *New knowledge areas*; your `y` adds it to the vocabulary.
+
+## The request
+
+One draft request for the stage, with a section per change: what was built, which scenario is proven by which test and
+commit, the reviewer agent's notes, the assumptions, the output of your checks. First the things to know: what to read
+completely, what was not built and why.
+
+The specs are already merged into `openspec/specs/` on the branch, so your merge brings code, specs and cards together.
+Nothing is left to do afterwards. Merge commit, squash and rebase all work.
+
+**Correcting it.** `semipilot "what to change"` while the request is open proposes a correction, builds it on the same
+branch and updates the request. `--drop` during a correction throws away only the correction.
+
+**No GitHub or GitLab CLI, or no remote?** semiPilot says which branch to merge. Merge it, then `semipilot`.
+
+## One at a time
+
+There is one open stage. semiPilot will not start a second one before the first is merged or dropped, because your review
+is the slowest part: a second finished stage would only wait behind the first.
+
+## Where it is written down
+
+```
+.semipilot/stages/<stage>/stage.json     what was asked, answered, approved, built and left out (committed)
+.semipilot/stages/<stage>/stuck/         what was tried for a change that could not be built
+.semipilot/runs/                         every agent call, and stage-<stage>.log (not committed)
+openspec/changes/<id>/                   each change, until it is archived
+```
+
+## Settings
+
+`stage:` and `notify:` in [configuration.md](configuration.md#stage). The defaults are meant to stay.
