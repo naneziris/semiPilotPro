@@ -7,7 +7,7 @@ goal, loop and interactive, and you do not start, approve, review, open and arch
 
 ```bash
 npm i -g @fission-ai/openspec
-pipx install --force git+https://github.com/naneziris/semiPilotPro.git@v9-locked
+pipx install --force git+https://github.com/naneziris/semiPilotPro.git@v9
 cd your-project
 semipilot init            # refreshes the skills and the schema, removes retired skills, adds the knowledge layer
 semipilot doctor

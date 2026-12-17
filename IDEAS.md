@@ -1,7 +1,7 @@
 # Ideas for later
 
-0.7.0 is locked (tag `v9-locked`). Until it has carried a real project to production, only a **blocking bug** changes it: one
-that stops the work and has no workaround. Its fix comes with a test, and the tag moves. Everything else is written down
+0.7.0 is locked. Until it has carried a real project to production, only a **blocking bug** changes it: one
+that stops the work and has no workaround. Its fix comes with a test, and the version goes up (0.7.1). Everything else is written down
 here, one line each, with what it would have saved. After the project is live, this list decides 0.8.
 
 | Date | Idea | What it would have saved |

@@ -7,8 +7,8 @@ To build something: **[shortcut.md](../shortcut.md)**. For the first time, setup
 
 ```bash
 npm i -g @fission-ai/openspec          # Node 20+
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v9-locked
-semipilot --version                    # semipilot 0.7.0
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
+semipilot --version                    # semipilot 0.7.1
 ```
 
 Plus one agent CLI, logged in: [Claude Code](https://code.claude.com/docs) (`claude`, then `/login`) or
@@ -18,7 +18,7 @@ Plus one agent CLI, logged in: [Claude Code](https://code.claude.com/docs) (`cla
 
 The tool is pure Python and bundles its one runtime dependency:
 
-1. Download `https://github.com/naneziris/semiPilotPro/archive/refs/tags/v9-locked.zip` and unzip it anywhere. Keep the folder
+1. Download `https://github.com/naneziris/semiPilotPro/archive/refs/heads/v9.zip` and unzip it anywhere. Keep the folder
    whole: `bin/`, `src/` and `skills/` belong together.
 2. Run `bin/semipilot` (macOS/Linux) or `bin\semipilot.cmd` (Windows), by its full path, from your PATH or through an alias.
 

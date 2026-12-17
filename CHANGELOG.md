@@ -2,7 +2,16 @@
 
 All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
-[docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x and 0.7.0 (locked, tag `v9-locked`), `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+[docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x and 0.7.x (locked), `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.7.1] — 2026-12-17
+
+### Fixed
+- After `semipilot init` in a project without cards, the commit hook refused the first commit (`manifest.json is stale`). `init`
+  and `kb init` now write the empty index too.
+
+### Changed
+- Installed from the branch `v9`, not from a tag.
 
 ## [0.7.0] — 2026-12-17
 

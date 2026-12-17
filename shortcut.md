@@ -18,7 +18,7 @@ Each conversation below is one complete flow. `You` is what you type, `AI` is wh
 
 ```
 You: npm i -g @fission-ai/openspec
-You: pipx install git+https://github.com/naneziris/semiPilotPro.git@v9-locked
+You: pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
 
 You: cd your-project
 You: semipilot init --harness claude        (or --harness copilot)
