@@ -98,6 +98,13 @@ def kb_init(project: Path, system: str = "", force: bool = False) -> tuple[list,
             agents.write_text(text.rstrip() + "\n" + router, encoding="utf-8")
             report.append(("update", agents))
 
+    manifest = project / "docs/cards/manifest.json"
+    if not manifest.exists():  # the commit hook checks it: without one the first commit would be refused
+        subprocess.run([sys.executable, str(project / "scripts/kb/kb.py"), "--root", str(project), "index"],
+                       cwd=project, capture_output=True, text=True)
+        if manifest.exists():
+            report.append(("write", manifest))
+
     legacy = sorted((project / "scripts/kb").glob("kb-*.mjs"))
     if legacy:
         notes.append(f"{len(legacy)} Node scripts (scripts/kb/kb-*.mjs) from an earlier install are no longer needed "

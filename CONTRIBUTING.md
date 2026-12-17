@@ -2,7 +2,7 @@
 
 Thanks for helping. semiPilot is small on purpose; changes that keep it that way are the easiest to accept.
 
-**0.7.0 is locked** (tag `v9-locked`). Until it has carried a real project to production, only blocking bugs are fixed, each with a
+**0.7.0 is locked**. Until it has carried a real project to production, only blocking bugs are fixed, each with a
 test. Everything else goes into [IDEAS.md](IDEAS.md), one line each.
 
 ## Set up

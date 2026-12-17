@@ -164,11 +164,11 @@ def test_rerun_refreshes_skills_from_another_version_but_never_the_config(tmp_pa
     repo = mkrepo(tmp_path, {"pyproject.toml": ""})
     init(repo, harness="claude")
     skill = repo / ".claude/skills/semipilot-spec-critic/SKILL.md"
-    skill.write_text(skill.read_text().replace('version: "0.7.0"', 'version: "0.1.9"'))
+    skill.write_text(skill.read_text().replace('version: "0.7.1"', 'version: "0.1.9"'))
     (repo / ".semipilot/config.yaml").write_text("harness: claude\nchecks: [{name: t, cmd: x}]\n")
     d, report, info = init(repo, force=True)
     assert ("update", repo / ".claude/skills/semipilot-spec-critic") in report
-    assert 'version: "0.7.0"' in skill.read_text()
+    assert 'version: "0.7.1"' in skill.read_text()
     assert (repo / ".semipilot/config.yaml").read_text() == "harness: claude\nchecks: [{name: t, cmd: x}]\n"
     d, report, info = init(repo)
     assert ("skip", repo / ".claude/skills/semipilot-spec-critic") in report  # current version: kept
@@ -178,7 +178,7 @@ def test_init_never_downgrades_newer_skills(tmp_path):
     repo = mkrepo(tmp_path, {"pyproject.toml": ""})
     init(repo, harness="claude")
     skill = repo / ".claude/skills/semipilot-knowledge/SKILL.md"
-    skill.write_text(skill.read_text().replace('version: "0.7.0"', 'version: "0.9.0"'))
+    skill.write_text(skill.read_text().replace('version: "0.7.1"', 'version: "0.9.0"'))
     d, report, info = init(repo)
     assert ("skip", repo / ".claude/skills/semipilot-knowledge") in report and 'version: "0.9.0"' in skill.read_text()
 
@@ -196,3 +196,13 @@ def test_init_sets_up_openspec_when_its_cli_is_there(tmp_path, monkeypatch):
     assert info["openspec"] and ("write", repo / "openspec") in report
     assert (repo / "openspec/schemas/semipilot/schema.yaml").exists()
     assert "schema: semipilot" in (repo / "openspec/config.yaml").read_text()
+
+
+def test_the_first_commit_after_init_passes_the_commit_hook(tmp_path):
+    repo = mkrepo(tmp_path, {"pyproject.toml": ""})
+    init(repo, harness="claude")
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=repo, capture_output=True, text=True)
+    git("config", "core.hooksPath", ".githooks")
+    git("add", "-A")
+    r = git("commit", "-m", "setup")
+    assert r.returncode == 0, r.stdout + r.stderr

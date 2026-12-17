@@ -37,7 +37,7 @@ A bug, a typo and a goal that takes weeks start the same way: **[every flow as a
 
 ```bash
 npm i -g @fission-ai/openspec
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v9-locked
+pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
 cd your-project
 semipilot init --harness claude      # or --harness copilot
 ```
@@ -175,5 +175,5 @@ tests/                  everything runs against a fake agent CLI, once per harne
 docs/                   documentation; docs/design/ holds the design records
 ```
 
-Version 0.7.0 is locked (tag `v9-locked`): until it has carried a real project to production only blocking bugs are fixed, and
+Version 0.7.0 is locked: until it has carried a real project to production only blocking bugs are fixed, and
 everything else waits in [IDEAS.md](IDEAS.md). What changed over the versions: [upgrading](docs/upgrading.md).

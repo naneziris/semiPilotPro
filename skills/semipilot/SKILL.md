@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[question, or a change id]"
 metadata:
   author: Nikos Aneziris
-  version: "0.7.0"
+  version: "0.7.1"
   suite: semipilot
 ---
 
