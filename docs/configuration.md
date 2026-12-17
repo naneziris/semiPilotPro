@@ -101,6 +101,19 @@ What `semipilot "…"` builds after one approval ([stages.md](stages.md)).
 
 The caps under `budget` apply to each change of a stage.
 
+### `ready` and `environment`
+What has to be running before anything is built ([stages.md](stages.md#what-must-be-running)). Both empty by default.
+
+| Key | |
+|---|---|
+| `ready` | a list, checked in order: `name` (what you read), `cmd` (works = it is there), `fix` (what you do when it is not), `start` (optional: semiPilot runs it itself first) |
+| `environment.from` | a command that prints `NAME="value"` lines, such as `npx supabase status -o env` |
+| `environment.names` | `{WHAT_YOUR_CHECKS_READ: WHAT_THE_COMMAND_CALLS_IT}`. Only these are passed on, to your checks and to the agents: name nothing that is a real secret |
+
+### `plan_critics`
+Who reads a plan before it is built, per risk tier. Scripts check every plan first. Default: `plan-fidelity-critic` at low and medium,
+both at high. Up to 0.7 both read every plan.
+
 ### `notify`
 | Key | Default | |
 |---|---|---|
@@ -253,7 +266,8 @@ entry is a string or `{<field>, why}`. See [protect.md](protect.md).
 |---|---|---|
 | `after_edit` | `[]` | commands the Claude Code hook runs after every edit, `{file}` = the edited file (formatter, linter); a failure is reported to Claude |
 
-`semipilot hooks` writes the hooks; rerun it after changing `protect` or `hooks`.
+`semipilot hooks` writes the hooks; rerun it after changing `protect` or `hooks`. It also installs the
+rule that makes Claude Code ask you before a build is approved ([protect.md](protect.md#approving-is-yours)).
 
 ### `infra`
 | Key | Default | |

@@ -13,9 +13,10 @@ Every command finds the project from the current directory: the nearest folder w
 | `semipilot status` | Where the stage stands, and other OpenSpec changes with their next command | 0 |
 | `semipilot init [--harness claude\|copilot] [--skills both] [--here] [--private] [--no-knowledge] [--no-hooks] [--per-change] [--force]` | Sets up the project, or brings it up to date ([what it writes](getting-started.md#what-init-writes)) | 0 |
 | `semipilot doctor [--live]` | Checks the setup; `--live` makes one small model call to check the login | 0 · 1 something to fix |
+| `semipilot chat start\|go\|answer\|approve\|wait\|look\|stop\|drop\|line` | The same flow for an agent's chat: one JSON object per command. `/semipilot` uses it ([chat.md](chat.md)) | 0 · 1 refused, with the right command |
 
 A request is a sentence in quotes, several words, or an issue. One unknown word is taken for a typo. A request and its approval need
-a terminal: without one, semiPilot stops with exit code 3 instead of guessing.
+a terminal or the chat: without either, semiPilot stops with exit code 3 instead of guessing.
 
 ## Around the work
 

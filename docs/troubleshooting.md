@@ -26,7 +26,9 @@ questions.
 | `your checks leave files behind that git does not ignore` | Add them to `.gitignore`, commit, `semipilot` |
 | `could not work out a stage from that` | Say it differently, or smaller. The lines below say what was wrong with every attempt |
 | `there is no command '…'` | A request is a sentence in quotes |
-| `That needs an answer from you: run semipilot in a terminal` | It was started by a script or an agent. Run it in a terminal of your own |
+| `That needs an answer from you: run semipilot in a terminal` | It was started by a script or an agent. Run it in a terminal of your own, or use `/semipilot` |
+| `A chat is working on this` | A chat started it and it still runs, or waits for an answer. Answer there, or `semipilot chat stop` |
+| `Claude Code would not ask the person before this` | `semipilot hooks`, then start Claude Code again |
 
 ## A change was not built
 

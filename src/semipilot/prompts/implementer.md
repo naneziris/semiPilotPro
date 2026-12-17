@@ -16,6 +16,9 @@ Rules:
   ("cannot find module"): that is expected and not yours to fix. The orchestrator's checks leave those test files out until
   their task is built. Do not add placeholder files for them.
 - Never weaken, skip or delete a test.
+- When the errors below cannot be fixed inside this task (something is not running or not installed, the cause is in a file you
+  may not change, a locked test is wrong), do not try again: stop with the `BLOCKED:` line and name the cause. Another attempt
+  costs money and fails the same way.
 - Do not run the full check suite or decide completion; the orchestrator runs the checks. Running the specific
   tests for this task while you work is fine.
 - Do not commit, push, create branches, reset, or clean. The orchestrator owns git.

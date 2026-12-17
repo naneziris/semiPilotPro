@@ -208,11 +208,11 @@ def test_usage_survives_a_resume(hc, monkeypatch):
     monkeypatch.setenv("FAKE_AGENT_SESSION_DIR", str(hc.git_root.parent / "copilot-sessions"))
     hc.set_spec(risk="medium")
     hc.scenario()
-    hc.run()                                                       # questions, plan, 2 critics → stops for approval
-    assert hc.progress()["budget"]["usage"]["total"]["premium_requests"] == 4
+    hc.run()                                                       # questions, plan, 1 critic → stops for approval
+    assert hc.progress()["budget"]["usage"]["total"]["premium_requests"] == 3
     hc.do(lambda: hc.loop().approve_plan())
     hc.resume()                                                    # test-writer, 2 tasks, reviewer
-    assert hc.progress()["budget"]["usage"]["total"]["premium_requests"] == 8
+    assert hc.progress()["budget"]["usage"]["total"]["premium_requests"] == 7
 
 
 # ---------------------------------------------------------------- spend caps

@@ -59,7 +59,7 @@ def test_install_keeps_what_was_there_and_remove_restores_it(proj):
     cfg = load_config(proj)
     hooks.install(proj, cfg)
     s = settings(proj)
-    assert s["model"] == "x" and s["permissions"]["allow"] == ["Bash(npm test)"]
+    assert s["model"] == "x" and s["permissions"]["allow"][0] == "Bash(npm test)"
     assert s["permissions"]["deny"][0] == "Bash(rm -rf *)" and len(s["hooks"]["PreToolUse"]) == 2
     cfg["protect"]["commands"] = ["terraform apply"]                       # a narrower rule set: old rules go
     hooks.install(proj, cfg)

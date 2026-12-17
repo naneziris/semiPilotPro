@@ -40,6 +40,7 @@ DOING = {
 
 _lock = threading.Lock()
 _shown: Optional["Activity"] = None   # one line at a time: calls side by side (evals) show the first
+on_change = None                      # called with what runs now, and with "" when it is over (chat.py)
 _spent = 0.0                          # what this process's calls cost so far, as far as the CLI reports it
 
 
@@ -99,6 +100,7 @@ class Activity:
     # --------------------------------------------------------------- showing it
     def __enter__(self) -> "Activity":
         global _shown
+        self._tell(self.text)
         try:
             tty = self.out.isatty() and os.environ.get("TERM") != "dumb"
         except Exception:  # noqa: BLE001 — a closed or odd stdout
@@ -113,6 +115,15 @@ class Activity:
 
     def __exit__(self, *exc) -> None:
         self._close()
+        self._tell("")
+
+    @staticmethod
+    def _tell(text: str) -> None:
+        if on_change is not None:
+            try:
+                on_change(text)
+            except Exception:  # noqa: BLE001 — showing it must never fail a call
+                pass
 
     def _run(self) -> None:
         while True:

@@ -5,7 +5,8 @@ Writes, in the project:
     .claude/hooks/semipilot-guard.json   the rules, generated from .semipilot/config.yaml (rerun after a change)
     .claude/settings.json                merged, never replaced: a PreToolUse hook (block before the tool runs), a
                                          PostToolUse hook on edits (`hooks.after_edit`: formatter / linter) and the
-                                         matching `permissions.deny` rules. In private mode: settings.local.json.
+                                         matching `permissions.deny` rules, and the `ask` rules that keep
+                                         approving a build with the person (`ASK`). In private mode: settings.local.json.
 
 The loop does not use these: its calls load no settings files (`--setting-sources ""`), so a repository cannot
 widen an agent's permissions. There the same rules hold as deny rules on every call and as the change scan after
@@ -28,6 +29,13 @@ PRE_MATCHER = "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Bash"
 POST_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 
 
+# Claude Code rules for semiPilot itself. `ask` comes before `allow` and prompts in every permission mode, auto mode too:
+# what only a person may decide. The rest of `semipilot chat` runs without a prompt, or a conversation is not one.
+ASK = ["Bash(semipilot chat approve *)", "Bash(semipilot chat drop *)", "Bash(semipilot --drop *)", "Bash(semipilot spec approve *)",
+       "Bash(semipilot approve *)"]
+ALLOW = ["Bash(semipilot chat *)", "Bash(semipilot status *)"]
+
+
 def settings_path(repo: Path, private: bool) -> Path:
     return Path(repo) / ".claude" / ("settings.local.json" if private else "settings.json")
 
@@ -37,18 +45,36 @@ def hook_command(mode: str) -> str:
 
 
 def rules_text(cfg: dict) -> str:
-    """The guard's rules, plus the deny rules this install put into the settings file (`claude_deny`, so a later
-    install or `--remove` takes out exactly those and nothing of yours)."""
+    """The guard's rules, plus the permission rules this install put into the settings file (`claude_deny`, `claude_ask`,
+    `claude_allow`, so a later install or `--remove` takes out exactly those and nothing of yours)."""
     rules = guard.from_config(cfg)
-    rules["claude_deny"] = claude_protect_rules(rules)
+    rules.update({f"claude_{k}": v for k, v in permission_rules(rules).items()})
     return json.dumps(rules, indent=2) + "\n"
 
 
-def _previous_deny(repo: Path) -> list:
+def permission_rules(rules: dict) -> dict:
+    return {"deny": claude_protect_rules(rules), "ask": list(ASK), "allow": list(ALLOW)}
+
+
+def _previous(repo: Path) -> dict:
+    """The permission rules an earlier install wrote: {"deny": [...], "ask": [...], "allow": [...]}."""
     try:
-        return list(json.loads((Path(repo) / HOOK_DIR / guard.RULES_FILE).read_text(encoding="utf-8")).get("claude_deny") or [])
+        d = json.loads((Path(repo) / HOOK_DIR / guard.RULES_FILE).read_text(encoding="utf-8"))
+        return {k: list(d.get(f"claude_{k}") or []) for k in ("deny", "ask", "allow")}
     except (OSError, ValueError, AttributeError):
-        return []
+        return {}
+
+
+def asks_first(repo: Path) -> bool:
+    """Does Claude Code ask the person before `semipilot chat approve`?"""
+    for private in (False, True):
+        try:
+            perms = _load(settings_path(repo, private)).get("permissions") or {}
+        except ValueError:
+            continue
+        if set(ASK[:2]) <= set(perms.get("ask") or []):
+            return True
+    return False
 
 
 def _load(path: Path) -> dict:
@@ -73,8 +99,8 @@ def _strip_ours(entries: list) -> list:
     return [e for e in out if not (isinstance(e, dict) and e.get("hooks") == [])]
 
 
-def merged_settings(existing: dict, cfg: dict, deny_rules: list, previous_deny: Optional[list] = None) -> dict:
-    """`existing` with our hook entries and deny rules (re)placed and everything else kept as it was."""
+def merged_settings(existing: dict, cfg: dict, rules: dict, previous: Optional[dict] = None) -> dict:
+    """`existing` with our hook entries and permission rules (re)placed and everything else kept as it was."""
     s = json.loads(json.dumps(existing))
     hooks = s.setdefault("hooks", {})
     hooks["PreToolUse"] = _strip_ours(hooks.get("PreToolUse")) + [
@@ -88,8 +114,9 @@ def merged_settings(existing: dict, cfg: dict, deny_rules: list, previous_deny: 
     else:
         hooks.pop("PostToolUse", None)
     perms = s.setdefault("permissions", {})
-    deny = [d for d in perms.get("deny") or [] if d not in (previous_deny or [])]
-    perms["deny"] = deny + [d for d in deny_rules if d not in deny]
+    for kind, ours in rules.items():
+        kept = [d for d in perms.get(kind) or [] if d not in (previous or {}).get(kind, [])]
+        perms[kind] = kept + [d for d in ours if d not in kept]
     return s
 
 
@@ -98,7 +125,7 @@ def install(repo: Path, cfg: dict, private: Optional[bool] = None) -> list[tuple
     repo = Path(repo)
     private = bool(cfg.get("private")) if private is None else private
     report = []
-    previous = _previous_deny(repo)
+    previous = _previous(repo)
     d = repo / HOOK_DIR
     d.mkdir(parents=True, exist_ok=True)
     script = resources.files("semipilot").joinpath("guard.py").read_text(encoding="utf-8")
@@ -111,7 +138,7 @@ def install(repo: Path, cfg: dict, private: Optional[bool] = None) -> list[tuple
             report.append(("skip", path))
     sp = settings_path(repo, private)
     existing = _load(sp)
-    new = merged_settings(existing, cfg, claude_protect_rules(guard.from_config(cfg)), previous)
+    new = merged_settings(existing, cfg, permission_rules(guard.from_config(cfg)), previous)
     if new != existing:
         sp.parent.mkdir(parents=True, exist_ok=True)
         sp.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
@@ -125,7 +152,7 @@ def remove(repo: Path, cfg: dict) -> list[tuple[str, Path]]:
     """Take our entries out of both settings files and delete the guard files."""
     repo = Path(repo)
     report = []
-    ours = _previous_deny(repo)
+    ours = _previous(repo)
     for private in (False, True):
         sp = settings_path(repo, private)
         s = _load(sp)
@@ -142,10 +169,11 @@ def remove(repo: Path, cfg: dict) -> list[tuple[str, Path]]:
         if "hooks" in s and not s["hooks"]:
             s.pop("hooks")
         perms = s.get("permissions") or {}
-        if "deny" in perms:
-            perms["deny"] = [d for d in perms["deny"] if d not in ours]
-            if not perms["deny"]:
-                perms.pop("deny")
+        for kind, mine in ours.items():
+            if kind in perms:
+                perms[kind] = [d for d in perms[kind] if d not in mine]
+                if not perms[kind]:
+                    perms.pop(kind)
         if "permissions" in s and not s["permissions"]:
             s.pop("permissions")
         sp.write_text(json.dumps(s, indent=2) + "\n", encoding="utf-8")

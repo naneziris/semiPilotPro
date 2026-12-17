@@ -1,6 +1,7 @@
 # semiPilot as a conversation
 
-There are two things to type, in a terminal, in your project:
+In Claude Code: `/semipilot what I want`, and `/semipilot` to go on. The conversation is the same, with buttons instead of `y`
+([docs/chat.md](docs/chat.md)). Below it is shown in a terminal, where there are two things to type in your project:
 
 ```
 semipilot "what I want"     start something, or correct what is open
@@ -18,7 +19,7 @@ Each conversation below is one complete flow. `You` is what you type, `AI` is wh
 
 ```
 You: npm i -g @fission-ai/openspec
-You: pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
+You: pipx install git+https://github.com/naneziris/semiPilotPro.git
 
 You: cd your-project
 You: semipilot init --harness claude        (or --harness copilot)

@@ -103,6 +103,7 @@ harnesses:
       write: ["read", "write", "shell"]
       none: []
     deny:
+      - "shell(semipilot)"
       - "shell(git push)"
       - "shell(git commit)"
       - "shell(git clean)"
@@ -177,6 +178,7 @@ harnesses:
       write: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "TodoWrite", "Bash"]
       none: []
     deny:
+      - "Bash(semipilot *)"
       - "Bash(git push *)"
       - "Bash(git commit *)"
       - "Bash(git clean *)"
@@ -284,6 +286,15 @@ notify:
   desktop: true
   command: null
 
+# What has to be running before anything is built, looked at before your approval and again whenever a check fails
+# (docs/stages.md#what-must-be-running). Without it a stopped database looks like broken code, and repairing that costs money.
+#   - {name: Docker is running, cmd: docker info, fix: Open Docker Desktop and wait until it says it is running.}
+#   - {name: Supabase is running, cmd: npx supabase status, start: npx supabase start}
+ready: []
+# Values your checks need, read from a command that prints NAME="value" lines. Only the names listed here are passed on:
+#   {from: npx supabase status -o env, names: {LOCAL_ANON_KEY: ANON_KEY}}
+environment: {from: null, names: {}}
+
 budget:
   max_retries_per_task: 3
   max_iterations: 30
@@ -330,6 +341,13 @@ autonomy:
 review:
   agent: true
   max_findings: 20
+
+# Who reads a plan before it is built, per risk tier. Scripts check every plan first (sizes, files, that every scenario is
+# covered). plan-fidelity-critic: does the plan build what the specs say? plan-critic: is it a good plan?
+plan_critics:
+  low: [plan-fidelity-critic]
+  medium: [plan-fidelity-critic]
+  high: [plan-fidelity-critic, plan-critic]
 
 guardrails:
   scope_tolerance_extra_files: 2

@@ -164,11 +164,11 @@ def test_rerun_refreshes_skills_from_another_version_but_never_the_config(tmp_pa
     repo = mkrepo(tmp_path, {"pyproject.toml": ""})
     init(repo, harness="claude")
     skill = repo / ".claude/skills/semipilot-spec-critic/SKILL.md"
-    skill.write_text(skill.read_text().replace('version: "0.7.4"', 'version: "0.1.9"'))
+    skill.write_text(skill.read_text().replace('version: "0.8.0"', 'version: "0.1.9"'))
     (repo / ".semipilot/config.yaml").write_text("harness: claude\nchecks: [{name: t, cmd: x}]\n")
     d, report, info = init(repo, force=True)
     assert ("update", repo / ".claude/skills/semipilot-spec-critic") in report
-    assert 'version: "0.7.4"' in skill.read_text()
+    assert 'version: "0.8.0"' in skill.read_text()
     assert (repo / ".semipilot/config.yaml").read_text() == "harness: claude\nchecks: [{name: t, cmd: x}]\n"
     d, report, info = init(repo)
     assert ("skip", repo / ".claude/skills/semipilot-spec-critic") in report  # current version: kept
@@ -178,7 +178,7 @@ def test_init_never_downgrades_newer_skills(tmp_path):
     repo = mkrepo(tmp_path, {"pyproject.toml": ""})
     init(repo, harness="claude")
     skill = repo / ".claude/skills/semipilot-knowledge/SKILL.md"
-    skill.write_text(skill.read_text().replace('version: "0.7.4"', 'version: "0.9.0"'))
+    skill.write_text(skill.read_text().replace('version: "0.8.0"', 'version: "0.9.0"'))
     d, report, info = init(repo)
     assert ("skip", repo / ".claude/skills/semipilot-knowledge") in report and 'version: "0.9.0"' in skill.read_text()
 

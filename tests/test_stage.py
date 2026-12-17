@@ -234,7 +234,7 @@ def test_the_next_stage_comes_after_the_merge(sh, how):
     code_, out = sh.say("a calculator", "y")
     assert code_ == 0 and "Stage 1 of 2" in out and "Later: Multiply" in out
     sh.merge(how)
-    code_, out = sh.say(None, "y")
+    code_, out = sh.say(None, "y", "y")
     assert code_ == 0 and "• Multiply" in out and "Stage 2: " not in out.split("merged.")[0]
     prompt = [c for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]][-1]["prompt"]
     assert "a calculator" in prompt and "add two numbers (add-add)" in prompt                    # it knows the goal and what exists
@@ -641,7 +641,7 @@ def test_a_later_stage_may_name_what_an_earlier_one_built(sh):
     sh.agents([scope(a, later=[{"title": "Multiply", "summary": "mul"}]), scope(b, title="Multiplying")], [draft(a), draft(b)], first=build)
     assert sh.say("a calculator", "y")[0] == 0
     sh.merge()
-    code_, out = sh.say(None, "y")
+    code_, out = sh.say(None, "y", "y")
     assert code_ == 0 and "1 of 1 change built" in out, out
 
 

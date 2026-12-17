@@ -3,6 +3,7 @@
     semipilot "what I want"        start something, or correct the request that is open (also: "#12", an issue)
     semipilot                      continue: whatever is next
     semipilot --drop               throw away what is open
+    /semipilot what I want         the same, in Claude Code's chat (`semipilot chat`)
 
     semipilot init                 set up this project: config, skills, OpenSpec schema, AGENTS.md, knowledge layer
     semipilot doctor               check the setup
@@ -112,7 +113,8 @@ def cmd_init(a) -> int:
         n += 1
     say(f"  {n}. Open .semipilot/config.yaml and confirm the `checks` commands are right for this project.")
     say(f"  {n + 1}. Fill in {info['instructions']} (one page: commands, conventions, architecture): every agent reads it.")
-    say(f"  {n + 2}. Commit, run `semipilot doctor`, then say what you want:  semipilot \"what I want\"")
+    ask = '/semipilot what I want   (in Claude Code; in a terminal: semipilot "what I want")' if h == "claude" else 'semipilot "what I want"'
+    say(f"  {n + 2}. Commit, run `semipilot doctor`, then say what you want:  {ask}")
     return 0
 
 
@@ -1061,6 +1063,28 @@ def cmd_go(a) -> int:
     return pilot(repo, lambda p: p.go_on())
 
 
+def cmd_chat(a) -> int:
+    """The stage flow for an agent's chat: one JSON object per command (chat.py)."""
+    from . import chat
+    from .stage import StageError
+
+    repo, text = find_repo(a.repo), " ".join(a.text)
+    if a.chat_cmd == "work":
+        return chat.work(repo, a.text[0] if a.text else "go")
+    if a.chat_cmd == "line":
+        out = chat.line(repo)
+        if out:
+            say(out)
+        return 0
+    try:
+        out = chat.command(repo, a.chat_cmd, text, say)
+    except (chat.Refused, StageError) as e:
+        say(json.dumps({"state": "refused", "why": str(e)}, ensure_ascii=False))
+        return 1
+    say(json.dumps(out, indent=1, ensure_ascii=False))
+    return 0
+
+
 # --------------------------------------------------------------------------- main
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="semipilot", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1251,6 +1275,14 @@ def main(argv=None) -> int:
     p = sub.add_parser("config", help="print the effective configuration")
     p.set_defaults(fn=cmd_config)
 
+    p = sub.add_parser("chat", help="the same flow for an agent's chat (`/semipilot` uses it)",
+                       description="Every command prints one JSON object. start \"what I want\" | go (continue) | answer \"…\" | "
+                                   "approve \"<title>\" (only the person) | wait (until it asks or is done) | look | stop | "
+                                   "drop \"<title>\" (only the person) | line (one line for a status line)")
+    p.add_argument("chat_cmd", choices=["start", "go", "answer", "approve", "wait", "look", "stop", "drop", "line", "work"])
+    p.add_argument("text", nargs="*")
+    p.set_defaults(fn=cmd_chat)
+
     p = sub.add_parser("go", help="the next step of one change (without an id: the same as plain `semipilot`)")
     p.add_argument("target", nargs="?", help="a change id")
     p.set_defaults(fn=cmd_go)
@@ -1276,6 +1308,9 @@ def main(argv=None) -> int:
 
 HELP = """semiPilot: say what you want, approve it once, come back to a request to review.
 
+In Claude Code:  /semipilot what I want      everything happens in the chat
+
+In a terminal:
   semipilot "what I want"     start something, or correct the request that is open
   semipilot "#12"             the same, from a GitHub or GitLab issue
   semipilot                   continue: whatever is next
@@ -1305,14 +1340,19 @@ def pilot(start: Path, step) -> int:
     """Run one step of the stage flow. Exit codes: 0 done, 3 it waits for you, 2 it stopped, 1 it cannot start."""
     from .stage import NeedsPerson, Pilot, StageError
 
+    from .chat import alive
+
     repo = find_repo(start)
+    if alive(repo):
+        say("A chat is working on this: answer there (`/semipilot`), or stop it with `semipilot chat stop`.")
+        return 3
     if step and sys.stdin.isatty() and os.environ.get("CLAUDECODE"):
         warn_if_inside_agent()
     p = Pilot(repo, load_config(repo), say=say, ask=_ask_person if sys.stdin.isatty() else None)
     try:
         return step(p)
     except NeedsPerson as q:
-        say(f"\n{q}\nThat needs an answer from you: run `semipilot` in a terminal.")
+        say(f"\n{q}\nThat needs an answer from you: run `semipilot` in a terminal, or use `/semipilot` in the chat.")
         return 3
     except StageError as e:
         say(f"\n{str(e)[:1].upper() + str(e)[1:]}")
