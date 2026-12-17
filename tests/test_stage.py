@@ -709,3 +709,31 @@ def test_an_interrupted_rewrite_still_knows_the_objection(sh, monkeypatch):
     code_, out = sh.say(None, "y")
     assert code_ == 0, out
     assert len(drafts(sh)) == 2 and "Overflow is missing" in drafts(sh)[1]
+
+
+def test_a_limit_that_resets_right_now_is_not_waited_out_until_tomorrow():
+    text = "You've hit your 5-hour limit · resets 2pm (Europe/Zurich)"
+    now = NOW.replace(hour=14, minute=1)
+    assert quota_reset(text, now) - now == dt.timedelta(minutes=2)
+    assert quota_reset(text, now.replace(minute=40)).day == now.day + 1
+
+
+def test_the_real_usage_limit_is_waited_out(sh):
+    """As Claude Code reports it: in its JSON answer, with HTTP status 429."""
+    sh.cfg["harness"] = "claude"
+    sh.save_cfg()
+    p = sh.pilot()
+    from semipilot.runner import QUOTA, classify, CallResult
+    r = p.runner()
+    reset = (dt.datetime.now() + dt.timedelta(hours=2)).strftime("%H:%M")
+    bad = CallResult(exit_code=1, stdout="", stderr="", duration_s=0, text=f"You've hit your 5-hour limit · resets {reset} (Europe/Zurich)",
+                     meta={"is_error": True, "api_error_status": 429})
+    bad.kind = classify(bad, r.patterns, r.harness)
+    assert bad.kind == QUOTA
+    good = CallResult(exit_code=0, stdout="", stderr="", duration_s=0, text="fine")
+    good.kind = "ok"
+    answers = [bad, good]
+    r.invoke = lambda *a, **kw: answers.pop(0)
+    assert r.run("planner", "p", "x").text == "fine"
+    assert 110 <= len(sh.slept) <= 125 and "Usage limit reached" in "\n".join(p.said)
+    assert r.outage.transient_count == 0

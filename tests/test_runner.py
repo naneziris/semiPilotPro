@@ -161,6 +161,10 @@ CLAUDE_CASES = [
     (1, "Invalid API key · Fix external API key", FATAL),
     (1, "Login expired · Please run /login", FATAL),
     (1, "You've hit your weekly limit · resets Mon 9am", QUOTA),
+    (1, "You've hit your 5-hour limit · resets 6:20pm (Europe/Zurich)", QUOTA),
+    (1, "You've hit your session limit · resets 3:45pm", QUOTA),
+    (1, "You've hit your Opus limit · resets Mon 9am", QUOTA),
+    (1, "You've hit your org's monthly spend limit", QUOTA),
     (1, "Credit balance is too low", QUOTA),
     (1, "something completely new happened", UNKNOWN),
 ]
@@ -294,3 +298,19 @@ def test_claude_bare_mode_is_opt_in(tmp_path):
     assert "--bare" not in get_harness({**cfg, "harness": "claude"}).command("planner", "read", "x", "l").argv
     cfg["harnesses"]["claude"]["bare"] = True
     assert "--bare" in get_harness({**cfg, "harness": "claude"}).command("planner", "read", "x", "l").argv
+
+
+def test_a_plan_limit_is_not_an_outage_though_both_are_http_429(tmp_path):
+    """The real answer of Claude Code 17 Dec 2026: status 429 and a message that names the reset."""
+    from semipilot.config import load_config
+    claude = get_harness({**load_config(tmp_path), "harness": "claude"})
+    pats = claude.failure_patterns()
+
+    def answer(text, status=429):
+        r = res(1, "")
+        r.text, r.meta = text, {"is_error": True, "subtype": "success", "api_error_status": status}
+        return classify(r, pats, claude)
+    assert answer("You've hit your 5-hour limit · resets 6:20pm (Europe/Zurich)") == QUOTA
+    assert answer("API Error: Request rejected (429) · this may be a temporary capacity issue") == TRANSIENT
+    assert answer("something without a known word") == TRANSIENT
+    assert answer("Overloaded", 529) == TRANSIENT

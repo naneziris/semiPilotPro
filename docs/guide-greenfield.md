@@ -19,7 +19,7 @@ your stack. Already set up? Go to [shortcut.md](../shortcut.md).
 npm i -g @fission-ai/openspec
 pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
 
-semipilot --version         # semipilot 0.7.2
+semipilot --version         # semipilot 0.7.3
 ```
 
 ## 2. Create the skeleton, with a test runner

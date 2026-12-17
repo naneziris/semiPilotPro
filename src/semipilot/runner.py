@@ -123,11 +123,13 @@ def classify(result: CallResult, patterns: dict, harness: Optional[Harness] = No
         return TASK_FAILURE
     if result.exit_code == 0 and not result.meta.get("is_error"):
         return OK
-    structured = harness.classify_meta(result.meta) if harness else None
-    if structured:
-        return structured
     text = f"exit={result.exit_code}\n{result.combined}"
     kind = match_patterns(text, patterns)
+    structured = harness.classify_meta(result.meta) if harness else None
+    if structured == TRANSIENT and kind == QUOTA:  # a plan's usage limit is an HTTP 429 too: the message tells them apart
+        return QUOTA
+    if structured:
+        return structured
     if kind:
         return kind
     return TASK_FAILURE if result.exit_code == 0 else UNKNOWN
@@ -162,6 +164,8 @@ def quota_reset(text: str, now: Optional[dt.datetime] = None) -> Optional[dt.dat
     if hour > 23 or minute > 59:
         return None
     t = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if not m.group(1) and dt.timedelta(0) <= now - t < dt.timedelta(minutes=15):
+        return now + dt.timedelta(minutes=2)  # it is resetting about now: look again soon, not tomorrow
     if m.group(1):
         day = ("mon", "tue", "wed", "thu", "fri", "sat", "sun").index(m.group(1).lower()[:3])
         t += dt.timedelta(days=(day - t.weekday()) % 7)
