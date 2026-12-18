@@ -210,6 +210,11 @@ def progress(repo: Path, p: Pilot) -> dict:
 
 
 def look(repo: Path) -> dict:
+    from . import chatshow
+    return chatshow.add(_look(repo))
+
+
+def _look(repo: Path) -> dict:
     """Everything about right now, as one object. `state`: asking | working | idle | proposed | paused | review | stopped."""
     st, up = state(repo), alive(repo)
     if up and st.get("asked"):
@@ -252,14 +257,10 @@ def look(repo: Path) -> dict:
 
 
 def wait(repo: Path, show: Callable[[str], None], sleep: Callable = time.sleep) -> dict:
-    """Until it asks something or is done. What happens meanwhile is shown line by line."""
-    seen = len(state(repo).get("said", []))
+    """Until it asks something or is done. Prints nothing meanwhile: the one JSON object at the end is all the chat needs
+    (progress lines before it made the chat show those and miss the question)."""
     while True:
         st, up = state(repo), alive(repo)
-        lines = st.get("said", [])
-        for l in lines[seen:] if len(lines) >= seen else lines[-1:]:
-            show(l)
-        seen = len(lines)
         if not up or st.get("asked"):
             return look(repo)
         sleep(1)
@@ -306,6 +307,12 @@ def command(repo: Path, cmd: str, text: str, show: Callable[[str], None]) -> Opt
         raise Refused("Claude Code would not ask the person before this. Run `semipilot hooks`, then start Claude Code again.")
     if cmd == "look":
         return look(repo)
+    if cmd == "evals":  # free: what each part cost, and what can be measured at what price
+        from . import experiments
+        adv = experiments.advice(repo, load_config(repo))
+        return {"state": "evals", "tell_the_person": "Show `show` to the person now, as it is. Then say which experiment you would "
+                "run first and why, and that starting one is `semipilot eval <name>` (Claude Code asks them first).",
+                "show": "\n".join(experiments.lines(adv)), **adv}
     if cmd == "wait":
         return wait(repo, show)
     if cmd in ("start", "go"):

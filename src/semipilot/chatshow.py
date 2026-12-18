@@ -1,0 +1,148 @@
+"""What the chat shows, written here and not by the chat's model: it summarised a proposal into one line and once did not
+show a question at all. Every `semipilot chat` result gets `show` (Markdown, to be shown as it is), `choices` (what the
+person can pick; they can always type something else) and `tell_the_person` (what the chat has to do with it)."""
+from __future__ import annotations
+
+
+def _money(cost, minutes) -> str:
+    parts = []
+    if minutes is not None:
+        parts.append(f"{float(minutes):.0f} min" if float(minutes) >= 1 else "under a minute")
+    if cost:
+        parts.append(f"${float(cost):.2f} at list prices (on a Claude subscription that is usage, not a bill)")
+    return ", ".join(parts)
+
+
+def _bullets(items) -> list[str]:
+    return [f"- {x}" for x in items if x]
+
+
+def question(o: dict) -> tuple[list[str], list[str]]:
+    head = f"**Question {o.get('n', 1)} of {o.get('of', 1)}:** " if int(o.get("of") or 1) > 1 else "**Question:** "
+    L = [head + str(o.get("question") or "")]
+    choices = []
+    for x in o.get("options") or []:
+        mark = " (suggested)" if x["label"] == o.get("suggestion") else ""
+        L.append(f"- **{x['label']}**{mark}: {x.get('why') or ''}".rstrip(": "))
+        choices.append(x["label"])
+    if not choices and o.get("suggestion"):
+        L.append(f"Suggested: **{o['suggestion']}**")
+        choices.append(str(o["suggestion"]))
+    L.append("Or type your own answer.")
+    return L, choices
+
+
+def proposal(o: dict) -> tuple[list[str], list[str]]:
+    ch = o.get("changes") or []
+    tasks = sum(len(c.get("tasks") or []) for c in ch)
+    risks = [c for c in ch if c.get("risk") in ("medium", "high")]
+    L = [f"## {o.get('title')}" + (" (corrected)" if o.get("correction") else ""), "", str(o.get("why") or ""), ""]
+    for c in ch:
+        if len(ch) > 1:
+            L.append(f"### {c['title']}")
+        if c.get("what"):
+            L += [c["what"], ""]
+        if c.get("objection"):
+            L += [f"**The reviewer still objects:** {c['objection']}", ""]
+        if c.get("true_when_done"):
+            L += ["**When it is done:**"] + _bullets(c["true_when_done"]) + [""]
+    notes = [n for c in ch for n in c.get("reviewer_notes") or []]
+    if notes:
+        L += ["**The reviewer wants you to know:**"] + _bullets(notes) + [""]
+    missing = o.get("missing") or []
+    L.append("**What you need to do now:** " + ("; ".join(f"{m['name']}: {m['fix']}" for m in missing) if missing
+                                                 else "nothing, it starts it itself or it is all there."))
+    size = f"{len(ch)} change{'s' if len(ch) != 1 else ''}" + (f", {tasks} tasks" if tasks else "")
+    if risks:
+        size += ". " + " ".join(f"{c['title']}: {c['risk']} risk" + (f" ({c['risk_note']})" if c.get("risk_note") else "") for c in risks)
+    else:
+        size += ", low risk"
+    L.append(f"**How big:** {size}.")
+    if o.get("packages"):
+        L.append("**New packages:** " + ", ".join(str(p.get("name", p)) if isinstance(p, dict) else str(p) for p in o["packages"]))
+    if o.get("later"):
+        L.append("**Left for later:** " + ", ".join(o["later"]))
+    L.append("**To read it in full:** " + ", ".join(f"`{c['folder']}proposal.md`" for c in ch))
+    blocked = any(c.get("objection") for c in ch)
+    return L, ([] if blocked else ["Build it"]) + ["Change something"]
+
+
+def review(o: dict) -> tuple[list[str], list[str]]:
+    money = _money(o.get("cost_usd_list_price"), o.get("minutes"))
+    L = [f"## Built: {o.get('title')}", "", "All checks pass." + (f" It took {money}." if money else "")]
+    if o.get("not_built"):
+        L += ["", "**Not built:**"] + _bullets(f"{x['title']}: {x.get('why') or ''}" for x in o["not_built"])
+    first = []
+    for c in o.get("built") or []:
+        if c.get("risk") == "high":
+            first.append(f"{c['title']} is high risk: read every commit of it.")
+        for f in c.get("findings") or []:
+            if f.get("severity") in ("blocker", "major"):
+                where = f"`{f['file']}`" + (f" line {f['line']}" if f.get("line") else "") if f.get("file") else ""
+                first.append(f"{f['severity'].title()}: {f.get('note')} {where}".strip())
+        for r in (c.get("read_first") or [])[:3]:
+            first.append(f"Read `{r['file']}`: {r.get('why') or ''}" if isinstance(r, dict) else f"Read `{r}`")
+        for a in c.get("assumptions") or []:
+            first.append(f"It assumed: {a['what']}: {a['chosen']}. Agree?")
+        if c.get("note"):
+            first.append(f"{c['title']}: {c['note']}")
+    if first:
+        L += ["", "**Look at these first:**"] + _bullets(first[:8])
+    if o.get("packages"):
+        L += ["", "**New packages:** " + ", ".join(map(str, o["packages"]))]
+    if o.get("request"):
+        L += ["", f"**Your request to review and merge:** {o['request']}"]
+    elif o.get("branch"):
+        L += ["", f"**Branch to review and merge:** `{o['branch']}` into `{o.get('base')}`"]
+    L += ["", "Something wrong? Say what to change: it is added to the same request. Merged? Say so."]
+    return L, ["It's merged", "Change something"]
+
+
+SIMPLE = {
+    "ready": lambda o: ([f"**Not yet: {o.get('name')}.** {o.get('fix')}"], ["Done, go on", "Stop for today"]),
+    "blocked": lambda o: ([f"**{o.get('title')} needs one answer:** {o.get('question')}", "Or say skip to leave that part out."], []),
+    "retry": lambda o: ([f"**{o.get('title')} got stuck:** {o.get('why')}", f"What was tried: `{o.get('report')}`"],
+                        ["Go on from there", "Plan it again", "Change something"]),
+    "checks": lambda o: (["**Your own checks fail before anything was built:**", "```", *(o.get("output") or []), "```"],
+                         ["Fix that first", "Build anyway"]),
+    "next": lambda o: (["**What could come next:**"] + _bullets(list(o.get("left") or []) + [x["title"] if isinstance(x, dict) else x for x in o.get("later") or []])
+                       + ["Starting it reads the project and costs usage."], ["Start that", "Not now"]),
+    "keep": lambda o: (["**The edit is done:**", "```diff", *(o.get("diff") or []), "```"], ["Keep it", "Undo it"]),
+    "confirm": lambda o: ([str(o.get("prompt") or "").replace("[Y/n]", "").replace("[y/N]", "").strip()], ["Yes", "No"]),
+    "drop": lambda o: ([str(o.get("prompt") or "").replace("[y/N]", "").strip()], ["Yes, throw it away", "No"]),
+}
+
+# What the chat sends back for each button (`answer`, except approve and drop, which only the person's command does).
+REPLIES = {"Build it": "approve", "Done, go on": "y", "Stop for today": "n", "Go on from there": "y", "Plan it again": "new",
+           "Fix that first": "n", "Build anyway": "y", "Start that": "y", "Not now": "n", "Keep it": "y", "Undo it": "n",
+           "Yes": "y", "No": "n", "Yes, throw it away": "drop", "It's merged": "go"}
+
+
+def add(o: dict) -> dict:
+    st, kind = o.get("state"), o.get("kind")
+    L, choices = [], []
+    if st == "asking":
+        if kind == "question":
+            L, choices = question(o)
+        elif kind in ("approve", "objection"):
+            L, choices = proposal(o)
+        elif kind in SIMPLE:
+            L, choices = SIMPLE[kind](o)
+    elif st == "review":
+        L, choices = review(o)
+    elif st in ("paused", "stopped", "proposed"):
+        L = [f"**It stopped:** {o['why']}" if o.get("why") else f"**{o.get('title', 'It')} waits.**"]
+        L += _bullets(f"{x['title']} got stuck: {x['why']}" for x in o.get("stuck") or [])
+        choices = ["Go on"]
+    elif st == "working":
+        done = [t for c in o.get("changes") or [] for t in c.get("tasks") or []]
+        L = [f"Working: {o.get('doing') or 'thinking'}" + (f", {sum(t['status'] == 'done' for t in done)} of {len(done)} tasks done" if done else "") + "."]
+    elif st == "idle":
+        L = ["Nothing is open."] + (["Could come next:"] + _bullets(o["next"]) if o.get("next") else [])
+    if not L:
+        return o
+    out = {"tell_the_person": ("Show `show` to the person now, as it is: do not shorten or summarise it. You may add your own "
+                               "opinion after it, in one or two sentences. Then ask with `choices` (an AskUserQuestion), "
+                               "they may also type something else.") if choices else "Show `show` to the person now, as it is.",
+           "show": "\n".join(L).strip(), "choices": choices, **({"replies": {c: REPLIES[c] for c in choices if c in REPLIES}} if choices else {})}
+    return {**out, **o}

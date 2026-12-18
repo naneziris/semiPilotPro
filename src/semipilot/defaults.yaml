@@ -42,14 +42,14 @@ model_preset: auto
 # `effort_flag` (both CLIs: --effort); set `harnesses.<name>.effort_flag: null` if your CLI version has no such flag.
 effort:
   planner: auto
-  plan-fidelity-critic: auto
+  plan-fidelity-critic: medium     # it checks the plan against the specs: no deep reasoning needed
   plan-critic: auto
   test-writer: auto
   test-fixer: auto
   implementer: auto
   reviewer: auto
   chore: auto
-  gate-critic: auto
+  gate-critic: medium             # at high it wrote 20–47k tokens per review for the same verdicts
   scoper: auto
   drafter: auto
   builder: auto
@@ -299,7 +299,8 @@ budget:
   max_retries_per_task: 3
   max_iterations: 30
   wall_clock_seconds: 21600
-  max_critique_rounds: 2
+  max_critique_rounds: 2          # plan rounds; after the first, only critics that rejected read again, and only their issues
+  max_spec_critique_rounds: 2     # spec rounds per proposal; after that the objection goes to you instead of a third round
   max_contract_fixes_per_task: 1
   # Spend caps, checked before every task (null = no cap). They use what the agent CLI reports: dollars on Claude
   # Code; on Copilot CLI premium requests, and dollars once `cost.premium_request_usd` is set.
@@ -342,12 +343,20 @@ review:
   agent: true
   max_findings: 20
 
+# Who reads the specs before you approve them, per risk tier: a model (sonnet, opus), null = `models.gate-critic`, or off
+# (then only `openspec validate` checks them, and the proposal says so). Up to 0.8.0 the same strong critic read every change;
+# on the first real project it caught real flaws only at medium and high risk.
+spec_critic:
+  low: sonnet
+  medium: sonnet
+  high: null
+
 # Who reads a plan before it is built, per risk tier. Scripts check every plan first (sizes, files, that every scenario is
 # covered). plan-fidelity-critic: does the plan build what the specs say? plan-critic: is it a good plan?
 plan_critics:
-  low: [plan-fidelity-critic]
+  low: []
   medium: [plan-fidelity-critic]
-  high: [plan-fidelity-critic, plan-critic]
+  high: [plan-fidelity-critic]
 
 guardrails:
   scope_tolerance_extra_files: 2

@@ -429,13 +429,19 @@ class Pilot:
         return self.propose()
 
     def was_merged(self, s: Stage) -> bool:
-        """Is the open request merged? Then the base is checked out and up to date."""
-        ref = self.remote_base(s.base)
-        if not (ref and self.is_merged(s, ref)) and not self.is_merged(s, s.base):
+        """Is the open request merged? Then that branch is checked out and up to date: the default branch when the stage
+        reached it (a stage started on a side branch that was merged on too), else the stage's own base."""
+        main = changes_mod._base_branch(self.repo)
+        for b in dict.fromkeys([main, s.base]):
+            ref = self.remote_base(b)
+            local = _run_git(self.repo, "rev-parse", "-q", "--verify", f"refs/heads/{b}")[0] == 0
+            if (ref and self.is_merged(s, ref)) or (local and self.is_merged(s, b)):
+                break
+        else:
             return False
-        if self.git.current_branch() != s.base:
+        if self.git.current_branch() != b:
             self.need_clean()
-            self.git.checkout(s.base)
+            self.git.checkout(b)
         if ref:
             _run_git(self.repo, "merge", "--ff-only", "-q", ref)
         self.say(f"{s.title}: merged.\n")
@@ -501,6 +507,11 @@ class Pilot:
         base = self.git.current_branch()
         if base == "HEAD":
             raise StageError("no branch is checked out: `git checkout main` first")
+        main = changes_mod._base_branch(self.repo)
+        if base != main and _run_git(self.repo, "rev-parse", "-q", "--verify", f"refs/heads/{main}")[0] == 0:
+            if self.ask(f"\nYou are on `{base}`, not `{main}`. Start from `{base}`? [y/N] ", "confirm").lower() not in YES:
+                self.say(f"Nothing started. `git checkout {main}`, then say it again.")
+                return 3
         if _run_git(self.repo, "rev-parse", "-q", "--verify", "HEAD")[0] != 0:
             raise StageError("this repository has no commit yet: commit what is there first")
         ref = self.remote_base(base)
@@ -716,7 +727,7 @@ class Pilot:
             errors = s.data.get("draft_errors") or errors
         self.say(f"Already written down: {names}" if kept else f"Writing it down: {names}…")
         r = self.runner("medium" if any(c["risk"] in RISKY for c in todo) else "low")
-        for attempt in range(3):
+        for attempt in range(max(1, int((self.cfg.get("budget") or {}).get("max_spec_critique_rounds") or 2))):
             if not kept:
                 s.data.update(written={}, draft_errors=errors)
                 s.save()
@@ -786,12 +797,15 @@ class Pilot:
             if c.get("critic") == ch.content_hash():
                 continue
             self.say(f"Reviewing: {c['title']}…")
-            verdict, text, _ = changes_mod.critique(self.repo, self.cfg, c["id"], log=lambda *_: None, sleep_fn=self.sleep)
+            verdict, text, _ = changes_mod.critique(self.repo, self.cfg, c["id"], log=lambda *_: None, sleep_fn=self.sleep,
+                                                    previous=c.get("last_objection") or "")
             if verdict == "APPROVED":
                 c["critic"], c["notes"] = ch.content_hash(), self.critic_notes(text)
+                c.pop("last_objection", None)
                 self.s.save()
             else:
                 out[c["id"]] = text or "the critic gave no verdict"
+                c["last_objection"] = out[c["id"]][-4000:]
         return out
 
     def ready(self) -> None:
@@ -1328,7 +1342,7 @@ class Pilot:
                 continue
             if (self.cfg.get("openspec") or {}).get("eval_on_archive", True) and not self.cfg.get("private"):
                 try:  # an eval task is a by-product: never let it stop a stage
-                    evals.from_change(self.repo, self.cfg, c["id"], hidden=False, log=lambda *_: None)
+                    evals.from_change(self.repo, self.cfg, c["id"], hidden=False, log=lambda *_: None, copy=False)
                     _run_git(self.repo, "update-ref", f"refs/semipilot/eval/{c['id']}", c["start"])  # survives a squash merge
                 except Exception:  # noqa: BLE001
                     pass

@@ -156,7 +156,7 @@ def tasks(repo: Path) -> list[dict]:
             t, problems = {}, [f"task.yaml: {e}"]
         if not (d / "task.yaml").exists():
             problems.append("no task.yaml")
-        if not (d / "change" / "proposal.md").exists():
+        if not (change_dir(d, t) / "proposal.md").exists():
             problems.append("no change/ (an OpenSpec change folder)" + (
                 ": requirements.md tasks are from before 0.7 — make them again with `semipilot eval --from-change <id>`"
                 if (d / "requirements.md").exists() else ""))
@@ -170,6 +170,14 @@ def tasks(repo: Path) -> list[dict]:
             problems.append("no `accept` commands: nothing would decide pass or fail")
         out.append({"name": d.name, "dir": d, "task": t, "problems": problems})
     return out
+
+
+def change_dir(d: Path, t: dict) -> Path:
+    """The task's OpenSpec change: its own `change/` folder, or the archived change it names (`change:`, relative to the
+    project), so that a finished stage does not keep the same files twice."""
+    if t.get("change") and not (d / "change").is_dir():
+        return d.parent.parent / str(t["change"])
+    return d / "change"
 
 
 def variants(repo: Path, names: Optional[list[str]]) -> list[dict]:
@@ -249,7 +257,7 @@ def prepare(task: dict, variant: dict, project_user_cfg: dict, work: Path, state
     cfg.setdefault("forge", {})["open_mr"] = "manual"
     sp = code / ".semipilot"
     sp.mkdir(parents=True, exist_ok=True)
-    feat = install_change(tdir / "change", code, slug(task["name"])) / "semipilot"
+    feat = install_change(change_dir(tdir, t), code, slug(task["name"])) / "semipilot"
     (sp / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     (sp / ".gitignore").write_text("runs/\nlast-run\n", encoding="utf-8")
     if (tdir / "open-questions.md").exists():
@@ -615,7 +623,7 @@ def write_hidden_test(repo: Path, cfg: dict, change, base: str, merged: str, loc
 
 
 def from_change(repo: Path, cfg: dict, change_id: str, hidden: bool = True, force: bool = False, log=print,
-                writer=write_hidden_test, gate=gate_hidden_test) -> dict:
+                writer=write_hidden_test, gate=gate_hidden_test, copy: bool = True) -> dict:
     """`semipilot eval --from-change <id>`: an eval task from data that already exists — the archived change is the
     loop's input, the run's base commit is `source.ref` (for a change built interactively: the base `semipilot verify`
     recorded), the answered questions are copied — plus a hidden acceptance test kept only when it passes on the
@@ -645,11 +653,12 @@ def from_change(repo: Path, cfg: dict, change_id: str, hidden: bool = True, forc
         if not force:
             raise EvalError(f"{d.relative_to(repo)} exists already (--force replaces it)")
         shutil.rmtree(d)
-    (d / "hidden").mkdir(parents=True)
-    _copy_tree(c.dir, d / "change")
-    for f in (d / "change" / "semipilot").glob("*"):
-        if f.name not in ("approval.json", "open-questions.md"):
-            f.unlink() if f.is_file() else shutil.rmtree(f)
+    d.mkdir(parents=True)
+    if copy:  # `copy=False`: an archived change is in the project already, and the task names it
+        _copy_tree(c.dir, d / "change")
+        for f in (d / "change" / "semipilot").glob("*"):
+            if f.name not in ("approval.json", "open-questions.md"):
+                f.unlink() if f.is_file() else shutil.rmtree(f)
     if (c.sp_dir / "open-questions.md").exists():
         shutil.copy2(c.sp_dir / "open-questions.md", d / "open-questions.md")
     try:
@@ -686,6 +695,7 @@ def from_change(repo: Path, cfg: dict, change_id: str, hidden: bool = True, forc
         elif hidden and reason == "no hidden acceptance test yet":
             reason = "the hidden-test writer returned no test files and command"
     task = {"description": f"{name}: {c.title()} (from OpenSpec change {change_id})",
+            **({} if copy else {"change": os.path.relpath(c.dir, repo)}),
             "source": {"git": rel_root, "ref": base}, "setup": [],
             "config": {"openspec": {"validate": False}}, "accept": accept or ["echo 'add the hidden acceptance command'; exit 1"],
             "timeout_minutes": 60, "from_change": {"id": change_id, "merged": merged, "base": base,

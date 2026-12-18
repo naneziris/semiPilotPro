@@ -52,7 +52,7 @@ AUTO_EFFORT = {
 # newest model of each family. Copilot CLI's model list depends on the seat and its policies, so there `auto` leaves
 # every role on the CLI's default (set `models:` yourself; docs/configuration.md#models has a starting point).
 MODEL_PRESETS = {
-    "claude": {"planner": "opus", "plan-fidelity-critic": "opus", "plan-critic": "opus", "reviewer": "opus", "gate-critic": "opus",
+    "claude": {"planner": "opus", "plan-fidelity-critic": "sonnet", "plan-critic": "opus", "reviewer": "opus", "gate-critic": "opus",
                "scoper": "opus", "drafter": "opus", "builder": "sonnet",
                "test-writer": "sonnet", "test-fixer": "sonnet", "implementer": "sonnet", "chore": "sonnet",
                "health": "haiku"},

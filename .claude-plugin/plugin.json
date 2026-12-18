@@ -1,6 +1,6 @@
 {
   "name": "semipilot",
-  "version": "0.8.0",
+  "version": "0.8.3",
   "description": "semiPilot skill pack: use semiPilot from the chat and review what it built, review one OpenSpec change by hand, build a knowledge layer for an existing codebase.",
   "author": {
     "name": "Nikos Aneziris",

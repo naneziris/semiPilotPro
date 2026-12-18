@@ -4,6 +4,41 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.8.3] — 2026-12-18
+
+### Changed
+- Cheaper critics by default: the spec critic on Sonnet up to medium risk (Opus at high), one plan critic and only from medium
+  risk (`plan-fidelity-critic`, on Sonnet), both at medium effort. `plan_critics.high: [plan-fidelity-critic, plan-critic]`,
+  `spec_critic.medium: null` and `effort` put the stronger ones back.
+
+## [0.8.2] — 2026-12-18
+
+### Changed
+- Critic rounds are limited and cheaper. The specs get at most 2 rounds (`max_spec_critique_rounds`, it was 3); after that the
+  objection goes to you. In a second round a critic only checks whether its own objections are fixed, and a plan critic that
+  accepted is not asked again. On the first real project, critics re-reading everything made two thirds of a stage's cost.
+
+## [0.8.1] — 2026-12-18
+
+What the first real feature with the chat showed.
+
+### Fixed
+- The chat did not show a question, and summarised a proposal into one line. semiPilot now writes what the chat shows (`show`,
+  with `choices` and `tell_the_person` in every result of `semipilot chat`), and `wait` prints nothing but its result.
+- The result names its cost and time in its first sentence.
+- After a merge it went back to the branch the stage was started from, even when that branch had been merged into `main` too.
+  It now goes to the default branch when the stage reached it, and asks before it starts a stage anywhere but there.
+- `semipilot eval` alone (or "which parts are worth it?" in the chat) says what each part of semiPilot cost here, what the
+  logs already show (what the spec critic rejected, what the reviewer found), and which experiments can run with the finished
+  features there are, with a cost estimate and the smallest difference each could show. `semipilot eval <experiment>`
+  (planner-sonnet, no-plan-critics, no-knowledge-layer, implementer-opus) writes the missing hidden tests, asks, and says
+  what to do. The suite as before: `semipilot eval --all`.
+- `spec_critic`: who reads the specs before you approve, per risk tier. Low risk now gets Sonnet; `off` leaves only
+  `openspec validate`, and the proposal says that nobody else read it. On the first real project the strong critic cost 28 %
+  of everything and found real flaws only at medium and high risk.
+- Every finished stage copied its change into `harness-evals/` a second time. The eval task now names the archived change
+  (`change:` in `task.yaml`) instead.
+
 ## [0.8.0] — 2026-12-17
 
 One place to work: the chat. The first real project showed that switching between a terminal and Claude Code, and reading proposals

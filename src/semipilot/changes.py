@@ -315,7 +315,7 @@ def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=prin
 
 
 # ----------------------------------------------------------------------------- critique (0.6)
-def critique(repo: Path, cfg: dict, change_id: str, log=print, sleep_fn=None) -> tuple[str, str, Path]:
+def critique(repo: Path, cfg: dict, change_id: str, log=print, sleep_fn=None, previous: str = "") -> tuple[str, str, Path]:
     """Gate 1 in a fresh, read-only agent process (role `gate-critic`): the author of a change never grades it,
     whichever chat wrote it. Returns (APPROVED | REJECTED | UNKNOWN, the verdict block, where it was saved).
 
@@ -349,20 +349,36 @@ def critique(repo: Path, cfg: dict, change_id: str, log=print, sleep_fn=None) ->
         "Answer with exactly one SPEC-CRITIC block (APPROVED or REJECTED) as specified under *Output*, and nothing "
         "else. Do not ask the user to approve here and never mention `semipilot spec approve` — the person who reads "
         "your verdict decides.",
-    ])
+    ] + ([f"## This is a second look\nYou rejected the previous version of this change:\n{previous}\nThe author changed it. Check "
+          "whether your objections are fixed and the fix broke nothing. Do not start a new review from the beginning: reject only for "
+          "one of those objections or for a new problem that the fix itself caused."] if previous else []))
     lay = Layout(repo)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    try:
+        tier = c.risk()[0] or "low"
+    except Exception:  # noqa: BLE001 — a risk that cannot be read counts as high: the full critic
+        tier = "high"
+    choice = str((cfg.get("spec_critic") or {}).get(tier) or "").strip()
+    out = c.dir / osm.SP_SUBDIR / "critique.md"
+    if choice == "off":  # nobody reads it before the person: say so where they look
+        text = (f"### SPEC-CRITIC: APPROVED\nRisk tier: {tier}\nNotes for the reviewer:\n- **Not reviewed by a critic:** "
+                f"`spec_critic.{tier}: off` in the config. Only `openspec validate` checked it:\n  {validated.splitlines()[0]}\n")
+        if validated.startswith("FAILED"):
+            text = text.replace("APPROVED", "REJECTED", 1) + "\n" + validated
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(f"<!-- {stamp} · content hash {c.content_hash()} -->\n{text}", encoding="utf-8")
+        return ("REJECTED" if validated.startswith("FAILED") else "APPROVED"), text, out
+    if choice and (cfg.get("harness") or "copilot") != "claude" and choice in ("sonnet", "opus", "haiku"):
+        choice = ""  # Claude Code's names: elsewhere the configured model
+    if choice:
+        cfg = {**cfg, "models": {**(cfg.get("models") or {}), "gate-critic": choice}}
     runner = Runner(cfg, lay.runs / f"critique-{change_id}-{stamp}", cwd=repo,
                     **({"sleep_fn": sleep_fn} if sleep_fn else {}))
-    try:
-        runner.harness.tier = c.risk()[0] or "low"
-    except Exception:  # noqa: BLE001
-        pass
+    runner.harness.tier = tier
     log(f"Gate 1: a fresh {runner.harness.label} process reviews {change_id} (read-only)…")
     res = runner.run("gate-critic", prompt, "gate-critic")
     text = res.text.strip()
     verdict = "APPROVED" if "SPEC-CRITIC: APPROVED" in text else "REJECTED" if "SPEC-CRITIC: REJECTED" in text else "UNKNOWN"
-    out = c.dir / osm.SP_SUBDIR / "critique.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(f"<!-- {stamp} · content hash {c.content_hash()} -->\n{text}\n", encoding="utf-8")
     return verdict, text, out
