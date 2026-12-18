@@ -368,3 +368,20 @@ def test_a_rejected_spec_gets_two_rounds_and_the_second_only_checks_the_objectio
     crit = [c for c in sh.calls() if "Role: Gate 1 critic" in c["prompt"]]
     assert len(crit) == 2 and "rounding rule is missing" in crit[1]["prompt"] and "second look" in crit[1]["prompt"]
     assert out["kind"] == "objection" and "rounding rule" in out["show"]
+
+
+def test_the_list_shows_everything_left_for_later_and_takes_things_off(sh):
+    a = change("add")
+    sh.agents([scope(a, later=[{"title": "Multiply", "summary": "mul"}, {"title": "Divide", "summary": "div"}])], [draft(a)], ["add"])
+    go(sh, "start", "a calculator")
+    out = go(sh, "approve", "Calculator basics")
+    assert "After this, 2 more on the list" in out["show"]
+    sh.merge()
+    out = run(sh, "later")
+    assert out["state"] == "later" and [i["title"] for i in out["items"]] == ["Multiply", "Divide"]
+    assert "**On the list: 2**" in out["show"] and 'from "Calculator basics"' in out["show"]
+    assert run(sh, "later", "drop nothing-like-it")["state"] == "refused"
+    out = run(sh, "later", "drop Multiply")
+    assert [i["title"] for i in out["items"]] == ["Divide"]
+    out = go(sh, "go")
+    assert out["kind"] == "next" and [x["title"] for x in out["later"]] == ["Divide"]

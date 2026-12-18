@@ -23,7 +23,8 @@ from typing import Callable, Optional
 from . import evals
 from . import openspec as osm
 
-MIN_TASKS = 3          # fewer, and only a dramatic difference shows
+MIN_TASKS = 3
+CATEGORY_MIN = 10          # fewer, and only a dramatic difference shows
 DEFAULT_RUNS = 2       # per feature and setup: a first look. 3+ to confirm
 HIDDEN_TEST_USD = 0.6  # writing one hidden test, list prices
 UNKNOWN_BUILD_USD = 4.0
@@ -75,6 +76,87 @@ def costs(repo: Path) -> dict:
         mine = [r for r in rows if r.get("role") in roles]
         out[name] = {"calls": len(mine), "usd": round(sum(float(r.get("cost_usd") or 0) for r in mine), 2)}
     return out
+
+
+def _calls(repo: Path) -> list[tuple[str, dict]]:
+    out = []
+    for f in sorted((Path(repo) / ".semipilot" / "runs").glob("*/calls.jsonl")):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                out.append((f.parent.name, json.loads(line)))
+            except ValueError:
+                continue
+    return out
+
+
+def per_feature(repo: Path) -> list[dict]:
+    """What every stage cost: recorded since 0.8 (`cost` in its stage.json), else added up from the logs. Calls made before the
+    build (questions, specs, spec critic) are matched to a stage by time, the rest by the change's name."""
+    import datetime as dt
+    stages = []
+    for f in (Path(repo) / ".semipilot" / "stages").glob("*/stage.json"):
+        try:
+            d = json.JSONDecoder().raw_decode(f.read_text(encoding="utf-8"))[0]
+            at = dt.datetime.fromisoformat(str(d.get("created"))).timestamp()
+        except (ValueError, OSError, TypeError):
+            continue
+        stages.append({"title": d.get("title") or f.parent.name, "at": at, "ids": [c["id"] for c in d.get("changes", [])],
+                       "recorded": d.get("cost"), "minutes": d.get("minutes"), "status": d.get("status"),
+                       "risk": max((c.get("risk", "low") for c in d.get("changes", [])), key=["low", "medium", "high"].index, default="low")})
+    stages.sort(key=lambda s: s["at"])
+    sums = [0.0] * len(stages)
+    for folder, r in _calls(repo):
+        i = next((i for i, s in enumerate(stages) if any(folder == x or folder.startswith(f"{x}-") or folder.startswith(f"critique-{x}-")
+                                                          for x in s["ids"])), None)
+        if i is None and folder.startswith("stage-"):
+            i = max((i for i, s in enumerate(stages) if s["at"] <= float(r.get("at") or 0)), default=None)
+        if i is not None:
+            sums[i] += float(r.get("cost_usd") or 0)
+    return [{"title": s["title"], "risk": s["risk"], "minutes": s["minutes"], "status": s["status"],
+             "usd": round(float(s["recorded"]), 2) if s["recorded"] else round(sums[i], 2), "estimated": not s["recorded"]}
+            for i, s in enumerate(stages)]
+
+
+def by_category(repo: Path, cfg: dict) -> dict:
+    """Every finished piece of work by kind (categories.py): tasks of full builds, and light builds as one piece each.
+    Attempts and cost come from the logs; `stronger` = it needed the stronger model (an escalation)."""
+    from . import categories
+    calls: dict = {}
+    for folder, r in _calls(repo):
+        calls.setdefault(folder, []).append(r)
+    rows = []
+    for d in sorted((Path(repo) / osm.CHANGES_DIR).glob("**/semipilot")):
+        cid = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", d.parent.name)
+        mine = [r for f, rs in calls.items() if f == cid or f.startswith(f"{cid}-") for r in rs]
+        plan, prog, ver = d / "plan.json", d / "implementation-progress.json", d / "verification.json"
+        if plan.exists() and prog.exists():
+            done = {t["id"]: t for t in json.loads(prog.read_text(encoding="utf-8")).get("tasks", [])}
+            for t in json.loads(plan.read_text(encoding="utf-8")).get("tasks", []):
+                p = done.get(t["id"]) or {}
+                if p.get("status") != "done":
+                    continue
+                own = [r for r in mine if str(r.get("label", "")).startswith(f"{t['id']}-")]
+                rows.append({"category": categories.of(t, cfg), "attempts": int(p.get("attempts") or 1),
+                             "stronger": any("opus" in str(r.get("model")) and r.get("role") == "implementer" for r in own),
+                             "usd": sum(float(r.get("cost_usd") or 0) for r in own), "light": False})
+        elif ver.exists():
+            v = json.loads(ver.read_text(encoding="utf-8"))
+            own = [r for r in mine if r.get("role") == "builder"]
+            files = v.get("changed_files") if isinstance(v.get("changed_files"), list) else []
+            files = [f for f in files if not f.startswith(("openspec/", "docs/cards/", ".semipilot/", "harness-evals/"))]
+            rows.append({"category": categories.by_files(files, cfg, (cfg.get("tests") or {}).get("patterns") or []) or "other",
+                         "attempts": max(1, len(own)), "stronger": False, "usd": sum(float(r.get("cost_usd") or 0) for r in own),
+                         "light": True})
+    table = {}
+    for r in rows:
+        k = r["category"] if not r["category"].startswith("other:") else "other"
+        e = table.setdefault(k, {"pieces": 0, "first_try": 0, "stronger": 0, "usd": 0.0, "light": 0})
+        e["pieces"] += 1
+        e["first_try"] += r["attempts"] == 1 and not r["stronger"]
+        e["stronger"] += r["stronger"]
+        e["usd"] += r["usd"]
+        e["light"] += r["light"]
+    return {"table": table, "suggest": categories.suggestions([r["category"] for r in rows])}
 
 
 def critic_record(repo: Path) -> dict:
@@ -135,13 +217,37 @@ def advice(repo: Path, cfg: dict, runs: int = DEFAULT_RUNS) -> dict:
             why_not = f"{len(feats)} finished feature{'s' if len(feats) != 1 else ''}; {MIN_TASKS - len(feats)} more and it can run"
         exps.append({**{k: e[k] for k in ("id", "part", "question")}, "possible": not why_not, "why_not": why_not,
                      **estimate(feats, runs)})
-    return {"features": feats, "costs": costs(repo), "spec_critic": critic_record(repo), "reviewer": reviewer_record(repo),
+    return {"features": feats, "per_feature": per_feature(repo), "by_category": by_category(repo, cfg), "costs": costs(repo), "spec_critic": critic_record(repo), "reviewer": reviewer_record(repo),
             "experiments": exps, "runs": runs}
+
+
+def light(e: dict) -> str:
+    return f" ({e['light']} light)" if e["light"] else ""
 
 
 def lines(a: dict) -> list[str]:
     c, total = a["costs"], sum(x["usd"] for x in a["costs"].values()) or 1
-    L = ["## What each part of semiPilot cost here (list prices)", "", "| Part | Calls | Cost | Share |", "|---|---|---|---|"]
+    L = []
+    if a.get("per_feature"):
+        L += ["## What each feature cost (list prices)", "", "| Feature | Risk | Cost | Minutes building |", "|---|---|---|---|"]
+        L += [f"| {f['title']}{'' if f['status'] in ('open', 'merged', 'done') else ' (still running)'} | {f['risk']} | ${f['usd']:.2f}{'*' if f['estimated'] else ''} | "
+              f"{'' if f['minutes'] is None else round(float(f['minutes']))} |" for f in a["per_feature"]]
+        if any(f["estimated"] for f in a["per_feature"]):
+            L.append("\n\\* added up from the logs: built before semiPilot recorded it, so a call may be missing or counted elsewhere.")
+        L.append("\nThe cost of the chat itself is not in these numbers.\n")
+    bc = a.get("by_category") or {}
+    if bc.get("table"):
+        L += ["## By kind of work (the coder's part)", "", "| Kind | Pieces | Passed first try | Needed the stronger model | Avg cost |",
+              "|---|---|---|---|---|"]
+        for k, e in sorted(bc["table"].items(), key=lambda x: -x[1]["pieces"]):
+            L.append(f"| {k} | {e['pieces']}{light(e)} | "
+                     f"{round(100 * e['first_try'] / e['pieces'])}% | {e['stronger']} | ${e['usd'] / e['pieces']:.2f} |")
+        L.append(f"\nA kind needs about {CATEGORY_MIN} pieces before it says anything. One that almost always passes first try and never "
+                 "needs the stronger model is a candidate for a cheaper one.")
+        for name, n in bc.get("suggest") or []:
+            L.append(f"- The planner called {n} tasks `other: {name}`. To count them as their own kind, add `{name}` to `task_categories`.")
+        L.append("")
+    L += ["## What each part of semiPilot cost here (list prices)", "", "| Part | Calls | Cost | Share |", "|---|---|---|---|"]
     L += [f"| {k} | {v['calls']} | ${v['usd']:.2f} | {round(100 * v['usd'] / total)}% |" for k, v in c.items() if v["calls"]]
     sc, rv = a["spec_critic"], a["reviewer"]
     L += ["", "## What the logs already say (free)", "",

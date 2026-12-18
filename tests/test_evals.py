@@ -169,3 +169,53 @@ def test_the_verdict_says_what_to_do():
     assert experiments.verdict(e, worse).startswith("Don't make this change: 60 points fewer")
     same = {"base": {"pass_rate": 0.8, "trials": 6, "cost_usd_per_trial": 5.0}, e["id"]: {"pass_rate": 0.8, "trials": 6, "cost_usd_per_trial": 4.0}}
     assert "it is cheaper" in experiments.verdict(e, same)
+
+
+def test_what_each_feature_cost(tmp_path):
+    import json as _j
+    from semipilot import experiments
+    st = tmp_path / ".semipilot" / "stages"
+    for name, created, cost, ids in (("old", "2026-12-17T10:00:00+00:00", None, ["add-old"]), ("new", "2026-12-18T10:00:00+00:00", 3.5, ["add-new"])):
+        (st / name).mkdir(parents=True)
+        (st / name / "stage.json").write_text(_j.dumps({"title": name, "created": created, "cost": cost, "minutes": 2, "status": "merged",
+                                                        "changes": [{"id": ids[0], "risk": "medium"}]}))
+    import datetime as dt
+    t = dt.datetime.fromisoformat("2026-12-17T10:05:00+00:00").timestamp()
+    for folder, cost in (("stage-1", 1.0), ("add-old-2026", 2.0), ("critique-add-old-2026", 0.5), ("add-new-2026", 9.0)):
+        (tmp_path / ".semipilot" / "runs" / folder).mkdir(parents=True)
+        (tmp_path / ".semipilot" / "runs" / folder / "calls.jsonl").write_text(_j.dumps({"at": t, "role": "x", "cost_usd": cost}))
+    rows = experiments.per_feature(tmp_path)
+    assert [(r["title"], r["usd"], r["estimated"]) for r in rows] == [("old", 3.5, True), ("new", 3.5, False)]
+
+
+def test_kinds_of_work_come_from_the_label_or_the_files_and_are_never_made_up():
+    from semipilot import categories
+    from semipilot.config import load_defaults
+    cfg = load_defaults()
+    assert categories.of({"category": "ui", "expected_files": ["supabase/migrations/1.sql"]}, cfg) == "ui"
+    assert categories.of({"category": "screens", "expected_files": ["src/app/today/page.tsx", "tests/today.test.tsx"]}, cfg) == "ui"
+    assert categories.of({"expected_files": ["supabase/migrations/1.sql", "src/lib/x.ts", "supabase/seed.sql"]}, cfg) == "data"
+    assert categories.of({"category": "other: emails", "expected_files": ["mail/send.go"]}, cfg) == "other: emails"
+    assert categories.suggestions(["other: emails"] * 3 + ["other: pdf", "ui"]) == [("emails", 3)]
+    assert "`ui`: screens" in categories.prompt_list(cfg)
+
+
+def test_the_overview_counts_each_kind(tmp_path):
+    import json as _j
+    from semipilot import experiments
+    from semipilot.config import load_defaults
+    sp = tmp_path / "openspec" / "changes" / "archive" / "2026-12-18-add-x" / "semipilot"
+    sp.mkdir(parents=True)
+    (sp / "plan.json").write_text(_j.dumps({"tasks": [{"id": "T1", "expected_files": ["src/app/a/page.tsx"]},
+                                                      {"id": "T2", "category": "data", "expected_files": ["x.sql"]}]}))
+    (sp / "implementation-progress.json").write_text(_j.dumps({"tasks": [{"id": "T1", "status": "done", "attempts": 1},
+                                                                         {"id": "T2", "status": "done", "attempts": 2}]}))
+    runs = tmp_path / ".semipilot" / "runs" / "add-x-2026"
+    runs.mkdir(parents=True)
+    (runs / "calls.jsonl").write_text("\n".join(_j.dumps(r) for r in [
+        {"label": "T1-attempt1", "role": "implementer", "model": "sonnet", "cost_usd": 0.2},
+        {"label": "T2-attempt1", "role": "implementer", "model": "sonnet", "cost_usd": 0.3},
+        {"label": "T2-attempt2", "role": "implementer", "model": "claude-opus-5-5", "cost_usd": 0.5}]))
+    t = experiments.by_category(tmp_path, load_defaults())["table"]
+    assert t["ui"] == {"pieces": 1, "first_try": 1, "stronger": 0, "usd": 0.2, "light": 0}
+    assert t["data"]["first_try"] == 0 and t["data"]["stronger"] == 1 and round(t["data"]["usd"], 2) == 0.8

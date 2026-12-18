@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 from . import activity
 from .config import Layout, load_config
-from .stage import YES, Pilot, StageError, _alive, first_line, notify, unfinished
+from .stage import YES, Pilot, StageError, _alive, backlog, dismiss, first_line, notify, unfinished
 
 # A worker must not look like a part of the chat it was started from (a nested `claude` may refuse to run).
 CHAT_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_SESSION_ID")
@@ -239,9 +239,9 @@ def _look(repo: Path) -> dict:
         out["said"] = st.get("said", [])[-8:]
     s = p.s = p.active()
     if not s:
-        rest = unfinished(repo, "HEAD")
+        rest = backlog(repo)
         if rest:
-            out["next"] = [x["title"] for x in rest.left() + rest.later]
+            out["next"] = [x["title"] for x in rest]
         if "why" in out:
             return {"state": "stopped", **out, "request": st.get("request") or ""}
         return {"state": "idle", **out, "said": st.get("said", [])[-4:]}
@@ -307,6 +307,13 @@ def command(repo: Path, cmd: str, text: str, show: Callable[[str], None]) -> Opt
         raise Refused("Claude Code would not ask the person before this. Run `semipilot hooks`, then start Claude Code again.")
     if cmd == "look":
         return look(repo)
+    if cmd == "later":  # free: what is on the list, and taking something off it
+        if text.lower().startswith("drop "):
+            title = text[5:].strip().strip('"')
+            if not dismiss(repo, title):
+                raise Refused(f"{title!r} is not on the list. `semipilot chat later` shows it")
+        from . import chatshow
+        return chatshow.add({"state": "later", "items": backlog(repo)})
     if cmd == "evals":  # free: what each part cost, and what can be measured at what price
         from . import experiments
         adv = experiments.advice(repo, load_config(repo))

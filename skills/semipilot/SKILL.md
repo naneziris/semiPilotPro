@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.8.3"
+  version: "0.8.6"
   suite: semipilot
 ---
 
@@ -55,6 +55,11 @@ When they want more than `show` has: the files it names, `details` (the request'
 [references/reading-the-report.md](references/reading-the-report.md) and [references/stop-reasons.md](references/stop-reasons.md).
 Files a build deleted were deleted by the build, not by the person. `uncommitted changes`: show what changed, say what it looks like
 (`next dev` edits AGENTS.md, for example), and ask whether to keep it (commit) or undo it. Never decide that yourself.
+
+## What is on the list
+
+"What's next?", "what's coming?", "show the list": `semipilot chat later` (free) and show its `show`. "Drop X" / "we don't need X":
+`semipilot chat later drop "<title>"`, only when they said so. To build one, `start` with its title and summary.
 
 ## Which parts are worth it (evals)
 

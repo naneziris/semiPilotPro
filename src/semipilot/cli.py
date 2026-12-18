@@ -3,6 +3,7 @@
     semipilot "what I want"        start something, or correct the request that is open (also: "#12", an issue)
     semipilot                      continue: whatever is next
     semipilot --drop               throw away what is open
+    semipilot later                what earlier requests left for later
     /semipilot what I want         the same, in Claude Code's chat (`semipilot chat`)
 
     semipilot init                 set up this project: config, skills, OpenSpec schema, AGENTS.md, knowledge layer
@@ -1109,6 +1110,27 @@ def cmd_go(a) -> int:
     return pilot(repo, lambda p: p.go_on())
 
 
+def cmd_later(a) -> int:
+    """What earlier requests left for later, and taking something off that list."""
+    from .stage import backlog, dismiss
+
+    repo = find_repo(a.repo)
+    if a.drop:
+        if not dismiss(repo, a.drop):
+            say(f"Not on the list: {a.drop}")
+            return 1
+        say(f"Taken off the list: {a.drop}")
+    items = backlog(repo)
+    if not items:
+        say("Nothing is on the list.")
+        return 0
+    say(f"On the list: {len(items)}, newest request first")
+    for i, x in enumerate(items, 1):
+        say(f"  {i}. {x['title']}" + (f"  (left over: {x['left_over']})" if x["left_over"] else "") + f"   from \"{x['from']}\"")
+    say('\nBuild one: semipilot "<title>".  Take one off: semipilot later --drop "<title>"')
+    return 0
+
+
 def cmd_chat(a) -> int:
     """The stage flow for an agent's chat: one JSON object per command (chat.py)."""
     from . import chat
@@ -1326,11 +1348,15 @@ def main(argv=None) -> int:
     p = sub.add_parser("config", help="print the effective configuration")
     p.set_defaults(fn=cmd_config)
 
+    p = sub.add_parser("later", help="what earlier requests left for later (free)")
+    p.add_argument("--drop", metavar="TITLE", help="take it off the list (on this computer)")
+    p.set_defaults(fn=cmd_later)
+
     p = sub.add_parser("chat", help="the same flow for an agent's chat (`/semipilot` uses it)",
                        description="Every command prints one JSON object. start \"what I want\" | go (continue) | answer \"…\" | "
                                    "approve \"<title>\" (only the person) | wait (until it asks or is done) | look | stop | "
                                    "drop \"<title>\" (only the person) | line (one line for a status line)")
-    p.add_argument("chat_cmd", choices=["start", "go", "answer", "approve", "wait", "look", "stop", "drop", "line", "work", "evals"])
+    p.add_argument("chat_cmd", choices=["start", "go", "answer", "approve", "wait", "look", "stop", "drop", "line", "work", "evals", "later"])
     p.add_argument("text", nargs="*")
     p.set_defaults(fn=cmd_chat)
 
