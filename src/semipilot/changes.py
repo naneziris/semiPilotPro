@@ -315,7 +315,7 @@ def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=prin
 
 
 # ----------------------------------------------------------------------------- critique (0.6)
-def critique(repo: Path, cfg: dict, change_id: str, log=print, sleep_fn=None) -> tuple[str, str, Path]:
+def critique(repo: Path, cfg: dict, change_id: str, log=print, sleep_fn=None, previous: str = "") -> tuple[str, str, Path]:
     """Gate 1 in a fresh, read-only agent process (role `gate-critic`): the author of a change never grades it,
     whichever chat wrote it. Returns (APPROVED | REJECTED | UNKNOWN, the verdict block, where it was saved).
 
@@ -349,7 +349,9 @@ def critique(repo: Path, cfg: dict, change_id: str, log=print, sleep_fn=None) ->
         "Answer with exactly one SPEC-CRITIC block (APPROVED or REJECTED) as specified under *Output*, and nothing "
         "else. Do not ask the user to approve here and never mention `semipilot spec approve` — the person who reads "
         "your verdict decides.",
-    ])
+    ] + ([f"## This is a second look\nYou rejected the previous version of this change:\n{previous}\nThe author changed it. Check "
+          "whether your objections are fixed and the fix broke nothing. Do not start a new review from the beginning: reject only for "
+          "one of those objections or for a new problem that the fix itself caused."] if previous else []))
     lay = Layout(repo)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     try:

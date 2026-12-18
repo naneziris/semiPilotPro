@@ -727,7 +727,7 @@ class Pilot:
             errors = s.data.get("draft_errors") or errors
         self.say(f"Already written down: {names}" if kept else f"Writing it down: {names}…")
         r = self.runner("medium" if any(c["risk"] in RISKY for c in todo) else "low")
-        for attempt in range(3):
+        for attempt in range(max(1, int((self.cfg.get("budget") or {}).get("max_spec_critique_rounds") or 2))):
             if not kept:
                 s.data.update(written={}, draft_errors=errors)
                 s.save()
@@ -797,12 +797,15 @@ class Pilot:
             if c.get("critic") == ch.content_hash():
                 continue
             self.say(f"Reviewing: {c['title']}…")
-            verdict, text, _ = changes_mod.critique(self.repo, self.cfg, c["id"], log=lambda *_: None, sleep_fn=self.sleep)
+            verdict, text, _ = changes_mod.critique(self.repo, self.cfg, c["id"], log=lambda *_: None, sleep_fn=self.sleep,
+                                                    previous=c.get("last_objection") or "")
             if verdict == "APPROVED":
                 c["critic"], c["notes"] = ch.content_hash(), self.critic_notes(text)
+                c.pop("last_objection", None)
                 self.s.save()
             else:
                 out[c["id"]] = text or "the critic gave no verdict"
+                c["last_objection"] = out[c["id"]][-4000:]
         return out
 
     def ready(self) -> None:

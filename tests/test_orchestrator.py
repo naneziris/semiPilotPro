@@ -779,3 +779,17 @@ def test_how_many_critics_read_a_plan_depends_on_the_risk(tmp_path, risk, n):
     h.scenario()
     h.run()
     assert sum("You are the plan-fidelity critic" in c["prompt"] or "You are the plan-critic" in c["prompt"] for c in h.calls()) == n
+
+
+def test_a_second_round_asks_only_the_critic_that_rejected_and_only_about_its_issues(tmp_path):
+    import json as _j
+    from conftest import ACCEPT
+    REJECT = {"exit": 0, "stdout": _j.dumps({"verdict": "reject", "issues": ["T2 has no test"]})}
+    h = Harness(tmp_path, harness="claude")
+    h.set_spec(risk="high")
+    h.scenario(extra={"You are the plan-critic": [REJECT, ACCEPT], "You are the plan-fidelity critic": [ACCEPT]})
+    h.run()
+    fid = [c for c in h.calls() if "You are the plan-fidelity critic" in c["prompt"]]
+    pc = [c for c in h.calls() if "You are the plan-critic" in c["prompt"]]
+    assert len(fid) == 1 and len(pc) == 2
+    assert "This is a second look" in pc[1]["prompt"] and "This is a second look" not in pc[0]["prompt"]

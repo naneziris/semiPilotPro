@@ -358,3 +358,13 @@ def test_a_critic_that_is_off_is_named_in_the_proposal(sh):
     out = go(sh, "start", "a calculator")
     assert not any("Role: Gate 1 critic" in c["prompt"] for c in sh.calls())
     assert out["kind"] == "approve" and "Not reviewed by a critic" in out["show"]
+
+
+def test_a_rejected_spec_gets_two_rounds_and_the_second_only_checks_the_objection(sh):
+    a = change("add")
+    no = step(stdout="### SPEC-CRITIC: REJECTED\nThe rounding rule is missing.\n")
+    sh.agents([scope(a)], [draft(a), draft(a), draft(a)], ["add"], critic=[no, no, no])
+    out = go(sh, "start", "a calculator")
+    crit = [c for c in sh.calls() if "Role: Gate 1 critic" in c["prompt"]]
+    assert len(crit) == 2 and "rounding rule is missing" in crit[1]["prompt"] and "second look" in crit[1]["prompt"]
+    assert out["kind"] == "objection" and "rounding rule" in out["show"]

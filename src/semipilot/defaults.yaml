@@ -299,7 +299,8 @@ budget:
   max_retries_per_task: 3
   max_iterations: 30
   wall_clock_seconds: 21600
-  max_critique_rounds: 2
+  max_critique_rounds: 2          # plan rounds; after the first, only critics that rejected read again, and only their issues
+  max_spec_critique_rounds: 2     # spec rounds per proposal; after that the objection goes to you instead of a third round
   max_contract_fixes_per_task: 1
   # Spend caps, checked before every task (null = no cap). They use what the agent CLI reports: dollars on Claude
   # Code; on Copilot CLI premium requests, and dollars once `cost.premium_request_usd` is set.

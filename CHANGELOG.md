@@ -4,6 +4,13 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.8.2] — 2026-12-18
+
+### Changed
+- Critic rounds are limited and cheaper. The specs get at most 2 rounds (`max_spec_critique_rounds`, it was 3); after that the
+  objection goes to you. In a second round a critic only checks whether its own objections are fixed, and a plan critic that
+  accepted is not asked again. On the first real project, critics re-reading everything made two thirds of a stage's cost.
+
 ## [0.8.1] — 2026-12-18
 
 What the first real feature with the chat showed.

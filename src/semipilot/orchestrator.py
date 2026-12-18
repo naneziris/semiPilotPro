@@ -1602,9 +1602,11 @@ class Loop:
             rejections_text = ("### The human reviewer of your previous plan (this outranks the critics)\n"
                                + self.progress.plan_feedback.strip())
         rounds = self.cfg["budget"]["max_critique_rounds"]
+        open_issues: Optional[dict] = None  # critic -> its issues last round; a critic that accepted is not asked again
         for rnd in range(rounds):
             plan = self.call_planner(crit, rejections_text)
-            verdicts = self.call_critics(plan, rnd)
+            verdicts = self.call_critics(plan, rnd, open_issues)
+            open_issues = {v["critic"]: v["issues"] for v in verdicts if v["verdict"] != "accept"}
             if all(v["verdict"] == "accept" for v in verdicts):
                 self.log(f"plan accepted by critics (round {rnd + 1}, {len(plan['tasks'])} tasks)")
                 accepted = True
@@ -1649,7 +1651,8 @@ class Loop:
             rejections = (rejections + "\n\n### Schema/sizing validation errors\n" + "\n".join(f"- {e}" for e in errors)).strip()
         raise HaltRun("plan_rejected", "planner could not produce a valid plan in 2 attempts")
 
-    def call_critics(self, plan: dict, rnd: int) -> list[dict]:
+    def call_critics(self, plan: dict, rnd: int, open_issues: Optional[dict] = None) -> list[dict]:
+        """`open_issues`: a later round. Only the critics that rejected read again, and they check their own issues."""
         out = []
         files = [f for t in plan["tasks"] for f in t.get("expected_files", [])]
         try:
@@ -1657,8 +1660,15 @@ class Loop:
         except risk_mod.RiskError:
             tier = "high"  # assess_risk says what is wrong with it
         for critic in (self.cfg.get("plan_critics") or {}).get(tier) or []:
+            if open_issues is not None and critic not in open_issues:
+                continue
             prompt = self.prompt(critic, plan_json=plan, spec_path=self.spec_rel, questions_path=self.questions_rel,
                                  max_files=self.cfg["guardrails"]["max_expected_files_per_task"], **self.kl_context())
+            if open_issues:
+                prompt += ("\n\n## This is a second look\nYou rejected the previous plan for these issues:\n"
+                           + "\n".join(f"- {i}" for i in open_issues[critic])
+                           + "\nCheck only whether the plan above fixes them without breaking what you checked before. Do not start "
+                             "a new review: reject only for one of these issues or for a new problem that the fix itself caused.")
             res = self.runner.run(critic, prompt, f"{critic}-round{rnd + 1}")
             v = Runner.extract_json(res.text) or {"verdict": "reject", "issues": ["critic returned no JSON verdict"]}
             v.setdefault("issues", [])
