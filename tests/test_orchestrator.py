@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from semipilot import orchestrator as orch
-from conftest import task_of, write_change, ADD_BAD, ADD_OK, MUL_OK, PLAN, QUESTIONS, TEST_FILE_GOOD, TEST_FILE_MUL, step, write
+from conftest import Harness, task_of, write_change, ADD_BAD, ADD_OK, MUL_OK, PLAN, QUESTIONS, TEST_FILE_GOOD, TEST_FILE_MUL, step, write
 
 
 # ---------------------------------------------------------------- happy path
@@ -767,3 +767,15 @@ def test_old_spec_critic_names_still_work(tmp_path):
     (roles / "spec-critic.md").write_text("custom fidelity role")
     assert orch.load_role("plan-fidelity-critic", roles) == "custom fidelity role"
     assert "plan-fidelity critic" in orch.load_role("plan-fidelity-critic", tmp_path / "none")
+
+
+@pytest.mark.parametrize("risk,n", [("low", 1), ("medium", 1), ("high", 2)])
+def test_how_many_critics_read_a_plan_depends_on_the_risk(tmp_path, risk, n):
+    from semipilot.config import load_defaults
+    h = Harness(tmp_path, harness="claude")
+    h.cfg["plan_critics"] = load_defaults()["plan_critics"]
+    if risk != "low":  # what the change says already
+        h.set_spec(risk=risk)
+    h.scenario()
+    h.run()
+    assert sum("You are the plan-fidelity critic" in c["prompt"] or "You are the plan-critic" in c["prompt"] for c in h.calls()) == n

@@ -39,10 +39,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import changes as changes_mod
-from . import forge, guard
+from . import forge, guard, ready
 from . import openspec as osm
 from . import review as review_mod
 from . import risk as risk_mod
+from .activity import spent
 from .config import Layout, instructions_file, knowledge_layer_present
 from .harness import UnknownHarnessError, get_harness
 from .orchestrator import (Git, Loop, PreflightError, Progress, _filled_text, blocked_question, render_prompt, run_checks,
@@ -51,7 +52,7 @@ from .runner import HaltRun, Runner
 
 STAGES = "stages"
 # Stops of a full build that have nothing to do with the change: the stage pauses and continues from there.
-PAUSES = ("auth_failure", "quota_exhausted", "agent_unavailable", "copilot_unavailable", "agent_start_failed")
+PAUSES = ("auth_failure", "quota_exhausted", "agent_unavailable", "copilot_unavailable", "agent_start_failed", "not_ready")
 PACKAGE = re.compile(r"^(@[a-z0-9][\w.-]*/)?[A-Za-z0-9][\w.-]*(\[[\w,-]+\])?((@|==|>=|~=)[\w.^~*-]+)?$")
 ISSUE = re.compile(r"#\d+|https?://\S+/(issues|work_items)/\d+\S*")
 RISKY = ("medium", "high")
@@ -64,6 +65,9 @@ class StageError(Exception):
 
 class NeedsPerson(Exception):
     """There is a question and no terminal to ask it on."""
+
+
+_counted = 0.0  # how much of `activity.spent()` is already in a stage's cost
 
 
 def _run_git(repo: Path, *args: str, timeout: Optional[int] = None) -> tuple[int, str]:
@@ -157,6 +161,9 @@ class Stage:
         return (self.data.get("mr") or {}).get("url") or ""
 
     def save(self) -> None:
+        global _counted
+        now = spent()
+        self.data["cost"], _counted = round(float(self.data.get("cost") or 0) + now - _counted, 4), now
         self.data["rev"] = int(self.data.get("rev", 0)) + 1
         self.live.parent.mkdir(parents=True, exist_ok=True)
         self.live.write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
@@ -227,8 +234,11 @@ class Pilot:
     """Drives one stage at a time, from the request to the open draft request."""
 
     def __init__(self, repo: Path, cfg: dict, say: Callable = print, ask: Optional[Callable[[str], str]] = None,
-                 sleep_fn=time.sleep):
+                 sleep_fn=time.sleep, live: bool = False):
+        """`live`: somebody follows in a chat (chat.py). What is asked then goes out as data (`asking`) instead of as a
+        screen, and a question that comes up during the build is asked instead of leaving the change stuck."""
         self.repo = Path(repo).resolve()
+        self.live, self.asking = live, {}
         self.say = say
         self._ask = ask
         self.sleep = sleep_fn
@@ -243,14 +253,60 @@ class Pilot:
         for tier in (self.cfg.get("autonomy") or {}).get("tiers", {}).values():
             tier["task_review"] = False  # a stage never stops between its approval and its request
         self.cfg["_on_wait"] = self.on_wait
+        self.cfg["_ready"] = self.settle
+        if live:
+            self.cfg.update(_say=self.say, _ask=self.ask_during_build)
         self.s: Optional[Stage] = None
         self._waited, self._t0 = 0.0, None
 
     # ------------------------------------------------------------------ talking
-    def ask(self, prompt: str) -> str:
+    def ask(self, prompt: str, kind: str = "question", **data) -> str:
         if self._ask is None:
             raise NeedsPerson(prompt.strip())
+        self.asking = {"kind": kind, **data}
         return self._ask(prompt).strip()
+
+    def ask_during_build(self, title: str, question: str) -> str:
+        """An agent stopped with a question. Is something not running? Then that was it. Else the person answers."""
+        if self.settle():
+            return "What was missing is running now. Go on."
+        t0 = time.monotonic()
+        a = self.ask(f"\n{title} needs one answer: {question}\n> ", "blocked", title=title, question=question)
+        self._waited += time.monotonic() - t0
+        return "" if a.lower().rstrip(".!") in ("", "skip", "n", "no idea") else a
+
+    # ------------------------------------------------------------------ what has to be running
+    def settle(self) -> bool:
+        """A check failed: is it because something is not running (`ready:`)? Starts it, or waits for the person. True when
+        something was missing and is there now; False when nothing was missing."""
+        if not ready.configured(self.cfg):
+            return False
+        names = list((self.cfg.get("environment") or {}).get("names") or {})
+        before, told, missing = [os.environ.get(n) for n in names], [], False
+        t0 = time.monotonic()
+        while True:
+            p = ready.problems(self.cfg, self.repo, say=lambda m: (told.append(m), self.say(m)))
+            if not p:
+                self._waited += time.monotonic() - t0 if missing else 0.0
+                return missing or bool(told) or before != [os.environ.get(n) for n in names]
+            missing = True
+            if not self.live:  # nobody is watching a terminal for hours: pause, and say why
+                raise HaltRun("not_ready", f"not yet: {p[0]['name']}. {p[0]['fix']}")
+            if not self.wait_until_ready(p[0]):
+                raise HaltRun("not_ready", f"not yet: {p[0]['name']}. {p[0]['fix']}")
+
+    def wait_until_ready(self, p: dict) -> bool:
+        a = self.ask(f"\nNot yet: {p['name']}.\n  {p['fix']}\nDone? [Y/n] ", "ready", **p)
+        return a.lower().rstrip(".!") not in ("n", "no", "stop", "q", "quit", "later")
+
+    def make_ready(self) -> bool:
+        """Before the build: everything that has to be running is running. False when the person leaves it for later."""
+        while True:
+            p = ready.problems(self.cfg, self.repo, say=self.say)
+            if not p:
+                return True
+            if not self.wait_until_ready(p[0]):
+                return False
 
     def on_wait(self, until: dt.datetime) -> None:
         now = dt.datetime.now().astimezone()
@@ -336,7 +392,7 @@ class Pilot:
         if not s or (s.status == "open" and self.was_merged(s)):
             return self.start(text)
         if s.status == "open":
-            if self.ask(f'Add this to the open request "{s.title}"? [Y/n] ').lower().startswith("n"):
+            if self.ask(f'Add this to the open request "{s.title}"? [Y/n] ', "confirm").lower().startswith("n"):
                 self.say("Then merge that one first: one stage at a time. Say it again after the merge.")
                 return 3
             self.to_branch(s)
@@ -344,7 +400,7 @@ class Pilot:
             return self.shape(text, fix=True)
         if s.status in ("approved", "building", "paused", "built"):
             raise StageError(f'"{s.title}" is not finished: `semipilot` continues it, `semipilot --drop` throws it away.')
-        if self.ask(f'"{s.title}" waits for your approval. Is this a change to it? [Y/n] ').lower().startswith("n"):
+        if self.ask(f'"{s.title}" waits for your approval. Is this a change to it? [Y/n] ', "confirm").lower().startswith("n"):
             self.say("Approve it first (`semipilot`), or throw it away with `semipilot --drop`.")
             return 3
         self.to_branch(s)
@@ -391,7 +447,7 @@ class Pilot:
             self.say("Nothing to throw away.")
             return 0
         what = f'the correction to "{s.title}"' if self.correcting() else f'"{s.title}" and its branch {s.branch}'
-        if not self.ask(f"Throw away {what}? [y/N] ").lower().startswith("y"):
+        if not self.ask(f"Throw away {what}? [y/N] ", "drop").lower().startswith("y"):
             return 3
         return self.throw_away()
 
@@ -481,7 +537,14 @@ class Pilot:
             self.say(f"  • {c['title']} (left over: {c.get('reason') or 'not built'})")
         for l in s.later:
             self.say(f"  • {l['title']}")
-        self.say("")
+        a = self.ask("\nStart that now?  y, or type what you want instead:  ", "next",
+                     left=[c["title"] for c in s.left()], later=s.later)
+        low = a.lower().rstrip(".!")
+        if low in ("", "n", "no", "later", "q", "quit", "exit"):
+            self.say("Nothing started. `semipilot` shows it again.")
+            return 3
+        if low not in YES:
+            return self.request(a)
         self.check_setup()
         text = "\n".join([f"- {c['id']}: {c['title']}. {c.get('summary', '')} (an earlier attempt failed: {c.get('reason')})" for c in s.left()]
                          + [f"- {l['title']}: {l.get('summary', '')}" for l in s.later])
@@ -500,8 +563,9 @@ class Pilot:
         self.say("Reading the project…")
         scope = self.scope(text)
         if scope["questions"]:
-            if self.ask_questions(scope["questions"]):
-                self.say("\nThanks. Working it out…")
+            again = self.ask_questions(scope["questions"])
+            self.say("\nThanks. Working it out…")
+            if again:
                 scope = self.scope(text)
         if scope["kind"] == "edit":
             return self.edit(text, scope, fix)
@@ -529,6 +593,12 @@ class Pilot:
             context += ("\n\nYour proposal was:\n" + json.dumps(s.data.get("scope"), indent=2) + "\n\nThe person answered, and this "
                         f"outranks everything else:\n<answer>{feedback}</answer>\nChange the split only if their answer asks for it; keep "
                         "the ids of changes that stay. Ask no questions.")
+        asked = self.lay.runs / "asked.json"  # the questions of a conversation that was cut off: they are paid for
+        key = [text, context, self.git.head()]
+        if not (s.qa or feedback) and asked.exists():
+            old = json.loads(asked.read_text(encoding="utf-8"))
+            if old.get("key") == key:
+                return old["scope"]
         errors, r = "(none)", self.runner()
         for _ in range(3):
             res = r.run("scoper", self.prompt(
@@ -537,6 +607,9 @@ class Pilot:
             out = Runner.extract_json(res.text)
             problems = self.scope_problems(out, limit, answered=bool(s.qa) or bool(feedback))
             if not problems:
+                asked.unlink(missing_ok=True)
+                if out["questions"]:
+                    asked.write_text(json.dumps({"key": key, "scope": out}, indent=2), encoding="utf-8")
                 return out
             errors = "\n".join(f"- {p}" for p in problems)
         raise StageError("could not work out a stage from that. Say it differently, or smaller.\n" + errors)
@@ -548,7 +621,9 @@ class Pilot:
         o["kind"] = "edit" if str(o.get("kind")).lower() == "edit" else "stage"
         o["title"] = " ".join(str(o.get("title") or "Stage").split())
         o["questions"] = [] if answered else [
-            {"question": str(q["question"]).strip(), "default": str(q.get("default") or "no").strip()}
+            {"question": str(q["question"]).strip(), "default": str(q.get("default") or "no").strip(), "split": q.get("split") is not False,
+             "options": [{"label": str(x["label"]).strip(), "why": str(x.get("why") or "").strip()}
+                         for x in (q.get("options") if isinstance(q.get("options"), list) else []) if isinstance(x, dict) and x.get("label")][:3]}
             for q in (o.get("questions") or []) if isinstance(q, dict) and q.get("question")][:3]
         o["later"] = [{"title": str(l["title"]).strip(), "summary": str(l.get("summary") or "").strip()}
                       for l in (o.get("later") or []) if isinstance(l, dict) and l.get("title")]
@@ -594,12 +669,14 @@ class Pilot:
         return out
 
     def ask_questions(self, questions: list[dict]) -> bool:
-        """Ask them in plain lines. True when an answer differs from the suggestion (then the scope is made again)."""
+        """Ask them in plain lines. True when an answer changes the split (then the scope is made again); one that only changes
+        what the specs say goes to the drafter as it is."""
         self.say(f"\n{len(questions)} question{'s' if len(questions) > 1 else ''} first (Enter = my suggestion):")
         differ = False
         for i, q in enumerate(questions, 1):
-            a = self.ask(f"  {i}. {q['question']}  [{q['default']}]  ")
-            differ = differ or bool(a and a.lower() != q["default"].lower())
+            a = self.ask(f"  {i}. {q['question']}  [{q['default']}]  ", "question", n=i, of=len(questions), question=q["question"],
+                         suggestion=q["default"], options=q.get("options") or [])
+            differ = differ or bool(a and a.lower() != q["default"].lower() and q.get("split", True))
             self.s.data["qa"].append({"q": q["question"], "a": a or q["default"]})
         return differ
 
@@ -607,6 +684,7 @@ class Pilot:
     def take(self, scope: dict, feedback: str = "") -> None:
         """Make the stage match a scope: drafts for its changes, critics, the risky plan. Saved step by step."""
         s = self.s
+        (self.lay.runs / "asked.json").unlink(missing_ok=True)
         old = {c["id"]: c for c in s.todo()}
         keep = [c for c in s.data["changes"] if c["id"] not in old]
         s.data.update(scope=scope, status="drafting", why=str(scope.get("why") or ""), packages=scope["packages"])
@@ -615,7 +693,8 @@ class Pilot:
         s.data["changes"] = keep + [
             {"id": c["id"], "title": c["title"], "kind": str(c.get("kind") or "feat"), "summary": str(c.get("summary") or ""),
              "risk": c["risk"], "risk_note": str(c.get("risk_note") or ""), "build": c["build"], "needs": c["needs"],
-             "round": int(s.round), "status": "drafted", "critic": (old.get(c["id"]) or {}).get("critic")} for c in scope["changes"]]
+             "round": int(s.round), "status": "drafted", "critic": (old.get(c["id"]) or {}).get("critic"),
+             "notes": (old.get(c["id"]) or {}).get("notes") or []} for c in scope["changes"]]
         for cid in set(old) - {c["id"] for c in scope["changes"]}:
             shutil.rmtree(self.repo / osm.CHANGES_DIR / cid, ignore_errors=True)
         s.write()
@@ -709,7 +788,7 @@ class Pilot:
             self.say(f"Reviewing: {c['title']}…")
             verdict, text, _ = changes_mod.critique(self.repo, self.cfg, c["id"], log=lambda *_: None, sleep_fn=self.sleep)
             if verdict == "APPROVED":
-                c["critic"] = ch.content_hash()
+                c["critic"], c["notes"] = ch.content_hash(), self.critic_notes(text)
                 self.s.save()
             else:
                 out[c["id"]] = text or "the critic gave no verdict"
@@ -805,7 +884,7 @@ class Pilot:
                 raise StageError(f"{detail}\nRun `semipilot` again when that is fixed.")
             if reason == "blocked" and "needs an answer:" in detail:
                 q = detail.split("needs an answer:", 1)[1].strip()
-                a = self.ask(f"\nThe plan needs one answer: {q}\n> ")
+                a = self.ask(f"\nThe plan needs one answer: {q}\n> ", "question", n=1, of=1, question=q, suggestion="", options=[])
                 self.s.data["qa"].append({"q": q, "a": a})
                 feedback = f"{feedback}\nThe person answered your question ({q}): {a}".strip()
                 continue
@@ -817,12 +896,30 @@ class Pilot:
         """Show the stage and take the answer: the only stop before the build."""
         s = self.s
         while True:
+            c = self.retryable()
+            if c:
+                self.say(f"\n  Last time {c['title']} got stuck: {c.get('tried') or 'see ' + s.rel + '/stuck/'}\n\n"
+                         "  The plan, the tests and the finished tasks are kept.")
+                a = self.ask("\nGo on from there?  y, new (plan it again), or type what to change:  ", "retry", title=c["title"],
+                             why=c.get("tried") or "", report=f"{s.rel}/stuck/{c['id']}.md")
+                low = a.lower().rstrip(".!")
+                if low in YES:
+                    return self.retry(c)
+                if low in ("n", "no", "later", "q", "quit", "exit", ""):
+                    self.say("Left as it is. `semipilot` asks again; `semipilot --drop` throws it away.")
+                    return 3
+                c.pop("kept", None)
+                if low != "new":
+                    self.revise(a)
+                continue
             if s.status != "proposed" or any(c["risk"] in RISKY and not c.get("objection") and not self.has_plan(c["id"]) for c in s.todo()):
                 self.ready()
-            for line in self.proposal():
-                self.say(line)
             blocked = any(c.get("objection") for c in s.todo())
-            a = self.ask("\nType what to change:  " if blocked else "\nApprove?  y, or type what to change:  ")
+            missing = [] if blocked else ready.problems(self.cfg, self.repo, say=self.say)
+            for line in [] if self.live else self.proposal(missing):
+                self.say(line)
+            a = self.ask("\nType what to change:  " if blocked else "\nApprove?  y, or type what to change:  ",
+                         "objection" if blocked else "approve", **self.proposal_data(missing))
             low = a.lower().rstrip(".!")
             if low in YES and not blocked:
                 return self.approve()
@@ -834,6 +931,25 @@ class Pilot:
             if low and low not in YES:
                 self.revise(a)
 
+    def retryable(self) -> Optional[dict]:
+        """The one change that got stuck with a plan and tests, when its approved text is still the same."""
+        todo = self.s.todo()
+        if self.s.status != "proposed" or len(todo) != 1 or not todo[0].get("kept"):
+            return None
+        c = todo[0]
+        same = c.get("critic") == osm.find(self.repo, c["id"], archived_ok=False).content_hash()
+        return c if same and _run_git(self.repo, "cat-file", "-e", c["kept"] + "^{commit}")[0] == 0 else None
+
+    def retry(self, c: dict) -> int:
+        """Go on with the run that got stuck: same approval, same plan, same tests; unfinished tasks get new attempts."""
+        self.need_clean()
+        self.git.reset_hard(c.pop("kept"))
+        c.pop("tried", None)
+        c["status"] = "building"
+        self.s.data["status"] = "paused"
+        self.s.save()
+        return self.build()
+
     def revise(self, feedback: str) -> None:
         s = self.s
         s.data["notes"].append(feedback)
@@ -843,7 +959,28 @@ class Pilot:
             raise StageError("what is left is only an edit: `semipilot --drop`, then ask for just that")
         self.take(scope, feedback=f"### The person's answer to your drafts (it outranks everything)\n{feedback}")
 
-    def proposal(self) -> list[str]:
+    @staticmethod
+    def critic_notes(verdict: str) -> list[str]:
+        """What the spec critic wants the person to know before they approve (*Notes for the reviewer* in its verdict)."""
+        m = re.search(r"^Notes for the reviewer:[ \t]*(.*?)(?=\n\s*\n|^Scenarios\b|^→|\Z)", verdict, re.MULTILINE | re.DOTALL)
+        lines = re.split(r"\n\s*[-*] |^[-*] ", "\n" + m.group(1)) if m else []
+        out = [" ".join(re.sub(r"\*\*", "", l).split()) for l in lines]
+        return [l for l in out if l and l.lower().rstrip(".") not in ("none", "-", "(none)", "n/a")]
+
+    def proposal_data(self, missing: list[dict]) -> dict:
+        """The proposal for a chat: everything the person decides on, and nothing to look up."""
+        s, todo, regex = self.s, self.s.todo(), self.cfg["preflight"]["criterion_tag_regex"]
+        return {"title": s.title, "why": s.why, "correction": int(s.round) > 1,
+                "changes": [{"title": c["title"], "what": c.get("summary") or "", "risk": c["risk"], "risk_note": c["risk_note"],
+                             "build": c["build"], "objection": c.get("objection") or "",
+                             "true_when_done": [x.name for x in osm.find(self.repo, c["id"]).scenarios(regex)],
+                             "reviewer_notes": c.get("notes") or [],
+                             "tasks": [t["title"] for t in json.loads(self.lay.plan_json(c["id"]).read_text(encoding="utf-8"))["tasks"]]
+                             if self.has_plan(c["id"]) else [],
+                             "folder": f"{osm.CHANGES_DIR}/{c['id']}/"} for c in todo],
+                "packages": s.packages, "later": [l["title"] for l in s.later], "missing": missing}
+
+    def proposal(self, missing: list[dict] = ()) -> list[str]:
         s, todo = self.s, self.s.todo()
         regex = self.cfg["preflight"]["criterion_tag_regex"]
         if int(s.round) == 1:
@@ -872,6 +1009,11 @@ class Pilot:
         L += ["", f"  New packages, installed when you approve: {', '.join(s.packages)}"] if s.packages else []
         L += ["", f"  New knowledge areas: {', '.join(s.new_tags)}"] if s.new_tags else []
         L += ["", "  Later: " + "; ".join(l["title"] for l in s.later)] if s.later and int(s.round) == 1 else []
+        notes = [n for c in todo for n in c.get("notes") or []]
+        if notes:
+            L += ["", "  The reviewer wants you to know:"] + [f"    • {n}" for n in notes]
+        for m in missing:
+            L += ["", f"  Before it can build: {m['name']}. {m['fix']}"]
         for c in todo:
             if c.get("tried"):
                 L += ["", f"  Last time {c['title']} got stuck: {c['tried']}"]
@@ -882,6 +1024,9 @@ class Pilot:
 
     def approve(self) -> int:
         s = self.s
+        if not self.make_ready():
+            self.say("Not started. `semipilot` shows the proposal again.")
+            return 3
         for c in s.todo():
             try:
                 changes_mod.approve(self.repo, self.cfg, c["id"], note="; ".join(s.notes)[:500])
@@ -896,7 +1041,8 @@ class Pilot:
         ok, errors, _ = run_checks(self.cfg, self.repo)
         if not ok:
             self.say("\nYour checks fail before anything is built:\n" + "\n".join("  " + l for l in errors.splitlines()[-12:]))
-            if not self.ask("\nEvery change would fail on that, unless this stage fixes it. Build anyway? [y/N] ").lower().startswith("y"):
+            if not self.ask("\nEvery change would fail on that, unless this stage fixes it. Build anyway? [y/N] ", "checks",
+                            output=errors.splitlines()[-12:]).lower().startswith("y"):
                 self.say("Fix it on this branch and commit, then run `semipilot`.")
                 return 3
         dirty = self.git.status_paths()
@@ -947,6 +1093,7 @@ class Pilot:
         s.save()
         self.say("\nBuilding. You can leave; I'll notify you when it is done or needs you.\n")
         try:
+            self.settle()
             pause = self.build_all()
         except KeyboardInterrupt:
             pause = "stopped by you"
@@ -1027,7 +1174,7 @@ class Pilot:
             return self.out_of_time(), None
         if reason == "completed" and p.final_checks_passed is not False:
             c["verdict"] = (p.review or {}).get("verdict") or ""
-            self.section(c, review_mod.mr_body(loop))
+            self.section(c, review_mod.mr_body(loop), review_mod.to_look_at(loop))
             return None, None
         if reason == "completed":
             return None, "it breaks an existing check: " + ", ".join(r["name"] for r in p.check_results if not r["passed"])
@@ -1063,6 +1210,10 @@ class Pilot:
                 raise StageError(f"an agent switched the branch; `git checkout {s.branch}`, then `semipilot`")
             q = blocked_question(res.text)
             if q:
+                a = self.ask_during_build(c["title"], q) if self.live else ""
+                if a:
+                    errors = f"You stopped and asked: {q}\nThe person answered, and this settles it: {a}"
+                    continue
                 return None, f"it needs an answer: {q}"
             spec = [f for f in self.git.changed_files(start) if f.startswith(osm.OPENSPEC_DIR + "/") and f != tasks_md]
             if spec:
@@ -1079,14 +1230,19 @@ class Pilot:
             _run_git(self.repo, "reset", "-q", "--soft", start)
             self.git.commit(loop.commit_message(c["title"]), exclude=[])
             try:
-                v = changes_mod.verify(self.repo, self.cfg, c["id"], base=start, log=lambda *_: None)
+                try:
+                    v = changes_mod.verify(self.repo, self.cfg, c["id"], base=start, log=lambda *_: None)
+                except changes_mod.ChangeError:
+                    if not self.settle():  # something was not running: that is no attempt
+                        raise
+                    v = changes_mod.verify(self.repo, self.cfg, c["id"], base=start, log=lambda *_: None)
             except changes_mod.ChangeError as e:
                 errors = str(e)
                 if "high risk" in errors or "medium risk" in errors:
                     return None, f"it turned out to be risky: {first_line(errors)}"
                 continue
             self.commit(f"verified {c['title']}")
-            self.section(c, self.light_body(c, ch, v))
+            self.section(c, self.light_body(c, ch, v), {"files": changed[:12]})
             return None, None
         return None, errors or "no attempt worked"
 
@@ -1101,15 +1257,34 @@ class Pilot:
     def sections(self) -> Path:
         return self.lay.runs / f"stage-{self.s.id}-sections"
 
-    def section(self, c: dict, body: str) -> None:
-        """What the request says about one change (kept out of the tree)."""
+    def section(self, c: dict, body: str, look: dict) -> None:
+        """What the request says about one change, and what to look at first (kept out of the tree)."""
         self.sections().mkdir(parents=True, exist_ok=True)
         (self.sections() / f"{c['id']}.md").write_text(body, encoding="utf-8")
+        (self.sections() / f"{c['id']}.json").write_text(json.dumps(look, indent=2), encoding="utf-8")
+
+    def review_data(self) -> dict:
+        """The finished stage for a chat: what was built, what to look at first, what was left out."""
+        s = self.s
+        built = []
+        for c in s.built():
+            f = self.sections() / f"{c['id']}.json"
+            built.append({"title": c["title"], "risk": c["risk"], "verdict": c.get("verdict") or "", "note": c.get("note") or "",
+                          **(json.loads(f.read_text(encoding="utf-8")) if f.exists() else {})})
+        text = self.sections() / "mr-description.md"
+        return {"title": s.title, "request": s.url, "branch": s.branch, "base": s.base, "built": built,
+                "not_built": [{"title": c["title"], "why": c.get("reason")} for c in s.left()], "packages": s.installed,
+                "later": [l["title"] for l in s.later], "minutes": s.minutes, "cost_usd_list_price": s.data.get("cost") or 0,
+                "details": str(text.relative_to(self.repo)) if text.exists() else ""}
 
     def undo(self, c: dict, problem: str) -> None:
         """The branch goes back to where the change started. Its report is kept: it says what was tried."""
         rep = self.lay.report(c["id"])
         report = rep.read_text(encoding="utf-8") if rep.exists() else ""
+        p = self.progress(c["id"])
+        if c["build"] == "full" and p and p.tests_commit:  # the plan and the tests were paid for: `retry` goes on from them
+            c["kept"] = self.git.head()
+            _run_git(self.repo, "update-ref", f"refs/semipilot/kept/{c['id']}", c["kept"])
         self.git.reset_hard(c["start"])
         self.forget_run(c["id"])
         d = self.s.dir / "stuck"
@@ -1186,6 +1361,9 @@ class Pilot:
         rnd = s.this_round()
         done = sum(c["status"] == "done" for c in rnd)
         what = f"{s.title}: {done} of {len(rnd)} change{'s' if len(rnd) != 1 else ''} built, all checks pass." if rnd else f"{s.title}: done, all checks pass."
+        s.save()
+        if s.data.get("cost"):
+            what += f" Worked {float(s.minutes):.0f} min, ${s.data['cost']:.2f} at list prices."
         url, problem = s.url, ""
         try:
             if url:
@@ -1215,6 +1393,7 @@ class Pilot:
     # ------------------------------------------------------------------ an edit: no change, no specs
     def edit(self, text: str, scope: dict, fix: bool) -> int:
         s, start = self.s, self.git.head()
+        (self.lay.runs / "asked.json").unlink(missing_ok=True)
         self.say("A small edit. Doing it…")
         r, errors, rules = self.runner(), "(none)", guard.from_config(self.cfg)
         for _ in range(2):
@@ -1238,7 +1417,7 @@ class Pilot:
         self.git.run("reset", "-q", "--", ".")
         for l in [""] + diff[:60] + ([f"… {len(diff) - 60} more lines"] if len(diff) > 60 else []):
             self.say("  " + l if l else "")
-        if self.ask("\nKeep it? [Y/n] ").lower().startswith("n"):
+        if self.ask("\nKeep it? [Y/n] ", "keep", diff=diff[:60]).lower().startswith("n"):
             self.git.reset_hard(start)
             self.say("Undone.")
             return 0

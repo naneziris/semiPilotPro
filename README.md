@@ -5,7 +5,14 @@
 An add-on to [OpenSpec](https://github.com/Fission-AI/OpenSpec) that builds software unattended on Claude Code or GitHub
 Copilot CLI, and proves what it built. OpenSpec decides what "done" means; semiPilot proves it was reached.
 
-There are two things to type:
+In Claude Code everything happens in the chat ([how](docs/chat.md)):
+
+```
+/semipilot what I want      start something, or correct what is open
+/semipilot                  where are we, and what is next
+```
+
+Or in a terminal, with two things to type:
 
 ```
 semipilot "what I want"     start something, or correct what is open
@@ -37,13 +44,13 @@ A bug, a typo and a goal that takes weeks start the same way: **[every flow as a
 
 ```bash
 npm i -g @fission-ai/openspec
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
+pipx install git+https://github.com/naneziris/semiPilotPro.git
 cd your-project
 semipilot init --harness claude      # or --harness copilot
 ```
 
 Confirm the `checks` in `.semipilot/config.yaml`, fill in `AGENTS.md`, commit, and run `semipilot doctor`. Then say what
-you want. First time through: **[a new project](docs/guide-greenfield.md)** · **[an existing one](docs/guide-brownfield.md)**.
+you want: `/semipilot …` in Claude Code, or `semipilot "…"` in a terminal. First time through: **[a new project](docs/guide-greenfield.md)** · **[an existing one](docs/guide-brownfield.md)**.
 
 ## How it works
 
@@ -175,5 +182,4 @@ tests/                  everything runs against a fake agent CLI, once per harne
 docs/                   documentation; docs/design/ holds the design records
 ```
 
-Version 0.7.0 is locked: until it has carried a real project to production only blocking bugs are fixed, and
-everything else waits in [IDEAS.md](IDEAS.md). What changed over the versions: [upgrading](docs/upgrading.md).
+What waits for later is in [IDEAS.md](IDEAS.md). What changed over the versions: [upgrading](docs/upgrading.md).

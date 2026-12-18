@@ -179,6 +179,7 @@ class Harness:
         self._git("commit", "-q", "-m", "init")
         self.cfg = load_config(self.repo)
         self.cfg["harness"] = harness
+        self.cfg["plan_critics"] = {**self.cfg["plan_critics"], "low": ["plan-fidelity-critic", "plan-critic"]}  # both, so the engine tests see both
         self.cfg["runner"]["command"] = f"{sys.executable} {FAKE}"
         self.cfg["runner"]["call_timeout_seconds"] = 30
         self.cfg["state_dir"] = str(self.state)

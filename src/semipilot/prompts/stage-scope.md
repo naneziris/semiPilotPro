@@ -43,7 +43,10 @@ out).
 
 ## Questions
 
-Ask only what would change the specs or the split, at most 3, each with the default you would choose. Work out the rest
+Ask only what would change the specs or the split, at most 3, each with the default you would choose. The person may not be
+an engineer: ask about what people will see or be able to do, in everyday words, without file names or jargon. Give 2 or 3
+`options`, the default first, each with a short `why`: what choosing it means for them. `split` is true when another answer would
+change which changes there are, their order, risk, packages or `later`; false when it only changes what the specs say. Work out the rest
 of your answer **as if every default were accepted**. Ask nothing that the repository or the answers above settle. When
 answers are given above, ask nothing more.
 
@@ -53,7 +56,8 @@ Output **only** this JSON object (no prose, no Markdown fences):
   "kind": "stage",
   "title": "<the stage in a few words>",
   "why": "<one sentence: why this size and this split>",
-  "questions": [{{"question": "<short, plain>", "default": "<short>"}}],
+  "questions": [{{"question": "<short, plain>", "default": "<short>", "split": false,
+                 "options": [{{"label": "<the default>", "why": "<what it means>"}}, {{"label": "…", "why": "…"}}]}}],
   "changes": [
     {{"id": "kebab-case-verb-first", "title": "<a few plain words>", "kind": "feat", "summary": "<what it delivers>",
       "risk": "low", "risk_note": "<if medium/high: what is risky, in a few words>", "build": "full", "needs": []}}

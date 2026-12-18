@@ -53,11 +53,13 @@ Paths under `autonomy.escalate` (migrations, `*.sql`, auth, CI files) make a cha
 | A change is stuck | undoes it, skips what needs it, builds the rest |
 | The agent's usage limit is reached | waits for the reset and goes on (`stage.wait_for_quota`) |
 | The service is down | waits and retries; pauses after a long outage |
+| Something your checks need is not running | starts it if it can, else asks (chat) or pauses (terminal). No attempt is used up |
+| An agent stops with a question | chat: asks you, and goes on with your answer. Terminal: leaves the change out |
 | Login lost, or twelve hours of work are over | pauses and notifies you. `semipilot` continues |
 | The terminal or the machine goes away | `semipilot` continues where it stopped |
 | Your Mac would go to sleep | it is kept awake while it builds (`caffeinate`). A closed lid still sleeps |
 
-It never waits for an answer during the build. You are notified once, at the end or at a pause: a desktop notification,
+In a terminal it never waits for an answer during the build. You are notified at the end, at a pause, and in the chat when it asks something: a desktop notification,
 and your own command if you set one, for example to your phone:
 
 ```yaml
@@ -76,6 +78,20 @@ The costs are what the agent CLI reports: list prices, also when a subscription 
 *writing the specs* has begun you can stop with Ctrl-C: `semipilot` continues, and only the call that was running is lost. The exception
 is the plan of a risky change, which is made again from its first call. Before that, while it reads the project and asks its questions,
 nothing is saved yet: say what you want again.
+
+## What must be running
+
+A stopped database or a missing key looks like broken code to an agent, and every attempt to repair that costs usage. Say once what your
+checks need, and semiPilot looks before it asks for your approval, again before it builds, and whenever a check fails:
+
+```yaml
+ready:
+  - {name: Docker is running, cmd: docker info, fix: Open Docker Desktop and wait until it says it is running.}
+  - {name: Supabase is running, cmd: npx supabase status, start: npx supabase start}
+environment:
+  from: npx supabase status -o env
+  names: {LOCAL_ANON_KEY: ANON_KEY}      # what your tests read: what the command calls it
+```
 
 ## New packages
 

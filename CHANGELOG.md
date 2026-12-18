@@ -2,7 +2,42 @@
 
 All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
-[docs/upgrading.md](docs/upgrading.md)). Branches: `v9` = 0.6.x and 0.7.x (locked), `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+[docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.8.0] — 2026-12-17
+
+One place to work: the chat. The first real project showed that switching between a terminal and Claude Code, and reading proposals
+written for engineers, was the hard part.
+
+### Added
+- **`/semipilot` does the whole flow in Claude Code's chat** ([docs/chat.md](docs/chat.md)): one question at a time with its choices, the
+  proposal in plain words, your approval, the build in the background, the review. `semipilot chat …` is what it uses: a process of its
+  own does the work, so closing the chat does not stop it.
+- **Only you approve.** An `ask` rule makes Claude Code ask you before a build starts or work is thrown away, in every permission mode
+  ([docs/protect.md](docs/protect.md#approving-is-yours)).
+- **`ready:` and `environment:`**: what has to be running, looked at before your approval and whenever a check fails. A stopped database or a
+  missing key no longer costs attempts ([docs/stages.md](docs/stages.md#what-must-be-running)).
+- The proposal shows what the spec critic wants you to know. Until now that was only in a file.
+- In the chat, an agent that stops with a question during the build gets your answer instead of leaving the change out.
+- The end of every stage says how long it worked and what it cost at list prices, light builds included.
+
+### Changed
+- `semipilot` after a merge asks before it starts the next stage. It used to start, and spend, at once.
+- An answer that differs from the suggestion goes straight to the specs. The project is read a second time only when the answer changes
+  how the work is split.
+- One critic reads a low or medium risk plan, two a high risk one (`plan_critics`).
+- A coding agent that sees that another attempt cannot help stops and says why.
+- The questions of a conversation that was cut off are kept: the same request asks them again without reading the project again.
+- The agents of a build may not run `semipilot`.
+
+## [0.7.4] — 2026-12-17
+
+### Fixed
+- A change of several tasks could not be built in a project whose checks read the whole project (`tsc`, `next build`, `mypy`): the
+  tests of all tasks are written first, and those of later tasks import code that does not exist yet, so the first task failed every
+  time. The checks after a task now leave out the tests of tasks that are not built yet. The final checks still run everything.
+- A build that gets stuck keeps its plan, its tests and its finished tasks. `semipilot` offers to go on from there, under the same
+  approval, instead of planning and writing the tests again.
 
 ## [0.7.3] — 2026-12-17
 

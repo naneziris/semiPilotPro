@@ -330,6 +330,16 @@ def check_evidence(loop) -> list[str]:
     return L
 
 
+def to_look_at(loop) -> dict:
+    """What a person should look at first in a finished change, as data: findings, places to open, assumptions."""
+    rv = loop.progress.review or {}
+    return {"summary": rv.get("summary") or "",
+            "findings": [{k: f.get(k) for k in ("severity", "file", "line", "note", "suggestion")} for f in rv.get("findings", [])],
+            "read_first": rv.get("read_first", [])[:5],
+            "assumptions": [{"what": m.group(1).strip(), "chosen": m.group(2).strip()} for m in
+                            re.finditer(r"^## D-\d+\s*[—–-]+\s*(.+?)$.*?^- Chosen:\s*(.+?)$", loop.decisions_text(), re.MULTILINE | re.DOTALL)]}
+
+
 def mr_body(loop, issue: Optional[str] = None) -> str:
     """The merge request description: what was built, what a reviewer should know, how it was verified."""
     p = loop.progress

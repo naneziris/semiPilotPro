@@ -126,4 +126,4 @@ def test_messages_name_the_two_commands(ready, capsys):
     cli.main(["--repo", str(ready.repo), "init"])
     out = capsys.readouterr().out.split("Next:")[1]
     assert 'semipilot "what I want"' in out and "semipilot doctor" in out
-    assert not any(old in out for old in ("spec-critic", "semipilot run", "semipilot go", "/semipilot"))
+    assert not any(old in out for old in ("spec-critic", "semipilot run", "semipilot go"))

@@ -19,6 +19,7 @@ task's own commit. stage.py drives several of these loops, one after another, on
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import fnmatch
 import hashlib
@@ -726,7 +727,8 @@ class Loop:
                 out.write(f"[{self.now().astimezone().strftime('%Y-%m-%d %H:%M:%S')}] {self.feature}: {msg}\n")
             m = re.match(r"(T\d+) done ", msg)
             if m:
-                print(f"      ✓ {next((t['title'] for t in self.progress.tasks if t['id'] == m.group(1)), m.group(1))}", flush=True)
+                line = f"      ✓ {next((t['title'] for t in self.progress.tasks if t['id'] == m.group(1)), m.group(1))}"
+                (self.cfg.get("_say") or (lambda l: print(l, flush=True)))(line)
             return
         print(f"[{self.now().astimezone().strftime('%H:%M:%S')}] {msg}", flush=True)
 
@@ -1649,7 +1651,12 @@ class Loop:
 
     def call_critics(self, plan: dict, rnd: int) -> list[dict]:
         out = []
-        for critic in ("plan-fidelity-critic", "plan-critic"):
+        files = [f for t in plan["tasks"] for f in t.get("expected_files", [])]
+        try:
+            tier = risk_mod.assess(parse_frontmatter(self.spec_text()), self.cfg, files)["effective"]
+        except risk_mod.RiskError:
+            tier = "high"  # assess_risk says what is wrong with it
+        for critic in (self.cfg.get("plan_critics") or {}).get(tier) or []:
             prompt = self.prompt(critic, plan_json=plan, spec_path=self.spec_rel, questions_path=self.questions_rel,
                                  max_files=self.cfg["guardrails"]["max_expected_files_per_task"], **self.kl_context())
             res = self.runner.run(critic, prompt, f"{critic}-round{rnd + 1}")
@@ -1966,6 +1973,11 @@ class Loop:
             q = blocked_question(res.text)
             if q:
                 self.reset_tree(f"{task['id']} blocked by a question")
+                answer = self.ask_person(task["title"], q) if entry["attempts"] < max_retries else ""
+                if answer:
+                    last_errors = (f"You stopped and asked: {q}\nThe person answered, and this settles it: {answer}\n"
+                                   "Your earlier changes were taken back: start this task again with that answer.")
+                    continue
                 self.mark(entry, "blocked", f"BLOCKED: {q}")
                 return
             if res.timed_out:
@@ -2006,7 +2018,7 @@ class Loop:
                 self.reset_tree(f"{task['id']} diff cap")
                 self.mark(entry, "blocked", f"diff of {add + rem} lines exceeds per-task cap {g['diff_cap_lines_per_task']}")
                 return
-            ok, errors, results = run_checks(self.cfg, self.repo, task_tests=self.task_tests(task))
+            ok, errors, results = self.check_task(task)
             self.progress.check_results = results
             if ok:
                 cards = self.check_cards(last=not any(t["status"] in ("pending", "blocked") for t in self.progress.tasks))
@@ -2017,7 +2029,7 @@ class Loop:
             if viol == [] and is_contract_error(errors, self.cfg) and entry["contract_fixes"] < self.cfg["budget"]["max_contract_fixes_per_task"]:
                 entry["contract_fixes"] += 1
                 if self.fix_test_contract(task, errors):
-                    ok, errors, results = run_checks(self.cfg, self.repo, task_tests=self.task_tests(task))
+                    ok, errors, results = self.check_task(task)
                     if ok:
                         self.commit_task(task, entry, base)
                         return
@@ -2036,6 +2048,24 @@ class Loop:
         if entry["status"] != "done":
             self.reset_tree(f"{task['id']} gave up")
             self.mark(entry, "blocked", self.summarize(last_errors))
+
+    def ask_person(self, title: str, question: str) -> str:
+        """A question an agent stopped with. Somebody who builds in the chat can answer it; "" = nobody does."""
+        hook, t0 = self.cfg.get("_ask"), time.monotonic()
+        answer = hook(title, question) if hook else ""
+        self.t_start += time.monotonic() - t0  # waiting for a person is not working time
+        return answer
+
+    def checks(self, **kw) -> tuple[bool, str, list[dict]]:
+        """The project's checks. When they fail because something they need is not running (`ready:`), that is settled
+        first and they run again: it is not the code, so it must not cost an attempt."""
+        got, hook = run_checks(self.cfg, self.repo, **kw), self.cfg.get("_ready")
+        if got[0] or not hook:
+            return got
+        t0 = time.monotonic()
+        settled = hook()
+        self.t_start += time.monotonic() - t0
+        return run_checks(self.cfg, self.repo, **kw) if settled else got
 
     def commit_task(self, task: dict, entry: dict, base: str) -> None:
         """One commit per verified task. For an OpenSpec change its `tasks.md` boxes are ticked in that same commit,
@@ -2114,10 +2144,49 @@ class Loop:
                if self.lock.matches(f) and f not in self.lock.checksums and not self.is_managed(f)]
         return files + new
 
+    def later_tests(self, task: dict) -> list[str]:
+        """The locked test files of this run that belong only to tasks not built yet. They import code that does not
+        exist yet, so a check of the whole project (tsc, next build, mypy) cannot pass while they are there."""
+        if not self.progress.tests_commit:
+            return []
+        added = self.git.run("diff", "--name-only", "--relative", "--diff-filter=A",
+                             f"{self.progress.tests_commit}~1", self.progress.tests_commit, check=False).splitlines()
+        now = set(self.task_tests(task))
+        refs = {r for e in self.progress.tasks if e["status"] != "done" and e["id"] != task["id"]
+                for t in self.plan["tasks"] if t["id"] == e["id"] for r in t["acceptance_checks"]}
+        out = []
+        for f in added:
+            fp = self.repo / f
+            if f in self.lock.checksums and f not in now and fp.exists() \
+                    and any(r in fp.read_text(encoding="utf-8", errors="ignore") for r in refs):
+                out.append(f)
+        return out
+
+    @contextlib.contextmanager
+    def without(self, files: list[str]):
+        """Run the block without these files. They are tracked: a run killed in between gets them back on resume."""
+        away, moved = self.sdir() / "later-tests", []
+        try:
+            for f in files:
+                to = away / f
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(self.repo / f), str(to))
+                moved.append((to, self.repo / f))
+            yield
+        finally:
+            for to, back in moved:
+                back.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(to), str(back))
+
+    def check_task(self, task: dict) -> tuple[bool, str, list[dict]]:
+        tests = self.task_tests(task)
+        with self.without(self.later_tests(task)):
+            return self.checks(task_tests=tests)
+
     def final_checks(self) -> None:
         if any(t["status"] != "done" for t in self.progress.tasks):
             return
-        ok, errors, results = run_checks(self.cfg, self.repo)
+        ok, errors, results = self.checks()
         self.progress.check_results = results
         self.progress.final_checks_passed = ok
         if not ok:

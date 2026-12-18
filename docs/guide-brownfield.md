@@ -19,7 +19,7 @@ code (step 4). Already set up? Go to [shortcut.md](../shortcut.md).
 
 ```bash
 npm i -g @fission-ai/openspec
-pipx install git+https://github.com/naneziris/semiPilotPro.git@v9
+pipx install git+https://github.com/naneziris/semiPilotPro.git
 
 cd your-project
 git checkout main && git pull

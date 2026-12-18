@@ -1,5 +1,24 @@
 # Upgrading
 
+## From 0.7 to 0.8
+
+```bash
+pipx uninstall semipilot; pipx install git+https://github.com/naneziris/semiPilotPro.git
+cd your-project
+semipilot init --harness claude      # the new /semipilot skill, and the rule that asks you before an approval
+git add -A && git commit -m "chore: semiPilot 0.8"
+```
+
+Start Claude Code again, then `/semipilot`. An open stage of 0.7 continues. `semipilot` in a terminal works as before, with these
+differences:
+
+- `semipilot` after a merge asks before it starts the next stage.
+- Low and medium risk plans are read by one critic instead of two (`plan_critics` in the config puts the second one back).
+- An answer that differs from the suggestion no longer makes it read the project again, unless it changes the split.
+- The agents of a build may not run `semipilot`.
+
+Worth adding to `.semipilot/config.yaml`: [`ready` and `environment`](stages.md#what-must-be-running).
+
 ## From 0.6 to 0.7.0, the locked version
 
 0.7 has one way to use it: `semipilot "what I want"` and `semipilot`. You no longer choose between chat and terminal, change and

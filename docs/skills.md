@@ -1,11 +1,11 @@
 # The skills
 
-You do not need them to use semiPilot: everything happens in the terminal. `semipilot init` installs three skills for your agent's
+`semipilot init` installs three skills for your agent's
 chat, in the open [Agent Skills](https://agentskills.io) format.
 
 | Skill | Ask your chat | |
 |---|---|---|
-| [`semipilot`](../skills/semipilot/) | "where are we?", "why was the import left out?", "walk me through this request" | explains and helps you review; never builds, approves or pushes |
+| [`semipilot`](../skills/semipilot/) | `/semipilot what I want`, "where are we?", "walk me through this request" | the whole flow in the chat ([chat.md](chat.md)), and the review; never approves, pushes or merges |
 | [`semipilot-knowledge`](../skills/semipilot-knowledge/) | `/semipilot-knowledge bootstrap`, "what does this change touch?" | maps an existing codebase once; updates cards after work done without semiPilot |
 | [`semipilot-spec-critic`](../skills/semipilot-spec-critic/) | `/semipilot-spec-critic <change>` | reviews an OpenSpec change by hand. A stage does this by itself, with the same checklist |
 

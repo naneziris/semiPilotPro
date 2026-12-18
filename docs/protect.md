@@ -81,6 +81,17 @@ Tool calls that the agent CLI's own deny rules refused inside the loop are count
 warnings (Claude Code reports them; Copilot CLI does not). The call log names the tool; what was attempted stays
 in the per-call log under `.semipilot/runs/`.
 
+## Approving is yours
+
+In the chat an agent passes your answers on, so one thing must not depend on its judgement: the approval. `semipilot hooks` adds an
+`ask` rule for `semipilot chat approve` and `semipilot chat drop` to `.claude/settings.json`. Claude Code then asks you before it runs them,
+in every permission mode, auto mode included. `semipilot chat answer` refuses a yes to a proposal, the approval has to name the stage, it
+refuses to run in Claude Code while the rule is missing, and the guard hook blocks the detours it knows (another path to
+`semipilot`, the answer file). The agents of a build cannot run `semipilot` at all. Like everything here it is a lock against an eager
+agent, not against a hostile one. In other tools than Claude Code the rule does not exist: use that tool's own confirmation of commands.
+
+The other `semipilot chat` commands are allowed without a prompt. They cannot approve, but they can spend usage on a proposal.
+
 ## Claude Code hooks
 
 ```bash

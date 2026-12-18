@@ -55,6 +55,9 @@ HOOK_NOTE = " (then `semipilot hooks` to refresh the Claude Code hooks)"
 # Words that run the next word as the command (`npx vercel deploy` is `vercel deploy`).
 WRAPPERS = {"sudo": 0, "env": 0, "command": 0, "nohup": 0, "time": 0, "exec": 0, "npx": 0, "bunx": 0,
             "pnpx": 0, "pnpm": ("dlx", "exec"), "yarn": ("dlx", "exec"), "bun": ("x",)}
+# Other ways to write what Claude Code asks the person about (hooks.ASK): a path or `python -m` in front, or the answer file.
+CHAT_DETOUR = re.compile(r"(/semipilot[\"']?|-m\s+semipilot(\.cli)?)\s+(--repo\s+\S+\s+)?chat\s+(approve|drop|work)\b"
+                         r"|\bsemipilot\s+(--repo\s+\S+\s+chat\s+(approve|drop)|chat\s+work)\b|runs/chat/answer")
 SEPARATORS = re.compile(r"\|\||&&|;|\||\n|&|\$\(|`|\(|\)")
 
 
@@ -316,6 +319,10 @@ def check_tool(rules: dict, tool: str, tool_input: dict, project_dir: str,
         return None
     if tool == "Bash":
         cmd = str(tool_input.get("command") or "")
+        if CHAT_DETOUR.search(cmd):
+            return ("semipilot guard blocked this command. Why: only the person approves or throws away a build, and Claude Code asks "
+                    "them when the command is written plainly. Way forward: `semipilot chat approve \"<title>\"`, nothing before "
+                    "`semipilot`.")
         r = command_rule(rules, cmd)
         if r:
             return block("commands", f"`{r['cmd']}`", r)
