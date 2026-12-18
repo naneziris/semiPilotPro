@@ -1634,7 +1634,8 @@ class Loop:
 
     def call_planner(self, crit: list[dict], rejections: str) -> dict:
         for attempt in range(1, 3):
-            prompt = self.prompt("planner-plan", feature=self.feature, spec_path=self.spec_rel,
+            from .categories import prompt_list
+            prompt = self.prompt("planner-plan", feature=self.feature, spec_path=self.spec_rel, categories=prompt_list(self.cfg),
                                  questions_path=self.questions_rel, criteria=crit, rejections=rejections or "(none)",
                                  max_files=self.cfg["guardrails"]["max_expected_files_per_task"], **self.kl_context())
             res = self.runner.run("planner", prompt, f"planner-plan-{attempt}")

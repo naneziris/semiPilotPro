@@ -351,6 +351,16 @@ spec_critic:
   medium: sonnet
   high: null
 
+# Kinds of work, so that the overview (`semipilot eval`) can show how reliable and costly each kind is, per model. The planner
+# labels each task with one; a task it does not label gets the category that owns most of its files (first match wins); tests
+# do not count. Adapt the paths to your project. Add a category when the overview suggests one: they are never made up.
+task_categories:
+  ui: {about: "screens and components people see", paths: ["**/app/**/page.tsx", "**/app/**/layout.tsx", "**/components/**", "**/*.tsx", "**/*.css"]}
+  data: {about: "database tables, migrations, access rules, seed data", paths: ["**/migrations/**", "**/*.sql", "**/seed*", "supabase/**"]}
+  api: {about: "server routes and server actions", paths: ["**/api/**", "**/actions.ts", "**/actions/**", "**/route.ts"]}
+  logic: {about: "rules and calculations without a screen", paths: ["**/lib/**", "src/**/*.ts"]}
+  setup: {about: "configuration, scripts and tooling", paths: ["*.config.*", "package.json", "scripts/**", ".github/**", "tsconfig*.json"]}
+
 # Who reads a plan before it is built, per risk tier. Scripts check every plan first (sizes, files, that every scenario is
 # covered). plan-fidelity-critic: does the plan build what the specs say? plan-critic: is it a good plan?
 plan_critics:

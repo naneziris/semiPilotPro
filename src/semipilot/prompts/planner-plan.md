@@ -17,6 +17,7 @@ Output **only** a JSON object matching this shape (no prose, no Markdown fences)
       "expected_files": ["src/..."],
       "acceptance_checks": ["<ref from the criteria list below>"],
       "size": "S",
+      "category": "<one name from the list below>",
       "interfaces": ["module.path:function_name(arg: type) -> type", "..."]
     }}
   ]
@@ -33,6 +34,9 @@ Task sizing rules (violations are rejected automatically):
   names and signatures. The test-writer and dependent tasks build against these, so be precise and conventional.
 - List `expected_files` exhaustively, including new files. A task may not touch another task's files.
 - Order tasks so that dependencies come first.
+- `category` is the kind of work the task mostly is, one of these names exactly:
+{categories}
+  If none fits, write `other: <one or two plain words>`. Do not invent a name for the list.
 - Do not plan separate tasks for documentation, changelogs or knowledge cards. {knowledge_updates_rule}
 {openspec_rule}
 

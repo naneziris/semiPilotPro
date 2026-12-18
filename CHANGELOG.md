@@ -4,6 +4,14 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.8.5] — 2026-12-18
+
+### Added
+- Kinds of work (`task_categories`: ui, data, api, logic, setup by default). The planner labels every task; a task without a
+  label gets the kind that owns most of its files, which also labels plans from before. The overview shows per kind how often the
+  first try passed, how often the stronger model was needed, and what it cost: the evidence for trying a cheaper model on one kind.
+  New kinds are never made up: the overview suggests one once the planner has called three tasks `other: <the same name>`.
+
 ## [0.8.4] — 2026-12-18
 
 ### Added
