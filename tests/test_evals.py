@@ -48,7 +48,7 @@ def test_each_trial_is_a_fresh_full_run_judged_by_the_hidden_test(hc):
     s = result["summary"]["base"]
     assert s["trials"] == 2 and s["passed"] == 2 and s["pass_rate"] == 1.0 and s["tasks"]["calc"] == {"passed": 2, "runs": 2}
     for row in result["trials"]:
-        assert row["stop_reason"] == "completed" and row["accept"][0]["passed"] and row["calls"] >= 6
+        assert row["stop_reason"] == "completed" and row["accept"][0]["passed"] and row["calls"] >= 5
     assert Path(result["path"]).parent.name == "results" and json.loads(Path(result["path"]).read_text())["runs"] == 2
     plans = [c for c in hc.calls() if "Output **only** a JSON object matching" in c["prompt"]]
     assert len(plans) == 2                                                   # one planner call per trial

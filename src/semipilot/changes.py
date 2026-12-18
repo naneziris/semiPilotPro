@@ -368,6 +368,8 @@ def critique(repo: Path, cfg: dict, change_id: str, log=print, sleep_fn=None, pr
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(f"<!-- {stamp} · content hash {c.content_hash()} -->\n{text}", encoding="utf-8")
         return ("REJECTED" if validated.startswith("FAILED") else "APPROVED"), text, out
+    if choice and (cfg.get("harness") or "copilot") != "claude" and choice in ("sonnet", "opus", "haiku"):
+        choice = ""  # Claude Code's names: elsewhere the configured model
     if choice:
         cfg = {**cfg, "models": {**(cfg.get("models") or {}), "gate-critic": choice}}
     runner = Runner(cfg, lay.runs / f"critique-{change_id}-{stamp}", cwd=repo,

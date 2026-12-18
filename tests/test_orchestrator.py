@@ -769,7 +769,7 @@ def test_old_spec_critic_names_still_work(tmp_path):
     assert "plan-fidelity critic" in orch.load_role("plan-fidelity-critic", tmp_path / "none")
 
 
-@pytest.mark.parametrize("risk,n", [("low", 1), ("medium", 1), ("high", 2)])
+@pytest.mark.parametrize("risk,n", [("low", 0), ("medium", 1), ("high", 1)])
 def test_how_many_critics_read_a_plan_depends_on_the_risk(tmp_path, risk, n):
     from semipilot.config import load_defaults
     h = Harness(tmp_path, harness="claude")
@@ -786,6 +786,7 @@ def test_a_second_round_asks_only_the_critic_that_rejected_and_only_about_its_is
     from conftest import ACCEPT
     REJECT = {"exit": 0, "stdout": _j.dumps({"verdict": "reject", "issues": ["T2 has no test"]})}
     h = Harness(tmp_path, harness="claude")
+    h.cfg["plan_critics"] = {**h.cfg["plan_critics"], "high": ["plan-fidelity-critic", "plan-critic"]}
     h.set_spec(risk="high")
     h.scenario(extra={"You are the plan-critic": [REJECT, ACCEPT], "You are the plan-fidelity critic": [ACCEPT]})
     h.run()

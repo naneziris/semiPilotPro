@@ -42,14 +42,14 @@ model_preset: auto
 # `effort_flag` (both CLIs: --effort); set `harnesses.<name>.effort_flag: null` if your CLI version has no such flag.
 effort:
   planner: auto
-  plan-fidelity-critic: auto
+  plan-fidelity-critic: medium     # it checks the plan against the specs: no deep reasoning needed
   plan-critic: auto
   test-writer: auto
   test-fixer: auto
   implementer: auto
   reviewer: auto
   chore: auto
-  gate-critic: auto
+  gate-critic: medium             # at high it wrote 20–47k tokens per review for the same verdicts
   scoper: auto
   drafter: auto
   builder: auto
@@ -348,15 +348,15 @@ review:
 # on the first real project it caught real flaws only at medium and high risk.
 spec_critic:
   low: sonnet
-  medium: null
+  medium: sonnet
   high: null
 
 # Who reads a plan before it is built, per risk tier. Scripts check every plan first (sizes, files, that every scenario is
 # covered). plan-fidelity-critic: does the plan build what the specs say? plan-critic: is it a good plan?
 plan_critics:
-  low: [plan-fidelity-critic]
+  low: []
   medium: [plan-fidelity-critic]
-  high: [plan-fidelity-critic, plan-critic]
+  high: [plan-fidelity-critic]
 
 guardrails:
   scope_tolerance_extra_files: 2

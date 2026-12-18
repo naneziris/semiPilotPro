@@ -4,6 +4,13 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.8.3] — 2026-12-18
+
+### Changed
+- Cheaper critics by default: the spec critic on Sonnet up to medium risk (Opus at high), one plan critic and only from medium
+  risk (`plan-fidelity-critic`, on Sonnet), both at medium effort. `plan_critics.high: [plan-fidelity-critic, plan-critic]`,
+  `spec_critic.medium: null` and `effort` put the stronger ones back.
+
 ## [0.8.2] — 2026-12-18
 
 ### Changed
