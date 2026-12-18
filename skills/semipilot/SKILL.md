@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.8.3"
+  version: "0.8.4"
   suite: semipilot
 ---
 

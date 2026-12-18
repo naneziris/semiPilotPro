@@ -77,6 +77,45 @@ def costs(repo: Path) -> dict:
     return out
 
 
+def _calls(repo: Path) -> list[tuple[str, dict]]:
+    out = []
+    for f in sorted((Path(repo) / ".semipilot" / "runs").glob("*/calls.jsonl")):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                out.append((f.parent.name, json.loads(line)))
+            except ValueError:
+                continue
+    return out
+
+
+def per_feature(repo: Path) -> list[dict]:
+    """What every stage cost: recorded since 0.8 (`cost` in its stage.json), else added up from the logs. Calls made before the
+    build (questions, specs, spec critic) are matched to a stage by time, the rest by the change's name."""
+    import datetime as dt
+    stages = []
+    for f in (Path(repo) / ".semipilot" / "stages").glob("*/stage.json"):
+        try:
+            d = json.JSONDecoder().raw_decode(f.read_text(encoding="utf-8"))[0]
+            at = dt.datetime.fromisoformat(str(d.get("created"))).timestamp()
+        except (ValueError, OSError, TypeError):
+            continue
+        stages.append({"title": d.get("title") or f.parent.name, "at": at, "ids": [c["id"] for c in d.get("changes", [])],
+                       "recorded": d.get("cost"), "minutes": d.get("minutes"), "status": d.get("status"),
+                       "risk": max((c.get("risk", "low") for c in d.get("changes", [])), key=["low", "medium", "high"].index, default="low")})
+    stages.sort(key=lambda s: s["at"])
+    sums = [0.0] * len(stages)
+    for folder, r in _calls(repo):
+        i = next((i for i, s in enumerate(stages) if any(folder == x or folder.startswith(f"{x}-") or folder.startswith(f"critique-{x}-")
+                                                          for x in s["ids"])), None)
+        if i is None and folder.startswith("stage-"):
+            i = max((i for i, s in enumerate(stages) if s["at"] <= float(r.get("at") or 0)), default=None)
+        if i is not None:
+            sums[i] += float(r.get("cost_usd") or 0)
+    return [{"title": s["title"], "risk": s["risk"], "minutes": s["minutes"], "status": s["status"],
+             "usd": round(float(s["recorded"]), 2) if s["recorded"] else round(sums[i], 2), "estimated": not s["recorded"]}
+            for i, s in enumerate(stages)]
+
+
 def critic_record(repo: Path) -> dict:
     """What the spec critic decided over the project's history (every verdict that was ever committed)."""
     log = _git(repo, "log", "--all", "-p", "--format=", "--", "*critique.md")
@@ -135,13 +174,21 @@ def advice(repo: Path, cfg: dict, runs: int = DEFAULT_RUNS) -> dict:
             why_not = f"{len(feats)} finished feature{'s' if len(feats) != 1 else ''}; {MIN_TASKS - len(feats)} more and it can run"
         exps.append({**{k: e[k] for k in ("id", "part", "question")}, "possible": not why_not, "why_not": why_not,
                      **estimate(feats, runs)})
-    return {"features": feats, "costs": costs(repo), "spec_critic": critic_record(repo), "reviewer": reviewer_record(repo),
+    return {"features": feats, "per_feature": per_feature(repo), "costs": costs(repo), "spec_critic": critic_record(repo), "reviewer": reviewer_record(repo),
             "experiments": exps, "runs": runs}
 
 
 def lines(a: dict) -> list[str]:
     c, total = a["costs"], sum(x["usd"] for x in a["costs"].values()) or 1
-    L = ["## What each part of semiPilot cost here (list prices)", "", "| Part | Calls | Cost | Share |", "|---|---|---|---|"]
+    L = []
+    if a.get("per_feature"):
+        L += ["## What each feature cost (list prices)", "", "| Feature | Risk | Cost | Minutes building |", "|---|---|---|---|"]
+        L += [f"| {f['title']}{'' if f['status'] in ('open', 'merged', 'done') else ' (still running)'} | {f['risk']} | ${f['usd']:.2f}{'*' if f['estimated'] else ''} | "
+              f"{'' if f['minutes'] is None else round(float(f['minutes']))} |" for f in a["per_feature"]]
+        if any(f["estimated"] for f in a["per_feature"]):
+            L.append("\n\\* added up from the logs: built before semiPilot recorded it, so a call may be missing or counted elsewhere.")
+        L.append("\nThe cost of the chat itself is not in these numbers.\n")
+    L += ["## What each part of semiPilot cost here (list prices)", "", "| Part | Calls | Cost | Share |", "|---|---|---|---|"]
     L += [f"| {k} | {v['calls']} | ${v['usd']:.2f} | {round(100 * v['usd'] / total)}% |" for k, v in c.items() if v["calls"]]
     sc, rv = a["spec_critic"], a["reviewer"]
     L += ["", "## What the logs already say (free)", "",

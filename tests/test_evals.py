@@ -169,3 +169,20 @@ def test_the_verdict_says_what_to_do():
     assert experiments.verdict(e, worse).startswith("Don't make this change: 60 points fewer")
     same = {"base": {"pass_rate": 0.8, "trials": 6, "cost_usd_per_trial": 5.0}, e["id"]: {"pass_rate": 0.8, "trials": 6, "cost_usd_per_trial": 4.0}}
     assert "it is cheaper" in experiments.verdict(e, same)
+
+
+def test_what_each_feature_cost(tmp_path):
+    import json as _j
+    from semipilot import experiments
+    st = tmp_path / ".semipilot" / "stages"
+    for name, created, cost, ids in (("old", "2026-12-17T10:00:00+00:00", None, ["add-old"]), ("new", "2026-12-18T10:00:00+00:00", 3.5, ["add-new"])):
+        (st / name).mkdir(parents=True)
+        (st / name / "stage.json").write_text(_j.dumps({"title": name, "created": created, "cost": cost, "minutes": 2, "status": "merged",
+                                                        "changes": [{"id": ids[0], "risk": "medium"}]}))
+    import datetime as dt
+    t = dt.datetime.fromisoformat("2026-12-17T10:05:00+00:00").timestamp()
+    for folder, cost in (("stage-1", 1.0), ("add-old-2026", 2.0), ("critique-add-old-2026", 0.5), ("add-new-2026", 9.0)):
+        (tmp_path / ".semipilot" / "runs" / folder).mkdir(parents=True)
+        (tmp_path / ".semipilot" / "runs" / folder / "calls.jsonl").write_text(_j.dumps({"at": t, "role": "x", "cost_usd": cost}))
+    rows = experiments.per_feature(tmp_path)
+    assert [(r["title"], r["usd"], r["estimated"]) for r in rows] == [("old", 3.5, True), ("new", 3.5, False)]
