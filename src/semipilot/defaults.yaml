@@ -342,6 +342,14 @@ review:
   agent: true
   max_findings: 20
 
+# Who reads the specs before you approve them, per risk tier: a model (sonnet, opus), null = `models.gate-critic`, or off
+# (then only `openspec validate` checks them, and the proposal says so). Up to 0.8.0 the same strong critic read every change;
+# on the first real project it caught real flaws only at medium and high risk.
+spec_critic:
+  low: sonnet
+  medium: null
+  high: null
+
 # Who reads a plan before it is built, per risk tier. Scripts check every plan first (sizes, files, that every scenario is
 # covered). plan-fidelity-critic: does the plan build what the specs say? plan-critic: is it a good plan?
 plan_critics:

@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.8.0"
+  version: "0.8.1"
   suite: semipilot
 ---
 
@@ -30,55 +30,37 @@ Every command prints one JSON object with a `state`. Run `semipilot` exactly lik
 1. With words after `/semipilot`: `start`. Without: `look`, say where things stand, and offer the next step. When they say it is merged: `go`.
 2. After every `start`, `go`, `answer` and `approve` that gives `working`: run `wait` in the background, tell the person in one line
    what happens now, and end your turn. You are called when `wait` ends. Never poll, never sleep, never run `wait` twice at a time.
-3. When `wait` ends, its last JSON object says what to show (below). Show it, get the answer, pass it on, back to 2.
+3. When `wait` ends, read its result right away and show it to the person (below). Get the answer, pass it on, back to 2.
+   Never end your turn after a `wait` without showing its `show`.
 
 If they ask something meanwhile, answer it. For "how is it going?" run `look`: name the task it is at and how many are done.
 
-## Show, by `state`
+## Show what it says
 
-**`asking`**, by `kind`:
+Every result has `show`, `choices` and `tell_the_person`. Do what `tell_the_person` says:
 
-- `question` — one AskUserQuestion with `question` as it is, "Question n of `of`" in front when there are several. Its `options` with their
-  `why`; the one equal to `suggestion` first, marked "(suggested)". Without options: the suggestion, and that they can type their own.
-- `approve` — **the proposal.** Write it out, then ask *Build it* / *Change something* (plus *Show the tasks* when there are `tasks`):
-  - **You'll get**: what they can do or see afterwards, from `what` and `true_when_done`, at most 6 lines. Leave out test detail.
-  - **Please check**: every `reviewer_notes` entry that could change their mind, in one plain sentence each. Never drop one silently:
-    say "and n small technical notes" for the rest.
-  - **What you need to do now**: from `missing` (name and `fix`), else "Nothing."
-  - **How big**: number of tasks, and why it is risky if `risk` is not low (`risk_note`). New `packages`. What comes `later`.
-  - *Build it* → run the command in `answer_with`. Claude Code then asks them to allow it: that is the real approval, so tell them
-    to expect it. If they refuse it, nothing was approved: ask what to change.
-  - *Change something* → `answer` with their words.
-- `objection` — the reviewer still objects, so it cannot be approved. Say the objection plainly, ask what to change, `answer`.
-- `ready` — something is not running. `name` is what, `fix` is what to do. Offer *Done, go on* (`answer "y"`) / *Stop for today* (`answer "n"`).
-  If a fix is something you can do here without secrets or anything destructive, offer to do it.
-- `blocked` — an agent stopped with a question during the build. Ask it with the options you can see, `answer` with their words, or
-  `answer "skip"` to leave that part out.
-- `retry` — it got stuck (`why`). *Go on from there* (`y`), *Plan it again* (`new`), or what to change. Say which is likely to help and
-  why: going on only helps when the cause is gone. Read `report` first.
-- `checks` — their own checks fail before anything is built (`output`). Explain; recommend fixing that first (`answer "n"`).
-- `next` — what is `left` and `later`. *Start that* (`y`), something else (their words), *Not now* (`n`). Say that it costs usage.
-- `keep` — a small edit is done. Show the `diff`. *Keep it* (`y`) / *Undo it* (`n`).
-- `confirm` — ask `prompt` without the [Y/n], `answer` y or n.
+1. **Show `show` as it is, every time, before anything else.** semiPilot wrote it so that nothing the person decides on goes missing.
+   Do not shorten it, summarise it or leave parts out, also not the reviewer's notes. After it you may add your view in one or two
+   sentences (whether it is what they asked for, what you would pick and why, a note in plainer words).
+2. **Then ask with `choices`** in one AskUserQuestion; they can always type something else. What to run for each button is in
+   `replies`: `semipilot chat answer "<reply>"`, except:
+   - **Build it** → the command in `answer_with` (`semipilot chat approve "<title>"`). Claude Code then asks them to allow it: that is the
+     real approval, so tell them to pick Yes. If they refuse it, nothing was approved: ask what to change.
+   - **Change something**, an answer of their own, a question's option → `semipilot chat answer "<their words>"`.
+   - **It's merged** / **Go on** → `semipilot chat go`.
+   - **Yes, throw it away** → `semipilot chat drop "<title>"`, only when they just chose it.
+3. `state` `refused`: you ran the wrong command, `why` says the right one. Do not bother the person with it.
 
-**`review`** — it is done, or waits for their review. In this order, short:
-1. One sentence: what is built, and that the checks pass. What is `not_built` and why, if anything.
-2. **Look at these first**: findings of severity blocker or major, then `read_first`, at most 3. Open the file yourself and say in plain words
-   what to look for. Then `assumptions`, each as something they can agree or disagree with. For a change of `high` risk: ask them to read every commit.
-3. **Try it yourself**: one or two things to click, and offer to start the app.
-4. The `request` link. They merge it, not you. `cost_usd_list_price` and `minutes` in one line; on a Claude subscription that is usage, not a bill.
-
-Something wrong? `start "their correction"` adds it to the same request. Use
-[references/reading-the-report.md](references/reading-the-report.md) when they want to go deeper; `details` is the request's whole text.
-
-**`paused` / `proposed` / `stopped`** — say `why` in plain words, what is safe, and the one thing to do. Then `go` continues (for `stopped` with a
-`request` and no stage: `start` with that request; its questions come back without being paid for again).
-[references/stop-reasons.md](references/stop-reasons.md) explains the reasons. `uncommitted changes`: show what changed, say what it looks like
+When they want more than `show` has: the files it names, `details` (the request's whole text),
+[references/reading-the-report.md](references/reading-the-report.md) and [references/stop-reasons.md](references/stop-reasons.md).
+Files a build deleted were deleted by the build, not by the person. `uncommitted changes`: show what changed, say what it looks like
 (`next dev` edits AGENTS.md, for example), and ask whether to keep it (commit) or undo it. Never decide that yourself.
 
-**`idle`** — nothing is open. `next` is what could come next.
+## Which parts are worth it (evals)
 
-**`refused`** — you ran the wrong command. `why` says the right one. Do not bother the person with it.
+"Is the knowledge layer worth it?", "can we run evals?", "what does the planner cost?": run `semipilot chat evals` (free, nothing
+is built) and show its `show`. Starting an experiment rebuilds finished features and costs real usage: only when they ask for it,
+`semipilot eval <name> --yes` with `run_in_background` (Claude Code asks them first). It takes hours; show its last lines when done.
 
 ## How to talk
 

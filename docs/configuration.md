@@ -110,6 +110,11 @@ What has to be running before anything is built ([stages.md](stages.md#what-must
 | `environment.from` | a command that prints `NAME="value"` lines, such as `npx supabase status -o env` |
 | `environment.names` | `{WHAT_YOUR_CHECKS_READ: WHAT_THE_COMMAND_CALLS_IT}`. Only these are passed on, to your checks and to the agents: name nothing that is a real secret |
 
+### `spec_critic`
+Who reads the specs before you approve them, per risk tier: a model name, `null` (= `models.gate-critic`), or `off` (only
+`openspec validate`; the proposal then says that nobody else read them). Default: `sonnet` at low, the configured model at medium and
+high.
+
 ### `plan_critics`
 Who reads a plan before it is built, per risk tier. Scripts check every plan first. Default: `plan-fidelity-critic` at low and medium,
 both at high. Up to 0.7 both read every plan.

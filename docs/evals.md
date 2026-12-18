@@ -19,7 +19,7 @@ harness-evals/
   evals.yaml                 runs: 3                (optional; also `variants: [base, …]`)
   login-redirect/
     task.yaml
-    change/                  an OpenSpec change (semipilot schema): exactly what the loop gets
+    change/                  an OpenSpec change (semipilot schema): exactly what the loop gets. Or `change: <path>` in task.yaml: an archived change in the project
     open-questions.md        optional: the planner's questions, answered (else the run logs assumptions)
     repo/                    the code before the work
     hidden/                  optional: copied in only after the run (acceptance tests no agent sees)
@@ -54,7 +54,7 @@ semipilot eval --from-change export-orders-csv      --force   # writes the hidde
 harness-evals/export-orders-csv/
   task.yaml            source: {git: <repo>, ref: <the run's base commit>}; accept: the hidden test's command;
                        config: {openspec: {validate: false}}; from_change: {id, merged, base, hidden_test_model}
-  change/              the archived change folder — the trial's input (every tasks.md box unticked)
+  change: openspec/changes/archive/…   in task.yaml: the archived change is the trial's input (every tasks.md box unticked). `--from-change` copies it into change/ instead
   open-questions.md    the answers the run had
   hidden/              the hidden acceptance test — only if it passed the gate
   hidden-draft/        the rejected attempt, when it did not

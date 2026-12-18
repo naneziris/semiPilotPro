@@ -289,3 +289,72 @@ def test_agents_of_a_build_cannot_use_semipilot(sh):
     ("no notes at all", [])])
 def test_the_critics_notes(text, want):
     assert st.Pilot.critic_notes(text) == want
+
+
+# ---------------------------------------------------------------- what the chat shows
+def test_what_to_show_is_written_by_semipilot(sh):
+    a = change("add")
+    q = [{"question": "Whole numbers only?", "default": "yes", "split": False,
+          "options": [{"label": "yes", "why": "simpler"}, {"label": "no", "why": "more work"}]}]
+    sh.agents([scope(a, questions=q)], [draft(a)], ["add"], critic=[CRITIC])
+    out = go(sh, "start", "a calculator")
+    assert "**Question:** Whole numbers only?" in out["show"] and "**yes** (suggested): simpler" in out["show"]
+    assert out["choices"] == ["yes", "no"] and "do not shorten" in out["tell_the_person"]
+    out = go(sh, "answer", "yes")
+    assert "the tests need LOCAL_KEY" in out["show"] and "Second thing." in out["show"]                    # every note
+    assert "**What you need to do now:** nothing" in out["show"] and out["choices"] == ["Build it", "Change something"]
+    out = go(sh, "approve", "Calculator basics")
+    first = out["show"].splitlines()[2]
+    assert first.startswith("All checks pass. It took ") and out["request"] in out["show"]
+    assert out["choices"][0] == "It's merged" and out["replies"]["It's merged"] == "go"
+
+
+def test_after_the_merge_it_goes_back_to_main_not_to_a_side_branch(sh):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    sh.git("checkout", "-q", "-b", "side")
+    out = go(sh, "start", "a calculator")
+    assert out["kind"] == "confirm" and "not `main`" in out["show"]
+    go(sh, "answer", "y")
+    go(sh, "approve", "Calculator basics")
+    # on the forge: the stage into `side`, then `side` into main. Here nothing is pulled yet.
+    for into, what in (("side", "stage/calculator-basics"), ("main", "origin/side")):
+        sh.git("checkout", "-q", into)
+        sh.git("merge", "-q", "--no-ff", "-m", f"merge {what}", what)
+        sh.git("push", "-q", "origin", into)
+        sh.git("reset", "-q", "--hard", "HEAD^1")
+    sh.git("checkout", "-q", "stage/calculator-basics")
+    out = go(sh, "go")
+    assert sh.git("branch", "--show-current").strip() == "main"
+
+
+def test_a_finished_stage_names_its_archived_change_instead_of_copying_it(sh):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    go(sh, "start", "a calculator")
+    go(sh, "approve", "Calculator basics")
+    d, = (sh.repo / "harness-evals").iterdir()
+    from semipilot import evals
+    t = evals.load_yaml(d / "task.yaml")
+    assert not (d / "change").exists() and t["change"].startswith("openspec/changes/archive/")
+    assert (evals.change_dir(d, t) / "proposal.md").exists()
+
+
+# ---------------------------------------------------------------- the spec critic, per risk
+def test_low_risk_specs_are_read_by_the_cheaper_critic(sh):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    sh.cfg["harness"] = "claude"
+    config(sh)
+    go(sh, "start", "a calculator")
+    critic = [c for c in sh.calls() if "Role: Gate 1 critic" in c["prompt"]]
+    assert critic and critic[0]["argv"][critic[0]["argv"].index("--model") + 1] == "sonnet"
+
+
+def test_a_critic_that_is_off_is_named_in_the_proposal(sh):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    config(sh, spec_critic={"low": "off"})
+    out = go(sh, "start", "a calculator")
+    assert not any("Role: Gate 1 critic" in c["prompt"] for c in sh.calls())
+    assert out["kind"] == "approve" and "Not reviewed by a critic" in out["show"]

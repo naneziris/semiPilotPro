@@ -840,10 +840,56 @@ def cmd_hooks(a) -> int:
     return 0
 
 
+def cmd_experiment(a, repo: Path) -> int:
+    """`semipilot eval [experiment]`: what is worth measuring, what it costs, and running one."""
+    from . import evals, experiments
+
+    cfg = load_config(repo)
+    runs = a.runs or experiments.DEFAULT_RUNS
+    if not a.experiment:
+        adv = experiments.advice(repo, cfg, runs)
+        if a.json:
+            from . import chatshow  # noqa: F401 — the chat reads the same lines as a person
+            say(json.dumps({"show": "\n".join(experiments.lines(adv)), **adv}, indent=1))
+        else:
+            for line in experiments.lines(adv):
+                say(line)
+        return 0
+
+    def confirm(text: str) -> bool:
+        say(text)
+        if a.yes:
+            return True
+        if not sys.stdin.isatty():
+            say("Add --yes to start it without a question.")
+            return False
+        return input("[y/N] ").strip().lower() in ("y", "yes")
+
+    try:
+        res = experiments.run(repo, cfg, a.experiment, runs=runs, confirm=confirm, log=say)
+    except evals.EvalError as e:
+        say(f"\nCannot run it: {e}")
+        return 1
+    if res is None:
+        say("Not started.")
+        return 3
+    say()
+    for line in evals.report_lines(res["summary"]):
+        say(line)
+    say()
+    say(res["verdict"])
+    say(f"results: {_rel(Path(res['path']), repo)}")
+    return 0
+
+
 def cmd_eval(a) -> int:
     from . import evals
 
     repo = find_repo(a.repo)
+    plain = not any((a.task, a.variant, a.baseline, a.gate, a.max_drop is not None, a.fail_below is not None, a.label, a.keep,
+                     a.list, a.new, a.from_change, a.all))
+    if plain:
+        return cmd_experiment(a, repo)
     try:
         if getattr(a, "from_change", None):
             r = evals.from_change(repo, load_config(repo), a.from_change, hidden=not a.no_hidden_test,
@@ -1249,6 +1295,11 @@ def main(argv=None) -> int:
                                    "fresh copy with `semipilot run --no-questions`, then the task's acceptance "
                                    "commands. Run it after changing instructions, skills, hooks, roles or models "
                                    "(docs/evals.md). Each trial is a full loop run: it costs what a run costs.")
+    p.add_argument("experiment", nargs="?", help="alone: which parts are worth it, and what you can measure at what cost. "
+                   "With a name (planner-sonnet, no-plan-critics, no-knowledge-layer, implementer-opus): run that experiment")
+    p.add_argument("--yes", action="store_true", help="start the experiment without asking")
+    p.add_argument("--json", action="store_true", help="the overview as JSON (for the chat)")
+    p.add_argument("--all", action="store_true", help="run every task in harness-evals/ (the suite as it is)")
     p.add_argument("--task", action="append", help="only this task (repeatable)")
     p.add_argument("--runs", type=int, help="runs per task (default: evals.yaml `runs`, else 3)")
     p.add_argument("--variant", action="append", help="compare variants: `base` and folders under harness-evals/variants/ (repeatable; the first is the reference)")
@@ -1279,7 +1330,7 @@ def main(argv=None) -> int:
                        description="Every command prints one JSON object. start \"what I want\" | go (continue) | answer \"…\" | "
                                    "approve \"<title>\" (only the person) | wait (until it asks or is done) | look | stop | "
                                    "drop \"<title>\" (only the person) | line (one line for a status line)")
-    p.add_argument("chat_cmd", choices=["start", "go", "answer", "approve", "wait", "look", "stop", "drop", "line", "work"])
+    p.add_argument("chat_cmd", choices=["start", "go", "answer", "approve", "wait", "look", "stop", "drop", "line", "work", "evals"])
     p.add_argument("text", nargs="*")
     p.set_defaults(fn=cmd_chat)
 

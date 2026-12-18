@@ -94,7 +94,7 @@ def test_list_new_and_broken_tasks(hc, capsys):
     assert run("eval", "--list") == 0                                         # the skeleton is complete…
     (d / "task.yaml").write_text("description: x\naccept: []\n")
     assert run("eval", "--list") == 1 and "no `accept` commands" in capsys.readouterr().out
-    assert run("eval") == 1 and "Cannot run the evals: login-redirect" in capsys.readouterr().out
+    assert run("eval", "--all") == 1 and "Cannot run the evals: login-redirect" in capsys.readouterr().out
 
 
 def test_cli_gate_against_a_baseline(hc, monkeypatch, capsys):
@@ -134,3 +134,38 @@ def test_git_source_at_a_commit(hc, tmp_path):
     assert (code / "README.md").read_text() == "v1\n"
     assert (code / "openspec" / "changes" / "calc" / "semipilot" / "approval.json").exists()
     assert subprocess.run(["git", "status", "--porcelain"], cwd=code, capture_output=True, text=True).stdout == ""
+
+
+def test_eval_alone_says_what_is_worth_measuring_and_what_it_costs(tmp_path, capsys):
+    import json as _j, subprocess as _s
+    from semipilot import cli, experiments
+    repo = tmp_path / "r"
+    _s.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    runs = repo / ".semipilot" / "runs" / "x"
+    runs.mkdir(parents=True)
+    (runs / "calls.jsonl").write_text("\n".join(_j.dumps(r) for r in [
+        {"role": "gate-critic", "cost_usd": 1.5}, {"role": "planner", "cost_usd": 0.5}, {"role": "implementer", "cost_usd": 1.0}]))
+    arch = repo / "openspec" / "changes" / "archive"
+    for i, full in enumerate([True, False, False]):
+        sp = arch / f"2026-12-1{i}-feat-{i}" / "semipilot"
+        sp.mkdir(parents=True)
+        name, data = ("implementation-progress.json", {"base_commit": "abc", "budget": {"cost_usd": 6.0}}) if full else \
+                     ("verification.json", {"base_commit": "abc"})
+        (sp / name).write_text(_j.dumps(data))
+    assert cli.main(["--repo", str(repo), "eval"]) == 0
+    out = capsys.readouterr().out
+    assert "| Spec critic | 1 | $1.50 | 50% |" in out
+    assert "`semipilot eval planner-sonnet`" in out and "About $" in out and "no-knowledge-layer*" in out  # no cards here
+    a = experiments.advice(repo, {}, runs=2)
+    e = a["experiments"][0]
+    assert e["builds"] == 12 and e["usd"] == round(2 * 2 * 18.0 + 3 * experiments.HIDDEN_TEST_USD, 2)
+    assert cli.main(["--repo", str(repo), "eval", "planner-sonnet"]) == 3                       # asks first: no terminal, no start
+
+
+def test_the_verdict_says_what_to_do():
+    from semipilot import experiments
+    e = experiments.EXPERIMENTS[1]
+    worse = {"base": {"pass_rate": 1.0, "trials": 20, "cost_usd_per_trial": 5.0}, e["id"]: {"pass_rate": 0.4, "trials": 20, "cost_usd_per_trial": 4.0}}
+    assert experiments.verdict(e, worse).startswith("Don't make this change: 60 points fewer")
+    same = {"base": {"pass_rate": 0.8, "trials": 6, "cost_usd_per_trial": 5.0}, e["id"]: {"pass_rate": 0.8, "trials": 6, "cost_usd_per_trial": 4.0}}
+    assert "it is cheaper" in experiments.verdict(e, same)
