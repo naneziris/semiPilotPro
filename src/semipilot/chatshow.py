@@ -95,6 +95,8 @@ def review(o: dict) -> tuple[list[str], list[str]]:
     elif o.get("branch"):
         L += ["", f"**Branch to review and merge:** `{o['branch']}` into `{o.get('base')}`"]
     L += ["", "Something wrong? Say what to change: it is added to the same request. Merged? Say so."]
+    if o.get("later"):
+        L += [f"After this, {len(o['later'])} more on the list: say \"show the list\" to see them."]
     return L, ["It's merged", "Change something"]
 
 
@@ -105,7 +107,8 @@ SIMPLE = {
                         ["Go on from there", "Plan it again", "Change something"]),
     "checks": lambda o: (["**Your own checks fail before anything was built:**", "```", *(o.get("output") or []), "```"],
                          ["Fix that first", "Build anyway"]),
-    "next": lambda o: (["**What could come next:**"] + _bullets(list(o.get("left") or []) + [x["title"] if isinstance(x, dict) else x for x in o.get("later") or []])
+    "next": lambda o: (["**What this request left for later:**"] + _bullets(list(o.get("left") or []) + [x["title"] if isinstance(x, dict) else x for x in o.get("later") or []])
+                       + ([f"And {o['more']} more from earlier requests (\"show the list\")."] if o.get("more") else [])
                        + ["Starting it reads the project and costs usage."], ["Start that", "Not now"]),
     "keep": lambda o: (["**The edit is done:**", "```diff", *(o.get("diff") or []), "```"], ["Keep it", "Undo it"]),
     "confirm": lambda o: ([str(o.get("prompt") or "").replace("[Y/n]", "").replace("[y/N]", "").strip()], ["Yes", "No"]),
@@ -137,8 +140,19 @@ def add(o: dict) -> dict:
     elif st == "working":
         done = [t for c in o.get("changes") or [] for t in c.get("tasks") or []]
         L = [f"Working: {o.get('doing') or 'thinking'}" + (f", {sum(t['status'] == 'done' for t in done)} of {len(done)} tasks done" if done else "") + "."]
+    elif st == "later":
+        items = o.get("items") or []
+        if not items:
+            L = ["Nothing is on the list. Say what you want next."]
+        else:
+            L = [f"**On the list: {len(items)}**, newest request first. semiPilot offers them after a merge; nothing starts by itself.", ""]
+            L += [f"{i}. **{x['title']}**" + (f": {x['summary']}" if x.get("summary") else "")
+                  + (f" *(left over: {x['left_over']})*" if x.get("left_over") else "") + f" — from \"{x['from']}\""
+                  for i, x in enumerate(items, 1)]
+            L += ["", "To build one: say it. To take one off: \"drop <title>\"."]
+        choices = []
     elif st == "idle":
-        L = ["Nothing is open."] + (["Could come next:"] + _bullets(o["next"]) if o.get("next") else [])
+        L = ["Nothing is open."] + ([f"On the list ({len(o['next'])}):"] + _bullets(o["next"]) if o.get("next") else [])
     if not L:
         return o
     out = {"tell_the_person": ("Show `show` to the person now, as it is: do not shorten or summarise it. You may add your own "

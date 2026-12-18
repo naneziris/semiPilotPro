@@ -221,6 +221,44 @@ def unfinished(repo: Path, ref: str) -> Optional[Stage]:
     return max(rest, key=lambda s: s.data.get("created", "")) if rest else None
 
 
+def _dismissed_file(repo: Path) -> Path:
+    return Layout(repo).runs / "dismissed.json"
+
+
+def dismissed(repo: Path) -> set[str]:
+    try:
+        return {str(t).lower() for t in json.loads(_dismissed_file(repo).read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        return set()
+
+
+def dismiss(repo: Path, title: str) -> bool:
+    """Take something off the list (on this computer). False when it is not on it."""
+    hit = next((i for i in backlog(repo) if i["title"].lower() == title.strip().lower()), None)
+    if not hit:
+        return False
+    f = _dismissed_file(repo)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(sorted(dismissed(repo) | {hit["title"].lower()}), indent=1), encoding="utf-8")
+    return True
+
+
+def backlog(repo: Path, ref: str = "HEAD") -> list[dict]:
+    """Everything merged stages left for later and nobody took up yet, newest first: [{"title", "summary", "from", "left_over"}].
+    The newest stage's items come first, because that is what `semipilot` offers after a merge."""
+    done = [s for s in (load(repo, i, ref=ref) for i in stage_ids(repo, ref)) if s]
+    followed, gone, seen, out = {s.data.get("follows") for s in done}, dismissed(repo), set(), []
+    for s in sorted((s for s in done if s.id not in followed), key=lambda s: s.data.get("created", ""), reverse=True):
+        items = [{"title": c["title"], "summary": c.get("summary", ""), "left_over": c.get("reason") or "not built"} for c in s.left()]
+        items += [{"title": l["title"], "summary": l.get("summary", ""), "left_over": ""} for l in s.later]
+        for i in items:
+            k = i["title"].lower()
+            if k not in gone and k not in seen:
+                seen.add(k)
+                out.append({**i, "from": s.title})
+    return out
+
+
 def _alive(pid: str) -> bool:
     try:
         os.kill(int(pid), 0)
@@ -540,16 +578,24 @@ class Pilot:
     def next_stage(self) -> int:
         """After a merge: what the last stage left for later, or nothing."""
         s = unfinished(self.repo, "HEAD")
+        gone = dismissed(self.repo)
+        if s:
+            s.data["later"] = [l for l in s.later if l["title"].lower() not in gone]
+            if not (s.later or s.left()):
+                s = None
         if not s:
             self.say('Nothing to continue. Say what you want:  semipilot "…"')
             return 0
+        rest = len(backlog(self.repo)) - len(s.later) - len(s.left())
         self.say("Next:")
         for c in s.left():
             self.say(f"  • {c['title']} (left over: {c.get('reason') or 'not built'})")
         for l in s.later:
             self.say(f"  • {l['title']}")
+        if rest > 0:
+            self.say(f"  (and {rest} more from earlier requests: `semipilot later` shows them all)")
         a = self.ask("\nStart that now?  y, or type what you want instead:  ", "next",
-                     left=[c["title"] for c in s.left()], later=s.later)
+                     left=[c["title"] for c in s.left()], later=s.later, more=max(rest, 0))
         low = a.lower().rstrip(".!")
         if low in ("", "n", "no", "later", "q", "quit", "exit"):
             self.say("Nothing started. `semipilot` shows it again.")
@@ -1288,7 +1334,9 @@ class Pilot:
         text = self.sections() / "mr-description.md"
         return {"title": s.title, "request": s.url, "branch": s.branch, "base": s.base, "built": built,
                 "not_built": [{"title": c["title"], "why": c.get("reason")} for c in s.left()], "packages": s.installed,
-                "later": [l["title"] for l in s.later], "minutes": s.minutes, "cost_usd_list_price": s.data.get("cost") or 0,
+                "later": [l["title"] for l in s.later] + [x["title"] for x in backlog(self.repo)
+                                                          if x["title"].lower() not in {l["title"].lower() for l in s.later}],
+                "minutes": s.minutes, "cost_usd_list_price": s.data.get("cost") or 0,
                 "details": str(text.relative_to(self.repo)) if text.exists() else ""}
 
     def undo(self, c: dict, problem: str) -> None:
