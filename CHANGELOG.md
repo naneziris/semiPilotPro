@@ -38,6 +38,18 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 - A plan whose tasks carry a `category` (the kind of work, which the planner has been asked for since 0.8.5) was refused by
   semiPilot's own plan format check, so risky changes could not be planned at all. The format now allows it.
 
+## [0.9.3] — 2026-12-21
+
+### Added
+- **The FDE kit lives here now** (`fde-kit/`): `AGENTS.md`, the discovery-interview and problem-statement skills, and the
+  quickstart, updated for the OpenSpec-first flow (`/opsx:explore`, `/opsx:propose`, `/semipilot <change>`). No third-party
+  skills are included.
+- **An offline package with every release.** A `v*` tag builds `fde-offline-<version>.zip` (GitHub Actions,
+  `.github/workflows/offline-release.yml`) and attaches it to the release: semiPilot with the Python packages it needs for
+  macOS, Windows and Linux (Python 3.10-3.13), OpenSpec with its packages and an `openspec` command, the FDE kit, and
+  `INSTALL-OFFLINE.md`. For computers that cannot reach GitHub, PyPI or npm. `scripts/build-offline.sh` builds the same zip
+  locally. Nothing of it is committed: the repository holds no third-party code.
+
 ## [0.9.2] — 2026-12-21
 
 ### Changed
