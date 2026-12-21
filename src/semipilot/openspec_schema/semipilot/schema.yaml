@@ -319,10 +319,10 @@ apply:
   instruction: |
     This change uses the semiPilot schema. First read the `Delivery:` line in proposal.md (absent = `loop`).
 
-    Delivery: loop — the change is built by `semipilot go <change-id>` in a plain terminal (not in this chat),
-    which plans, locks tests before code, runs the checks after every task and ticks tasks.md as each task is
-    verified. Do not implement the tasks here. Tell the user to run `semipilot go <change-id>` in a terminal tab of
-    their own, and stop. Only if the user explicitly insists on building it here: say that the record will show it
+    Delivery: loop — the change is built by semiPilot, which has a fresh critic read it, takes the person's
+    approval, plans, locks tests before code, runs the checks after every task and ticks tasks.md as each task is
+    verified. Do not implement the tasks here. Tell the user to type `/semipilot <change-id>` in Claude Code (or run
+    `semipilot <change-id>` in a terminal), and stop. Only if the user explicitly insists on building it here: say that the record will show it
     was declared interactive after the build, that it can be accepted only if the risk tier allows it (never for
     high risk), and build it as below.
 

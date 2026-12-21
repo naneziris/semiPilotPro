@@ -207,3 +207,28 @@ def test_the_first_commit_after_init_passes_the_commit_hook(tmp_path):
     git("add", "-A")
     r = git("commit", "-m", "setup")
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_openspec_is_pointed_at_the_problem_statement_once(tmp_path):
+    from semipilot.initcmd import set_product_context
+    cfg = tmp_path / "openspec" / "config.yaml"
+    cfg.parent.mkdir()
+    cfg.write_text("schema: semipilot\n")
+    assert set_product_context(tmp_path, "docs/problem-statement.md", "docs/product/journey.md")
+    text = cfg.read_text()
+    assert text.startswith("schema: semipilot\n") and "context: |" in text and "docs/product/journey.md" in text
+    assert not set_product_context(tmp_path, "a", "b") and cfg.read_text() == text          # a context of their own stays
+    import yaml
+    assert "What Changes" in yaml.safe_load(text)["context"]
+
+
+def test_one_word_that_names_an_openspec_change_is_a_request(tmp_path, monkeypatch):
+    from semipilot import cli
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "openspec/changes/add-export").mkdir(parents=True)
+    (tmp_path / "openspec/changes/add-export/proposal.md").write_text("# Proposal: Export\n")
+    monkeypatch.chdir(tmp_path)
+    assert cli.request_text(["add-export"], {"init"}) == "add-export"
+    import pytest
+    with pytest.raises(SystemExit):
+        cli.request_text(["add-exprot"], {"init"})

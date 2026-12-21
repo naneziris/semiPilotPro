@@ -820,26 +820,18 @@ def test_a_stuck_build_can_be_planned_again_or_changed(sh):
 
 
 # ---------------------------------------------------------------- 0.9: explore first, OpenSpec's propose, tasks.md is the plan
-def test_an_exploration_is_taken_along_and_kept_with_the_stage(sh):
+def test_the_problem_statement_and_journey_are_read(sh):
     (sh.repo / "docs/product").mkdir(parents=True)
     (sh.repo / "docs/problem-statement.md").write_text("# Problem\nI skip sessions I don't want.\n")
     (sh.repo / "docs/product/journey.md").write_text("# Journey\nToday → log → done.\n")
     sh.commit("product docs")
-    explored = sh.repo / ".semipilot/runs/chat/explored.md"
-    explored.parent.mkdir(parents=True, exist_ok=True)
-    explored.write_text("Story: I add two numbers.\nOut of scope: division.\n")
     a = change("add")
     sh.agents([scope(a)], [draft(a)], ["add"])
     code_, out = sh.say("a calculator", "y")
     assert code_ == 0, out
     for role in ("SEMIPILOT SCOPE", "SEMIPILOT DRAFT"):
         prompt = next(c["prompt"] for c in sh.calls() if role in c["prompt"])
-        assert "<exploration>" in prompt and "Out of scope: division." in prompt
         assert "`docs/problem-statement.md`" in prompt and "`docs/product/journey.md`" in prompt
-    assert not explored.exists()                                                                 # taken by this stage
-    kept = sh.repo / ".semipilot/stages/calculator-basics/explore.md"
-    assert kept.exists() and "Story: I add two numbers." in kept.read_text()
-    assert ".semipilot/stages/calculator-basics/explore.md" in sh.files()                        # committed with the stage
 
 
 def test_without_product_docs_or_exploration_nothing_is_added(sh):
@@ -847,7 +839,7 @@ def test_without_product_docs_or_exploration_nothing_is_added(sh):
     sh.agents([scope(a)], [draft(a)], ["add"])
     assert sh.say("a calculator", "y")[0] == 0
     prompt = next(c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"])
-    assert "<exploration>" not in prompt and "problem statement" not in prompt
+    assert "problem statement" not in prompt
 
 
 def test_the_drafter_writes_the_way_openspec_proposes(sh):
@@ -878,3 +870,36 @@ def test_the_risky_plan_follows_tasks_md(sh):
     assert "one task per open item, in the order of `tasks.md`" in planner
     plan_md = next(sh.repo.glob("openspec/changes/archive/*-add-add/semipilot/implementation-plan.md")).read_text()
     assert "The plan to read is" in plan_md and "> tasks.md 1.1 Add add; verify test_add passes" in plan_md
+
+
+def test_a_change_written_with_openspec_is_checked_approved_and_built(sh):
+    import subprocess as sp
+    sp.run(["git", "config", "user.email", "t@t"], cwd=sh.repo)
+    a = change("add", risk="medium")
+    d = sh.repo / "openspec/changes/add-add"                                                      # what /opsx:propose leaves: uncommitted
+    (d / "specs/add").mkdir(parents=True)
+    (d / ".openspec.yaml").write_text("schema: semipilot\ncreated: 2026-12-21\n")
+    kw = {"title": a["title"], "area": "add", "fn": "add", "risk": "medium", "extra": ""}
+    (d / "proposal.md").write_text(PROPOSAL.format(**kw))
+    (d / "specs/add/spec.md").write_text(SPEC.format(**kw))
+    (d / "tasks.md").write_text("# Tasks\n\n- [ ] 1.1 Add add; verify test_add passes\n")
+    sh.agents([], [], ["add"])
+    code_, out = sh.say("build add-add", "y")
+    assert code_ == 0, out
+    assert "Taking over the OpenSpec change add-add" in out and "The plan for the risky part" in out
+    roles = [c["prompt"] for c in sh.calls()]
+    assert not any("SEMIPILOT SCOPE" in p or "SEMIPILOT DRAFT" in p for p in roles)            # nothing re-scoped or re-written
+    assert any("Review the OpenSpec change" in p for p in roles)                                  # the critic still reads it
+    assert "calc/add.py" in sh.files() and sh.git("rev-parse", "--abbrev-ref", "HEAD").strip() == "stage/add-two-numbers"
+    assert "openspec/specs/add/spec.md" in sh.files()
+
+
+def test_a_change_with_other_uncommitted_files_is_not_taken(sh):
+    d = sh.repo / "openspec/changes/add-add"
+    d.mkdir(parents=True)
+    (d / ".openspec.yaml").write_text("schema: semipilot\n")
+    (d / "tasks.md").write_text("# Tasks\n\n- [ ] 1.1 Add add\n")
+    (sh.repo / "notes.txt").write_text("mine")
+    sh.agents([], [])
+    with pytest.raises(st.StageError, match=r"outside the change \(notes.txt\)"):
+        sh.say("add-add")

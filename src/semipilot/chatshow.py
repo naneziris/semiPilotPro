@@ -65,8 +65,8 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
     if o.get("later"):
         L.append("**Left for later:** " + ", ".join(o["later"]))
     L.append("**To read it in full:** " + ", ".join(f"`{c['folder']}`" for c in ch) + " (proposal.md, specs, design.md, tasks.md)")
-    if o.get("explored"):
-        L.append(f"**Built on what you explored:** `{o['explored']}`")
+    if o.get("openspec"):
+        L.append("**Written with OpenSpec** (`/opsx:propose`); semiPilot checked it and builds it.")
     blocked = any(c.get("objection") for c in ch)
     return L, ([] if blocked else ["Build it"]) + ["Change something"]
 

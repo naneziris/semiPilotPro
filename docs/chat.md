@@ -25,41 +25,35 @@ AI:  Sign-in is built, and all checks pass. Look at these first: …
 
 You can ask anything meanwhile, also "how is it going?". `/semipilot` alone says where things stand, after a restart too.
 
-## Explore first
-
-For a new feature, a new screen or anything vague, `/semipilot` first asks: **Explore it first** or **Straight to a proposal**.
-Exploring is a conversation with Claude, before semiPilot runs, and it builds nothing:
+## A new feature: OpenSpec first
 
 ```
-You: /semipilot the user should be able to build their own workout plan
-AI:  Explore it first (suggested), or straight to a proposal?
-You: Explore it first
+You: /opsx:explore the user should be able to build their own workout plan
 AI:  Your problem statement says the misses come from a session you don't want that day. Is your own plan about
-     that, or about something else? …   (one question at a time; it reads the code to ground the talk)
-     …
-AI:  What we agreed:
-       Story: I build and save my own plan, and pick it as the one I follow …
-       Where it fits: from the menu (My plans); after saving, back to Today with the new plan
-       Decisions: suggested plans stay hidden behind "browse suggestions" (you: they clutter the page) …
-       Out of scope: sharing plans
-     Right? Then I hand it to semiPilot.
-You: Yes
-AI:  I'm reading the project. …          (semiPilot's proposal builds on this and asks nothing it settles)
+     that? …   (OpenSpec's explore: one question at a time, it reads the code, writes nothing)
+You: /opsx:propose add-own-plans
+AI:  Created proposal, specs, design and tasks in openspec/changes/add-own-plans/.   (you read and correct them)
+You: /semipilot add-own-plans
+AI:  Taking over the OpenSpec change add-own-plans… Checking it…
+     You'll get: … The plan (tasks.md): 1.1 … 1.2 …
+       ▸ Build it      Change something
 ```
 
-- It follows OpenSpec's own explore skill (`openspec-explore`) when the project has it, else the same rules.
-  `openspec init --tools claude,github-copilot --scope project` installs it and gives colleagues `/opsx:explore` and
-  `/opsx:propose` too; it keeps your `openspec/` folder and `schema: semipilot`.
-- It starts from `docs/problem-statement.md` and `docs/product/journey.md` when they exist (`stage.problem_statement` and
-  `stage.journey`). The scoper and the drafter read them too: every change names the need it serves and where the user comes
-  from and goes next.
-- What you agreed is saved to `.semipilot/runs/chat/explored.md`, taken by the next `start`, and kept with the stage as
-  `.semipilot/stages/<id>/explore.md`, for whoever reviews it.
-- A small fix, a typo or continuing a stage skips it. You can always say "explore" or "skip".
+- `/opsx:explore` and `/opsx:propose` are OpenSpec's own commands (`openspec init --tools claude,github-copilot --scope project`
+  installs them; it keeps your `openspec/` folder and `schema: semipilot`). With that schema the change already has what
+  semiPilot needs: a risk, and a test named for every scenario.
+- `semipilot init` adds a `context:` to `openspec/config.yaml` that sends them to `docs/problem-statement.md` and
+  `docs/product/journey.md`: every proposal names the need it serves and where the user comes from and goes next.
+- `/semipilot <change>` takes the change over as a stage of one change: a fresh critic reads it (what it rejects, you or
+  semiPilot fix), the plan of a risky change, your approval, the build, the review and the request. The change may still be
+  uncommitted; nothing else may be.
+- Do not build it with `/opsx:apply`: that skips the critic, your approval and the tests that must fail first.
+- `/semipilot` asked for a new feature in words suggests these steps first. For small, clear things it can scope and write the
+  change itself.
 
 ## What you approve, and what colleagues review
 
-semiPilot writes every change the way OpenSpec's `/opsx:propose` does: `proposal.md`, `specs/<capability>/spec.md`,
+Whether OpenSpec's `/opsx:propose` wrote the change or semiPilot did (its drafter follows the same workflow), it has `proposal.md`, `specs/<capability>/spec.md`,
 `design.md` when it earns its place, and `tasks.md`, each from `openspec instructions <artifact>`. **`tasks.md` is the plan**:
 the proposal in the chat lists its items, a risky change's plan follows it item by item, and the build ticks each item when
 its checks pass. Someone who uses OpenSpec without semiPilot reviews the change folder like any other. semiPilot's own files

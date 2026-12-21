@@ -5,8 +5,9 @@ and that you review as one draft request. `semipilot "…"` proposes one, `y` bu
 shows the conversation; this page says what happens behind it.
 
 ```
- explore           in the chat, with you: the story, where it fits, decisions (new features; skip for small fixes)
+ /opsx:explore, /opsx:propose <name>      OpenSpec, with you: the change, written and read by you
    │
+ /semipilot <name>     takes that change over (critic, risky plan, approval, build) — or, for small clear things:
  semipilot "what I want"
    │  scope        one agent reads the project: an edit, or 1–4 changes (the rest is "later")
    │  questions    at most three, each with a suggestion; usually none after exploring

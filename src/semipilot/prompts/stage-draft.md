@@ -40,7 +40,7 @@ The change folders exist already ({ids}), with the schema `semipilot`. For each 
 3. `openspec status --change "<id>" --json` again, until proposal, specs, design (or deliberately skipped) and tasks are done.
 
 Nobody answers questions here. A minor detail: decide, and write the assumption into the proposal or design. Something
-that would change what gets built and that neither the request, the exploration, the answers nor the repository settles:
+that would change what gets built and that neither the request, the answers nor the repository settles:
 answer only `BLOCKED: <the question, in plain words>` and write nothing else.
 
 ## Beyond OpenSpec's instructions (semiPilot)
