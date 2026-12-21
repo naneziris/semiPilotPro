@@ -31,6 +31,11 @@
             "type": "array",
             "items": { "type": "string" }
           },
+          "category": {
+            "description": "The kind of work the task mostly is (task_categories: ui, data, api, logic, setup, or the project's own). Used to measure which kinds of work cheaper models do reliably.",
+            "type": "string",
+            "minLength": 1
+          },
           "interfaces": {
             "description": "Public names/signatures this task creates or relies on. Written by the planner so the test-writer and dependent tasks share a contract.",
             "type": "array",
