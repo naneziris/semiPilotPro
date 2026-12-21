@@ -289,6 +289,10 @@ def test_plan_validation_rules(h):
     cyc["tasks"][0]["depends_on"] = ["T2"]
     assert any("cycle" in e for e in orch.validate_plan(cyc, h.cfg, crit))
     assert orch.validate_plan(PLAN, h.cfg, crit) == []
+    labelled = json.loads(json.dumps(PLAN))                     # the planner labels every task with its kind of work
+    for t in labelled["tasks"]:
+        t["category"] = "logic"
+    assert orch.validate_plan(labelled, h.cfg, crit) == []
 
 
 def test_critic_rejection_replans_then_halts(h):
