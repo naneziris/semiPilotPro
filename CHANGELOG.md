@@ -4,6 +4,18 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.9.3] — 2026-12-21
+
+### Added
+- **The FDE kit lives here now** (`fde-kit/`): `AGENTS.md`, the discovery-interview and problem-statement skills, and the
+  quickstart, updated for the OpenSpec-first flow (`/opsx:explore`, `/opsx:propose`, `/semipilot <change>`). No third-party
+  skills are included.
+- **An offline package with every release.** A `v*` tag builds `fde-offline-<version>.zip` (GitHub Actions,
+  `.github/workflows/offline-release.yml`) and attaches it to the release: semiPilot with the Python packages it needs for
+  macOS, Windows and Linux (Python 3.10-3.13), OpenSpec with its packages and an `openspec` command, the FDE kit, and
+  `INSTALL-OFFLINE.md`. For computers that cannot reach GitHub, PyPI or npm. `scripts/build-offline.sh` builds the same zip
+  locally. Nothing of it is committed: the repository holds no third-party code.
+
 ## [0.9.2] — 2026-12-21
 
 ### Changed
