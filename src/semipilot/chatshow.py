@@ -46,6 +46,8 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
             L += [f"**The reviewer still objects:** {c['objection']}", ""]
         if c.get("true_when_done"):
             L += ["**When it is done:**"] + _bullets(c["true_when_done"]) + [""]
+        if c.get("tasks"):
+            L += ["**The plan (tasks.md):**"] + _bullets(c["tasks"]) + [""]
     notes = [n for c in ch for n in c.get("reviewer_notes") or []]
     if notes:
         L += ["**The reviewer wants you to know:**"] + _bullets(notes) + [""]
@@ -62,7 +64,9 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
         L.append("**New packages:** " + ", ".join(str(p.get("name", p)) if isinstance(p, dict) else str(p) for p in o["packages"]))
     if o.get("later"):
         L.append("**Left for later:** " + ", ".join(o["later"]))
-    L.append("**To read it in full:** " + ", ".join(f"`{c['folder']}proposal.md`" for c in ch))
+    L.append("**To read it in full:** " + ", ".join(f"`{c['folder']}`" for c in ch) + " (proposal.md, specs, design.md, tasks.md)")
+    if o.get("explored"):
+        L.append(f"**Built on what you explored:** `{o['explored']}`")
     blocked = any(c.get("objection") for c in ch)
     return L, ([] if blocked else ["Build it"]) + ["Change something"]
 

@@ -5,10 +5,12 @@ and that you review as one draft request. `semipilot "…"` proposes one, `y` bu
 shows the conversation; this page says what happens behind it.
 
 ```
+ explore           in the chat, with you: the story, where it fits, decisions (new features; skip for small fixes)
+   │
  semipilot "what I want"
    │  scope        one agent reads the project: an edit, or 1–4 changes (the rest is "later")
-   │  questions    at most three, each with a suggestion
-   │  drafts       one agent writes the OpenSpec changes; scripts check them
+   │  questions    at most three, each with a suggestion; usually none after exploring
+   │  drafts       one agent writes the OpenSpec changes the way /opsx:propose does; scripts check them
    │  critic       a fresh, read-only agent grades every change; what it rejects is fixed or shown to you
    │  risky plan   the one risky change is planned and its plan reviewed
    ▼

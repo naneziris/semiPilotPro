@@ -57,11 +57,12 @@ branches and commits belong to the whole repository.
 
 ```
 openspec/changes/<id>/
-    proposal.md, specs/, design.md, tasks.md      OpenSpec's; the boxes in tasks.md are ticked as tasks are proven
+    proposal.md, specs/, design.md, tasks.md      OpenSpec's, written the way /opsx:propose writes them. tasks.md is the plan
+                                                  you read; its boxes are ticked as tasks are proven
     semipilot/
         approval.json              your approval, with a hash of every file above
         critique.md                what the critic said
-        implementation-plan.md     the plan: tasks, files, interfaces
+        implementation-plan.md     per item of tasks.md: the files, interfaces and checks the agents use
         decisions.md               every assumption that was made. Read it first
         report.md                  what was built, with the evidence
         verification.json          the proof of a light build

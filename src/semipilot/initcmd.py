@@ -278,6 +278,11 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
             v = osm.version(ocfg, repo)
             if v and not osm.tested(v):
                 notes.append(f"OpenSpec {v} is outside the range this semipilot was tested with ({osm.tested_range()})")
+        if not any((d / "openspec-explore" / "SKILL.md").is_file()
+                   for d in (repo / ".claude" / "skills", Path.home() / ".claude" / "skills")):
+            notes.append("OpenSpec's explore skill is not installed: the chat explores a request without it. To use OpenSpec's "
+                         "own (and give colleagues /opsx:explore and /opsx:propose), run `openspec init --tools "
+                         "claude,github-copilot --scope project`; it keeps openspec/ and `schema: semipilot`")
     else:
         notes.append("OpenSpec is not set up in this project, and semipilot needs it: `npm i -g @fission-ai/openspec`, "
                      "`openspec init --tools none`, then `semipilot init` again")

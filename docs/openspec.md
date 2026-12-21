@@ -82,6 +82,13 @@ simply the domains it touches.
 Keep everything. `semipilot init --per-change` installs the schema but leaves your default alone; what `semipilot "…"` writes uses
 the `semipilot` schema anyway. Changes your team has in progress stay plain OpenSpec, and `semipilot status` lists them as that.
 
+Colleagues who use OpenSpec without semiPilot review semiPilot's changes like their own: the same files with the same names
+(`proposal.md`, `specs/<capability>/spec.md`, `design.md`, `tasks.md`), written by following OpenSpec's propose workflow
+(`openspec status` and `openspec instructions <artifact>` for each file). The `semipilot` schema adds to them only what it
+checks mechanically: a `## Risk` section, a `[check: <test>]` tag on every scenario, and the approval. `tasks.md` is the plan
+for everyone; semiPilot's extras live in the change's `semipilot/` folder. With `openspec init --tools claude,github-copilot
+--scope project` the team also has `/opsx:explore` and `/opsx:propose`, and `/semipilot` explores with OpenSpec's own skill.
+
 ## A change you wrote yourself
 
 With OpenSpec's chat commands or by hand, using the `semipilot` schema:

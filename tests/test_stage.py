@@ -319,7 +319,7 @@ def test_the_risky_change_goes_first_and_its_plan_is_approved_with_the_stage(sh)
     code_, out = sh.say("a calculator", "y")
     assert code_ == 0, out
     assert out.index("mul two numbers") < out.index("add two numbers") and "risky: new table" in out
-    assert "The plan for the risky part" in out and "1. mul function" in out
+    assert "The plan for the risky part" in out and "1.1 Add mul; verify test_mul passes" in out
     assert len(sh.asked) == 1 and "2 of 2" in out
     plans = [c for c in sh.calls() if "Output **only** a JSON object matching" in c["prompt"] and "add-mul" in c["prompt"]]
     assert len(plans) == 1                                                                       # the approved plan is the one built
@@ -817,3 +817,64 @@ def test_a_stuck_build_can_be_planned_again_or_changed(sh):
     code_, out = sh.say(None, "new", "y")
     assert code_ == 0 and "1 of 1 change built" in out, out
     assert asked(sh, "You are the test-writer") == 2
+
+
+# ---------------------------------------------------------------- 0.9: explore first, OpenSpec's propose, tasks.md is the plan
+def test_an_exploration_is_taken_along_and_kept_with_the_stage(sh):
+    (sh.repo / "docs/product").mkdir(parents=True)
+    (sh.repo / "docs/problem-statement.md").write_text("# Problem\nI skip sessions I don't want.\n")
+    (sh.repo / "docs/product/journey.md").write_text("# Journey\nToday → log → done.\n")
+    sh.commit("product docs")
+    explored = sh.repo / ".semipilot/runs/chat/explored.md"
+    explored.parent.mkdir(parents=True, exist_ok=True)
+    explored.write_text("Story: I add two numbers.\nOut of scope: division.\n")
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0, out
+    for role in ("SEMIPILOT SCOPE", "SEMIPILOT DRAFT"):
+        prompt = next(c["prompt"] for c in sh.calls() if role in c["prompt"])
+        assert "<exploration>" in prompt and "Out of scope: division." in prompt
+        assert "`docs/problem-statement.md`" in prompt and "`docs/product/journey.md`" in prompt
+    assert not explored.exists()                                                                 # taken by this stage
+    kept = sh.repo / ".semipilot/stages/calculator-basics/explore.md"
+    assert kept.exists() and "Story: I add two numbers." in kept.read_text()
+    assert ".semipilot/stages/calculator-basics/explore.md" in sh.files()                        # committed with the stage
+
+
+def test_without_product_docs_or_exploration_nothing_is_added(sh):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    assert sh.say("a calculator", "y")[0] == 0
+    prompt = next(c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"])
+    assert "<exploration>" not in prompt and "problem statement" not in prompt
+
+
+def test_the_drafter_writes_the_way_openspec_proposes(sh):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    assert sh.say("a calculator", "y")[0] == 0
+    prompt = next(c["prompt"] for c in sh.calls() if "SEMIPILOT DRAFT" in c["prompt"])
+    assert 'openspec status --change "<id>" --json' in prompt and "openspec instructions <artifact-id>" in prompt
+    assert "`add-add`" in prompt and "never `approval`" in prompt
+
+
+def test_a_question_of_the_drafter_is_asked_and_the_draft_made_again(sh):
+    a = change("add")
+    sh.agents([scope(a)], [step(stdout="BLOCKED: should 2 + 3 round?"), draft(a)], ["add"])
+    code_, out = sh.say("a calculator", "no rounding", "y")
+    assert code_ == 0, out
+    assert any("should 2 + 3 round?" in q for q in sh.asked)
+    drafts = [c["prompt"] for c in sh.calls() if "SEMIPILOT DRAFT" in c["prompt"]]
+    assert len(drafts) == 2 and "should 2 + 3 round? -> no rounding" in drafts[1]
+
+
+def test_the_risky_plan_follows_tasks_md(sh):
+    a = change("add", risk="medium")
+    sh.agents([scope(a)], [draft(a)], ["add"])
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0, out
+    planner = next(c["prompt"] for c in sh.calls() if "Output **only** a JSON object matching" in c["prompt"])
+    assert "one task per open item, in the order of `tasks.md`" in planner
+    plan_md = next(sh.repo.glob("openspec/changes/archive/*-add-add/semipilot/implementation-plan.md")).read_text()
+    assert "The plan to read is" in plan_md and "> tasks.md 1.1 Add add; verify test_add passes" in plan_md

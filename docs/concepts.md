@@ -24,12 +24,13 @@ the specs once they are. Everything it adds is checked mechanically ([openspec.m
 
 | Step | Who | Output |
 |---|---|---|
-| 1. Say it | **you**: `semipilot "…"` | |
+| 0. Explore | **you** and Claude, in the chat (OpenSpec's explore) | the story, where it fits, decisions, out of scope: `explored.md`, kept as the stage's `explore.md` |
+| 1. Say it | **you**: `/semipilot …` or `semipilot "…"` | |
 | 2. Scope | scoper | an edit, or a stage of 1–4 changes, the risky one first, the rest for later |
-| 3. Questions | scoper, then **you** | at most three, each with a suggestion |
-| 4. Write it down | drafter | the OpenSpec changes: proposal with `## Risk`, spec deltas whose every scenario is tagged `[check: <test>]`, tasks |
+| 3. Questions | scoper, then **you** | at most three, each with a suggestion; usually none after exploring |
+| 4. Write it down | drafter, following OpenSpec's propose workflow (`openspec status` / `openspec instructions` per artifact) | the OpenSpec changes: proposal with `## Risk`, spec deltas whose every scenario is tagged `[check: <test>]`, design, tasks |
 | 5. Critique | gate critic, a fresh process | APPROVED, or what has to change |
-| 6. Plan the risky one | planner, two critics | the plan you will approve |
+| 6. Plan the risky one | planner, critics | files, interfaces and checks for each item of `tasks.md`, which stays the plan you read |
 | 7. Approve | **you**: `y` | one approval per change, pinned to a hash of its files |
 | 8. Build, full | planner → critics → test-writer → implementer per task → reviewer | one commit per task, a report |
 | 8. Build, light | builder, then `verify` | one commit, a proof |

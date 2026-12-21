@@ -2,7 +2,30 @@
 
 All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
-[docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+[docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.9.0] — 2026-12-21
+
+### Added
+- **Explore first.** In the chat, a new feature or anything vague starts with a choice: explore it with Claude first, or go
+  straight to a proposal. Exploring follows OpenSpec's own explore skill when the project has it (`openspec init --tools
+  claude,github-copilot --scope project`), starts from the problem statement and the user journey, asks one question at a
+  time, and ends by saving what was agreed (the story, where it fits, decisions, out of scope, open questions). The next
+  request takes it along: the scoper asks nothing it settles, the drafter builds on it, and it is kept with the stage as
+  `explore.md`.
+- **What the product is for.** `stage.problem_statement` (default `docs/problem-statement.md`) and `stage.journey` (default
+  `docs/product/journey.md`). When they exist, the scoper and the drafter read them, and every proposal names the need it
+  serves and where the user reaches it from and goes next.
+- The drafter can ask one question instead of guessing when something would change what gets built (chat: asked; at most two
+  per stage).
+
+### Changed
+- **The drafter follows OpenSpec's propose workflow**: `openspec status` for the order, `openspec instructions <artifact>`
+  for each file's template and rules, and a look at the code before it writes, as `/opsx:propose` does. The files keep
+  OpenSpec's names, so colleagues who use OpenSpec without semiPilot review them like any other change.
+- **`tasks.md` is the plan.** The proposal in the chat lists its items. A risky change's plan follows it one item per task, in
+  its order, and plans no work it does not have; `implementation-plan.md` now only adds the files, interfaces and checks per
+  item. Before, the planner made a second plan of its own next to `tasks.md`.
 
 ## [0.8.6] — 2026-12-18
 

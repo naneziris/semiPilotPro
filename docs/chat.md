@@ -25,6 +25,46 @@ AI:  Sign-in is built, and all checks pass. Look at these first: …
 
 You can ask anything meanwhile, also "how is it going?". `/semipilot` alone says where things stand, after a restart too.
 
+## Explore first
+
+For a new feature, a new screen or anything vague, `/semipilot` first asks: **Explore it first** or **Straight to a proposal**.
+Exploring is a conversation with Claude, before semiPilot runs, and it builds nothing:
+
+```
+You: /semipilot the user should be able to build their own workout plan
+AI:  Explore it first (suggested), or straight to a proposal?
+You: Explore it first
+AI:  Your problem statement says the misses come from a session you don't want that day. Is your own plan about
+     that, or about something else? …   (one question at a time; it reads the code to ground the talk)
+     …
+AI:  What we agreed:
+       Story: I build and save my own plan, and pick it as the one I follow …
+       Where it fits: from the menu (My plans); after saving, back to Today with the new plan
+       Decisions: suggested plans stay hidden behind "browse suggestions" (you: they clutter the page) …
+       Out of scope: sharing plans
+     Right? Then I hand it to semiPilot.
+You: Yes
+AI:  I'm reading the project. …          (semiPilot's proposal builds on this and asks nothing it settles)
+```
+
+- It follows OpenSpec's own explore skill (`openspec-explore`) when the project has it, else the same rules.
+  `openspec init --tools claude,github-copilot --scope project` installs it and gives colleagues `/opsx:explore` and
+  `/opsx:propose` too; it keeps your `openspec/` folder and `schema: semipilot`.
+- It starts from `docs/problem-statement.md` and `docs/product/journey.md` when they exist (`stage.problem_statement` and
+  `stage.journey`). The scoper and the drafter read them too: every change names the need it serves and where the user comes
+  from and goes next.
+- What you agreed is saved to `.semipilot/runs/chat/explored.md`, taken by the next `start`, and kept with the stage as
+  `.semipilot/stages/<id>/explore.md`, for whoever reviews it.
+- A small fix, a typo or continuing a stage skips it. You can always say "explore" or "skip".
+
+## What you approve, and what colleagues review
+
+semiPilot writes every change the way OpenSpec's `/opsx:propose` does: `proposal.md`, `specs/<capability>/spec.md`,
+`design.md` when it earns its place, and `tasks.md`, each from `openspec instructions <artifact>`. **`tasks.md` is the plan**:
+the proposal in the chat lists its items, a risky change's plan follows it item by item, and the build ticks each item when
+its checks pass. Someone who uses OpenSpec without semiPilot reviews the change folder like any other. semiPilot's own files
+(approval, critique, the per-item technical plan, the report) are in its `semipilot/` subfolder.
+
 ## What to know
 
 - **Two confirmations.** *Build it* is your answer to the proposal. The permission prompt after it comes from Claude Code itself, so no agent can

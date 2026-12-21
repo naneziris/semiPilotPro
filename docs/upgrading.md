@@ -1,5 +1,25 @@
 # Upgrading
 
+## From 0.8 to 0.9
+
+```bash
+pipx uninstall semipilot; pipx install git+https://github.com/naneziris/semiPilotPro.git
+cd your-project
+semipilot init --harness claude      # the new /semipilot skill with the explore step
+openspec init --tools claude,github-copilot --scope project   # optional: OpenSpec's own explore skill, and /opsx:* for colleagues
+git add -A && git commit -m "chore: semiPilot 0.9"
+```
+
+Start Claude Code again. A stage that is open continues. What is different:
+
+- `/semipilot` with a new feature offers to **explore it first**. What you agree is saved and taken into the proposal
+  ([chat.md](chat.md#explore-first)).
+- Put what the product is for in `docs/problem-statement.md` and how people move through it in `docs/product/journey.md`
+  (other paths: `stage.problem_statement`, `stage.journey`). Every proposal then names the need it serves and where it fits.
+- Changes are written the way `/opsx:propose` writes them (`openspec instructions` per file). Same file names as before.
+- `tasks.md` is the plan: the proposal lists its items, and a risky change's plan follows it one item per task.
+- The drafter may ask one question instead of guessing.
+
 ## From 0.7 to 0.8
 
 ```bash

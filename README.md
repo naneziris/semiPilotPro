@@ -56,22 +56,25 @@ you want: `/semipilot …` in Claude Code, or `semipilot "…"` in a terminal. F
 
 ```
  you            semiPilot                                                                      you
-┌──────┐  ┌───────────────────────────┐   ┌──────────────────────────────────────────────┐  ┌───────┐
-│ say  │─▶│ questions → OpenSpec      │─y▶│ change 1: plan → critics → locked tests       │─▶│ read  │
-│ what │  │ changes → fresh critic    │   │   (must fail) → tasks → your checks → review  │  │ merge │
-│ you  │  │ → plan of the risky one   │   │ change 2 …  change 4                          │  └───┬───┘
-│ want │  └───────────────────────────┘   │ specs + cards updated → one draft request     │      │
-└──────┘                                  └──────────────────────────────────────────────┘      │
+┌─────────┐  ┌───────────────────────────┐   ┌──────────────────────────────────────────────┐  ┌───────┐
+│ explore │─▶│ questions → OpenSpec      │─y▶│ change 1: plan → critics → locked tests       │─▶│ read  │
+│ it with │  │ propose → fresh critic    │   │   (must fail) → tasks → your checks → review  │  │ merge │
+│ Claude  │  │ → plan of the risky one   │   │ change 2 …  change 4                          │  └───┬───┘
+│ (chat)  │  └───────────────────────────┘   │ specs + cards updated → one draft request     │      │
+└─────────┘                                  └──────────────────────────────────────────────┘      │
     ▲                                        hours, without you                                 │
     └───────────────────────  semipilot  ◀── the next stage  ───────────────────────────────────┘
 ```
 
-Big goals are cut into **stages**: one to four changes, one approval, one request. The details are in
-[docs/stages.md](docs/stages.md).
+A new feature starts with **exploring** it in the chat: Claude thinks it through with you (OpenSpec's `/opsx:explore`), from
+what the product is for (`docs/problem-statement.md`) and how people move through it (`docs/product/journey.md`), and saves
+what you agreed. semiPilot then writes the change the way OpenSpec's `/opsx:propose` does, from that. Big goals are cut into
+**stages**: one to four changes, one approval, one request. The details are in [docs/stages.md](docs/stages.md) and
+[docs/chat.md](docs/chat.md).
 
 | | |
 |---|---|
-| **Source of truth** | OpenSpec changes and specs. Every file stays valid OpenSpec, so you can stop using semiPilot at any time |
+| **Source of truth** | OpenSpec changes and specs, with OpenSpec's file names. Colleagues who use OpenSpec without semiPilot review them as any other change; `tasks.md` is the plan everyone reads. You can stop using semiPilot at any time |
 | **Runs on** | Claude Code or GitHub Copilot CLI, chosen per project |
 | **Stops for you** | twice: to approve a stage, and to review its request |
 | **Left out, not waited for** | a change that gets stuck is undone and listed; the rest is delivered |
