@@ -279,6 +279,10 @@ stage:
   light_attempts: 3              # attempts of a light build before it is undone and listed
   branch: "stage/{id}"
   keep_awake: true               # macOS: caffeinate while it builds
+  # What the product is for and how people move through it. The scoper and the drafter read them, when they exist, and
+  # every change says which need it serves and where the user reaches it from and goes next. Relative to the repository.
+  problem_statement: docs/problem-statement.md
+  journey: docs/product/journey.md
 
 # Telling you that a stage is done or needs you. desktop: macOS / Linux notification. command: a shell command of your
 # own, run with SEMIPILOT_TITLE and SEMIPILOT_MESSAGE set, e.g. 'curl -s -d "$SEMIPILOT_MESSAGE" ntfy.sh/<your-topic>'.
@@ -342,6 +346,7 @@ autonomy:
 review:
   agent: true
   max_findings: 20
+  models: []                     # `semipilot review-mr`: model names added to the list you choose from
 
 # Who reads the specs before you approve them, per risk tier: a model (sonnet, opus), null = `models.gate-critic`, or off
 # (then only `openspec validate` checks them, and the proposal says so). Up to 0.8.0 the same strong critic read every change;

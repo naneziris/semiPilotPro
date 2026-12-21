@@ -15,7 +15,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Optional
 
-SKILLS = ("semipilot", "semipilot-spec-critic", "semipilot-knowledge")
+SKILLS = ("semipilot", "semipilot-spec-critic", "semipilot-knowledge", "semipilot-review")
 RETIRED = ("semipilot-refine", "semipilot-run", "semipilot-scribe")  # installed by versions before 0.7
 
 # Project-level skill folders each harness's chat reads (and the CLI where it differs).

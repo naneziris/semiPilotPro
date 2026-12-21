@@ -238,7 +238,7 @@ def test_a_question_of_the_planner_that_comes_late_gets_its_answer(sh):
     assert go(sh, "answer", "yes")["question"] == "Two?"
     assert go(sh, "answer", "maybe")["question"] == "which table?"
     out = go(sh, "answer", "the new one")
-    assert out["kind"] == "approve" and out["changes"][0]["tasks"] == ["add function"]
+    assert out["kind"] == "approve" and out["changes"][0]["tasks"] == ["1.1 Add add; verify test_add passes"]
 
 
 def test_skipping_that_question_leaves_the_change_out(sh):
@@ -385,3 +385,15 @@ def test_the_list_shows_everything_left_for_later_and_takes_things_off(sh):
     assert [i["title"] for i in out["items"]] == ["Divide"]
     out = go(sh, "go")
     assert out["kind"] == "next" and [x["title"] for x in out["later"]] == ["Divide"]
+
+
+def test_the_proposal_shows_the_plan_from_tasks_md_and_the_exploration():
+    from semipilot import chatshow
+    lines, choices = chatshow.proposal({"title": "Own plans", "why": "One change.", "changes": [
+        {"title": "Own plans", "what": "Build and save a plan", "risk": "low", "build": "full", "true_when_done": ["A saved plan is listed"],
+         "tasks": ["1.1 Add the plans table", "1.2 Add the My plans page"], "folder": "openspec/changes/add-own-plans/"}],
+        "explored": ".semipilot/stages/own-plans/explore.md"})
+    text = "\n".join(lines)
+    assert "**The plan (tasks.md):**" in text and "1.2 Add the My plans page" in text
+    assert "**Built on what you explored:** `.semipilot/stages/own-plans/explore.md`" in text
+    assert "(proposal.md, specs, design.md, tasks.md)" in text and choices[0] == "Build it"

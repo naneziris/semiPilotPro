@@ -1131,6 +1131,61 @@ def cmd_later(a) -> int:
     return 0
 
 
+def cmd_models(a) -> int:
+    """The models the person can choose from for a review (and any agent call)."""
+    from . import mrreview
+
+    repo = find_repo(a.repo)
+    out = mrreview.models(load_config(repo), repo)
+    if a.json:
+        say(json.dumps(out, indent=1, ensure_ascii=False))
+        return 0
+    say(f"Models on {out['harness']} ({out['source']}):")
+    for i, m in enumerate(out["models"], 1):
+        say(f"  {i}. {m['name']}" + (f"  {m['note']}" if m["note"] else ""))
+    say(out["note"])
+    return 0
+
+
+def cmd_review_mr(a) -> int:
+    """Review an open merge / pull request by its URL, with the model the person chooses."""
+    from . import mrreview
+
+    repo = find_repo(a.repo)
+    cfg = load_config(repo)
+    try:
+        if a.post:
+            f = mrreview.post(repo, a.url)
+            say(f"Posted the review ({f}) as a comment on {a.url}")
+            return 0
+        model = (a.model or "").strip()
+        if not model:
+            avail = mrreview.models(cfg, repo)
+            if not sys.stdin.isatty():
+                names = ", ".join(m["name"] for m in avail["models"]) or "(none listed)"
+                say(f"Which model? Say it with --model. Available on {avail['harness']}: {names}. {avail['note']}")
+                return 2
+            say("Which model should review it?")
+            for i, m in enumerate(avail["models"], 1):
+                say(f"  {i}. {m['name']}" + (f"  {m['note']}" if m["note"] else ""))
+            pick = input("Number or name: ").strip()
+            model = avail["models"][int(pick) - 1]["name"] if pick.isdigit() and 0 < int(pick) <= len(avail["models"]) else pick
+            if not model:
+                say("No model chosen: nothing reviewed.")
+                return 3
+        r = mrreview.review(repo, cfg, a.url, model, say=say)
+    except mrreview.MRError as e:
+        say(f"semipilot: {e}")
+        return 1
+    if a.json:
+        say(json.dumps(r, indent=1, ensure_ascii=False))
+    else:
+        say("")
+        say(mrreview.markdown(r))
+        say(f"Saved: {r['file']}.  Post it on the request: semipilot review-mr --post {a.url}")
+    return 0
+
+
 def cmd_chat(a) -> int:
     """The stage flow for an agent's chat: one JSON object per command (chat.py)."""
     from . import chat
@@ -1348,6 +1403,20 @@ def main(argv=None) -> int:
     p = sub.add_parser("config", help="print the effective configuration")
     p.set_defaults(fn=cmd_config)
 
+    p = sub.add_parser("models", help="the models you can choose from (for `review-mr`)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_models)
+
+    p = sub.add_parser("review-mr", aliases=["review-pr"], help="review an open merge / pull request by its URL, with a model you choose",
+                       description="Reviews the request with semiPilot's reviewer: rubric, findings, where to read first. Advice, "
+                                   "never an approval. Without --model it asks (in a terminal). --post puts the saved review on the "
+                                   "request as a comment (only when you say so).")
+    p.add_argument("url", help="the request's address, e.g. https://github.com/o/r/pull/7 or https://gitlab.com/g/p/-/merge_requests/7")
+    p.add_argument("--model", help="the model to review with (`semipilot models` lists them)")
+    p.add_argument("--post", action="store_true", help="post the saved review as a comment instead of reviewing")
+    p.add_argument("--json", action="store_true", help="print the review as JSON")
+    p.set_defaults(fn=cmd_review_mr)
+
     p = sub.add_parser("later", help="what earlier requests left for later (free)")
     p.add_argument("--drop", metavar="TITLE", help="take it off the list (on this computer)")
     p.set_defaults(fn=cmd_later)
@@ -1396,6 +1465,7 @@ In a terminal:
   semipilot --drop            throw away what is open
   semipilot init              set up this project
   semipilot doctor            check the setup
+  semipilot review-mr <url>   review an open merge request with a model you choose
 
 Single steps and everything else: semipilot --help-all"""
 
