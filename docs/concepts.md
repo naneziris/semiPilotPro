@@ -24,11 +24,10 @@ the specs once they are. Everything it adds is checked mechanically ([openspec.m
 
 | Step | Who | Output |
 |---|---|---|
-| 0. Explore | **you** and Claude, in the chat (OpenSpec's explore) | the story, where it fits, decisions, out of scope: `explored.md`, kept as the stage's `explore.md` |
-| 1. Say it | **you**: `/semipilot …` or `semipilot "…"` | |
-| 2. Scope | scoper | an edit, or a stage of 1–4 changes, the risky one first, the rest for later |
-| 3. Questions | scoper, then **you** | at most three, each with a suggestion; usually none after exploring |
-| 4. Write it down | drafter, following OpenSpec's propose workflow (`openspec status` / `openspec instructions` per artifact) | the OpenSpec changes: proposal with `## Risk`, spec deltas whose every scenario is tagged `[check: <test>]`, design, tasks |
+| 1. Explore | **you** and Claude: `/opsx:explore` | the story, where it fits, decisions; nothing written |
+| 2. Propose | **you** and Claude: `/opsx:propose <name>` | the OpenSpec change: proposal with `## Risk`, spec deltas whose every scenario is tagged `[check: <test>]`, design, `tasks.md` |
+| 3. Hand over | **you**: `/semipilot <name>` | a stage of that one change |
+| 1–3 instead, for small clear things | **you**: `/semipilot …`; then the scoper (an edit, or 1–4 changes), at most three questions, and the drafter (OpenSpec's propose workflow) | the same files |
 | 5. Critique | gate critic, a fresh process | APPROVED, or what has to change |
 | 6. Plan the risky one | planner, critics | files, interfaces and checks for each item of `tasks.md`, which stays the plan you read |
 | 7. Approve | **you**: `y` | one approval per change, pinned to a hash of its files |

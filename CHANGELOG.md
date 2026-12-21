@@ -4,6 +4,21 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.9.2] — 2026-12-21
+
+### Changed
+- **New features start in OpenSpec.** `/opsx:explore` and `/opsx:propose <name>` (OpenSpec's own commands), then
+  `/semipilot <name>` (or `semipilot <name>` in a terminal): semiPilot takes the written change over as a stage of one change.
+  A fresh critic reads it, what it rejects is corrected in the change's files, the risky plan follows `tasks.md`, and the
+  approval, build, review and request are as for any stage. The change may still be uncommitted. `/semipilot` asked for a new
+  feature in words suggests these steps first; for small, clear things it still scopes and writes the change itself.
+- `semipilot init` adds a `context:` to `openspec/config.yaml` (never over one of yours) that points explore and propose at the
+  problem statement and the journey, and tells you when OpenSpec's chat commands are missing.
+- The schema's apply instruction hands a `semipilot` change to `/semipilot <change>` instead of building it in the chat.
+
+### Removed
+- 0.9.0's own explore step in `/semipilot` (`explored.md`): OpenSpec's `/opsx:explore` does it.
+
 ## [0.9.1] — 2026-12-21
 
 ### Added

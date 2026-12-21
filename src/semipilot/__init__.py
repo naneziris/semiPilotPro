@@ -1,3 +1,3 @@
 """semipilot — say what you want, approve it once, come back to a request to review."""
 
-__version__ = "0.9.1"
+__version__ = "0.9.2"

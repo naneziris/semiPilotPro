@@ -387,13 +387,13 @@ def test_the_list_shows_everything_left_for_later_and_takes_things_off(sh):
     assert out["kind"] == "next" and [x["title"] for x in out["later"]] == ["Divide"]
 
 
-def test_the_proposal_shows_the_plan_from_tasks_md_and_the_exploration():
+def test_the_proposal_shows_the_plan_from_tasks_md_and_where_it_was_written():
     from semipilot import chatshow
     lines, choices = chatshow.proposal({"title": "Own plans", "why": "One change.", "changes": [
         {"title": "Own plans", "what": "Build and save a plan", "risk": "low", "build": "full", "true_when_done": ["A saved plan is listed"],
          "tasks": ["1.1 Add the plans table", "1.2 Add the My plans page"], "folder": "openspec/changes/add-own-plans/"}],
-        "explored": ".semipilot/stages/own-plans/explore.md"})
+        "openspec": True})
     text = "\n".join(lines)
     assert "**The plan (tasks.md):**" in text and "1.2 Add the My plans page" in text
-    assert "**Built on what you explored:** `.semipilot/stages/own-plans/explore.md`" in text
+    assert "**Written with OpenSpec**" in text
     assert "(proposal.md, specs, design.md, tasks.md)" in text and choices[0] == "Build it"

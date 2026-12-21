@@ -47,30 +47,42 @@ npm i -g @fission-ai/openspec
 pipx install git+https://github.com/naneziris/semiPilotPro.git
 cd your-project
 semipilot init --harness claude      # or --harness copilot
+openspec init --tools claude,github-copilot --scope project   # OpenSpec's /opsx:explore and /opsx:propose
 ```
 
-Confirm the `checks` in `.semipilot/config.yaml`, fill in `AGENTS.md`, commit, and run `semipilot doctor`. Then say what
-you want: `/semipilot …` in Claude Code, or `semipilot "…"` in a terminal. First time through: **[a new project](docs/guide-greenfield.md)** · **[an existing one](docs/guide-brownfield.md)**.
+Confirm the `checks` in `.semipilot/config.yaml`, fill in `AGENTS.md`, write what the product is for in
+`docs/problem-statement.md` and how people move through it in `docs/product/journey.md`, commit, and run `semipilot doctor`.
+
+Then, in Claude Code:
+
+```
+/opsx:explore the user builds their own workout plan     think it through: the story, where it fits, what is out
+/opsx:propose add-own-plans                              OpenSpec writes proposal, specs, design and tasks.md: read them
+/semipilot add-own-plans                                 a critic reads it, you approve, semiPilot builds it and opens the request
+```
+
+For a small, clear fix you can skip OpenSpec: `/semipilot fix the typo on the login page` (or `semipilot "…"` in a terminal).
+First time through: **[a new project](docs/guide-greenfield.md)** · **[an existing one](docs/guide-brownfield.md)**.
 
 ## How it works
 
 ```
  you            semiPilot                                                                      you
-┌─────────┐  ┌───────────────────────────┐   ┌──────────────────────────────────────────────┐  ┌───────┐
-│ explore │─▶│ questions → OpenSpec      │─y▶│ change 1: plan → critics → locked tests       │─▶│ read  │
-│ it with │  │ propose → fresh critic    │   │   (must fail) → tasks → your checks → review  │  │ merge │
-│ Claude  │  │ → plan of the risky one   │   │ change 2 …  change 4                          │  └───┬───┘
-│ (chat)  │  └───────────────────────────┘   │ specs + cards updated → one draft request     │      │
-└─────────┘                                  └──────────────────────────────────────────────┘      │
+┌──────────────┐  ┌──────────────────────┐   ┌──────────────────────────────────────────────┐  ┌───────┐
+│ OpenSpec     │─▶│ semiPilot: a fresh   │─y▶│ plan → critics → locked tests (must fail)     │─▶│ read  │
+│ /opsx:explore│  │ critic reads it,     │   │   → tasks → your checks → review              │  │ merge │
+│ /opsx:propose│  │ plans the risky part │   │ specs + cards updated → one draft request     │  └───┬───┘
+│ (you, Claude)│  └──────────────────────┘   └──────────────────────────────────────────────┘      │
     ▲                                        hours, without you                                 │
     └───────────────────────  semipilot  ◀── the next stage  ───────────────────────────────────┘
 ```
 
-A new feature starts with **exploring** it in the chat: Claude thinks it through with you (OpenSpec's `/opsx:explore`), from
-what the product is for (`docs/problem-statement.md`) and how people move through it (`docs/product/journey.md`), and saves
-what you agreed. semiPilot then writes the change the way OpenSpec's `/opsx:propose` does, from that. Big goals are cut into
-**stages**: one to four changes, one approval, one request. The details are in [docs/stages.md](docs/stages.md) and
-[docs/chat.md](docs/chat.md).
+**OpenSpec decides what to build, semiPilot builds it and proves it.** A new feature starts with OpenSpec's own commands:
+`/opsx:explore` thinks it through with you, from what the product is for and how people move through it;
+`/opsx:propose` writes the change (`proposal.md`, specs, `design.md`, `tasks.md`), which you read and correct.
+`/semipilot <change>` takes it from there. For small, clear things semiPilot can also scope and write the change itself,
+and big goals are cut into **stages**: one to four changes, one approval, one request. The details are in
+[docs/stages.md](docs/stages.md) and [docs/chat.md](docs/chat.md).
 
 | | |
 |---|---|

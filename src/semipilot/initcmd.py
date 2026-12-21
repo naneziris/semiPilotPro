@@ -83,6 +83,25 @@ def set_default_schema(repo: Path) -> bool:
     return True
 
 
+PRODUCT_CONTEXT = """context: |
+  Before writing a change, read what the product is for ({problem}) and how people move through it ({journey}),
+  when they exist. In proposal.md, **Why** names the need the change serves, and **What Changes** says where the user
+  reaches it from and where they go next. A change neither supports is a question for the person, not something to
+  propose quietly.
+"""
+
+
+def set_product_context(repo: Path, problem: str, journey: str) -> bool:
+    """A `context:` in openspec/config.yaml that points OpenSpec's explore and propose (and semiPilot's drafter, which uses
+    the same instructions) at the problem statement and the journey. Never replaces a context of the project's own."""
+    cfg = Path(repo) / osm.OPENSPEC_DIR / "config.yaml"
+    text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    if re.search(r"^context:", text, re.MULTILINE):
+        return False
+    cfg.write_text(text.rstrip("\n") + "\n\n" + PRODUCT_CONTEXT.format(problem=problem, journey=journey), encoding="utf-8")
+    return True
+
+
 def init_openspec(repo: Path) -> bool:
     """`openspec init --tools none` in a project without OpenSpec. False when the CLI is missing or it failed."""
     if not osm.cli_available({}):
@@ -269,6 +288,10 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
             report.append(("update", cfg_file))
         else:
             report.append(("skip", cfg_file))
+        st = (yaml.safe_load(lay.config.read_text(encoding="utf-8")) or {}).get("stage") or {} if lay.config.exists() else {}
+        if not per_change and set_product_context(repo, st.get("problem_statement") or "docs/problem-statement.md",
+                               st.get("journey") or "docs/product/journey.md"):
+            report.append(("update", cfg_file))
         from .config import load_config as _lc
         ocfg = _lc(repo) if lay.config.exists() else {"openspec": {}}
         if not osm.cli_available(ocfg):
@@ -280,9 +303,9 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
                 notes.append(f"OpenSpec {v} is outside the range this semipilot was tested with ({osm.tested_range()})")
         if not any((d / "openspec-explore" / "SKILL.md").is_file()
                    for d in (repo / ".claude" / "skills", Path.home() / ".claude" / "skills")):
-            notes.append("OpenSpec's explore skill is not installed: the chat explores a request without it. To use OpenSpec's "
-                         "own (and give colleagues /opsx:explore and /opsx:propose), run `openspec init --tools "
-                         "claude,github-copilot --scope project`; it keeps openspec/ and `schema: semipilot`")
+            notes.append("OpenSpec's chat commands are not installed, and new features start with them (/opsx:explore, "
+                         "/opsx:propose, then /semipilot <change>): run `openspec init --tools claude,github-copilot --scope "
+                         "project`; it keeps openspec/ and `schema: semipilot`")
     else:
         notes.append("OpenSpec is not set up in this project, and semipilot needs it: `npm i -g @fission-ai/openspec`, "
                      "`openspec init --tools none`, then `semipilot init` again")

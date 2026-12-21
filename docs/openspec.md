@@ -91,7 +91,10 @@ for everyone; semiPilot's extras live in the change's `semipilot/` folder. With 
 
 ## A change you wrote yourself
 
-With OpenSpec's chat commands or by hand, using the `semipilot` schema:
+The usual way: `/opsx:explore`, `/opsx:propose <name>`, then `/semipilot <name>` (or `semipilot <name>` in a terminal). That
+makes it a stage of one change: critic, risky plan, your approval, build, review, request, as for a change semiPilot wrote.
+
+Step by step instead, with OpenSpec's chat commands or by hand, using the `semipilot` schema:
 
 ```bash
 openspec new change export-orders --schema semipilot     # then write the files
@@ -113,14 +116,14 @@ Built in a chat although it said full build? `semipilot verify <id> --interactiv
 
 ## Guarding against plain apply
 
-`/openspec-apply-change` on a semipilot change skips every guarantee. `semipilot init` does not install OpenSpec's chat commands,
-so in a project it set up nobody has them. Where you do have them:
+`/opsx:apply` (`/openspec-apply-change`) on a semipilot change skips every guarantee. You need OpenSpec's chat commands for
+explore and propose, so the project has apply too. What guards it:
 
 1. OpenSpec reports the change as `blocked` until the approval exists. **Limit:** it only checks that the file exists.
 2. `semipilot archive` refuses a change without a completed build or a verification. **Limit:** a plain `openspec archive` does not
    ask semiPilot.
 3. `semipilot status` names changes with ticked tasks and no evidence, with the command that fixes it.
-4. The schema tells the chat agent to stop and hand over to `semipilot go`.
+4. The schema tells the chat agent to stop and hand over to `/semipilot <change>`.
 
 ## Versions
 

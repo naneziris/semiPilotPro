@@ -1479,6 +1479,12 @@ def request_text(argv: list, commands: set) -> Optional[str]:
         return None
     if len(rest) > 1 or " " in rest[0].strip() or ISSUE.fullmatch(rest[0]):
         return " ".join(rest).strip()
+    from . import openspec as osm
+    try:  # one word that names an OpenSpec change not built yet (`/opsx:propose` wrote it): build that one
+        if osm.valid_id(rest[0]) and osm.active_dir(find_repo(Path(argv[1] if argv[:1] == ["--repo"] else ".")), rest[0]):
+            return rest[0]
+    except SystemExit:
+        pass
     raise SystemExit(f"semipilot: there is no command {rest[0]!r}. To ask for something, put a sentence in quotes:  "
                      f'semipilot "{rest[0]} …"')
 
