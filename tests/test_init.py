@@ -44,7 +44,7 @@ def test_detect_unknown_leaves_todo(tmp_path):
     assert d.notes
 
 
-SKILL_NAMES = ["semipilot", "semipilot-knowledge", "semipilot-spec-critic"]
+SKILL_NAMES = ["semipilot", "semipilot-knowledge", "semipilot-review", "semipilot-spec-critic"]
 
 
 def test_init_writes_only_what_is_needed_and_never_overwrites(tmp_path):

@@ -8,6 +8,7 @@ chat, in the open [Agent Skills](https://agentskills.io) format.
 | [`semipilot`](../skills/semipilot/) | `/semipilot what I want`, "where are we?", "walk me through this request" | the whole flow in the chat ([chat.md](chat.md)), and the review; never approves, pushes or merges |
 | [`semipilot-knowledge`](../skills/semipilot-knowledge/) | `/semipilot-knowledge bootstrap`, "what does this change touch?" | maps an existing codebase once; updates cards after work done without semiPilot |
 | [`semipilot-spec-critic`](../skills/semipilot-spec-critic/) | `/semipilot-spec-critic <change>` | reviews an OpenSpec change by hand. A stage does this by itself, with the same checklist |
+| [`semipilot-review`](../skills/semipilot-review/) | `/semipilot-review <merge request URL>`, "review this PR" | reviews any open pull or merge request with a model you choose each time; posts the review only when you say so ([review-mr.md](review-mr.md)) |
 
 Claude Code reads them from `.claude/skills/`, Copilot (VS Code chat and CLI) from `.agents/skills/`. `--skills both` installs
 both. Commit the folders.

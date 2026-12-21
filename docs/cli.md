@@ -28,6 +28,9 @@ a terminal or the chat: without either, semiPilot stops with exit code 3 instead
 | `semipilot metrics [--write] [--json]` | one line per change ([metrics.md](metrics.md)) |
 | `semipilot eval [--list] [--task T] [--runs N] [--variant V] [--baseline FILE\|latest] [--gate] [--max-drop N] [--fail-below P] [--keep] [--label L]`, `--new NAME`, `--from-change ID` | past changes run again through the loop ([evals.md](evals.md)). Exit 2: a gate failed |
 | `semipilot config` | the settings in force |
+| `semipilot review-mr <url> [--model M] [--json]` | review an open GitHub pull request or GitLab merge request by its URL with semiPilot's reviewer, with the model you choose; without `--model` it asks ([review-mr.md](review-mr.md)) |
+| `semipilot review-mr --post <url>` | post the saved review as a comment on the request (only when you say so) |
+| `semipilot models [--json]` | the models you can choose from |
 
 ## Single steps
 

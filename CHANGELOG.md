@@ -4,6 +4,18 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.9.1] — 2026-12-21
+
+### Added
+- **Review any open merge request by its URL**: `/semipilot-review <url>` in Claude Code (a new skill), or
+  `semipilot review-mr <url> --model <model>`. GitHub and GitLab, read with `gh` / `glab`. The reviewer semiPilot runs after
+  a build (rubric, findings with file and line, where to read first), with the code around the change when the request is in
+  this repository. Saved under `.semipilot/runs/mr-review/`; `semipilot review-mr --post <url>` puts it on the request as a
+  comment, only when the person says so (Claude Code asks every time).
+- **The person always chooses the model.** `semipilot models` lists what the agent CLI offers (Claude Code's names, or Copilot
+  CLI's `--model` choices) plus the models in the config (`review.models`). The skill asks every time; the command asks in a
+  terminal and refuses without `--model` elsewhere.
+
 ## [0.9.0] — 2026-12-21
 
 ### Added

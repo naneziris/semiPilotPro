@@ -138,7 +138,7 @@ Verified by the orchestrator after every agent call, or built into the command l
 Reference, when you need it: [configuration](docs/configuration.md) · [commands](docs/cli.md) ·
 [install options and files](docs/getting-started.md) · [OpenSpec integration](docs/openspec.md) · [risk and review](docs/autonomy.md) ·
 [knowledge layer](docs/knowledge-layer.md) · [protect](docs/protect.md) · [Claude Code and Copilot CLI](docs/harnesses.md) ·
-[issues and requests](docs/forge.md) · [skills](docs/skills.md) · [architecture](docs/architecture.md)
+[issues and requests](docs/forge.md) · [reviewing any merge request](docs/review-mr.md) · [skills](docs/skills.md) · [architecture](docs/architecture.md)
 
 Around the work, for later: [chores](docs/chores.md) (one small unattended fix at a time) · [metrics](docs/metrics.md) ·
 [evals](docs/evals.md) (does a change to the setup make it better or worse?)

@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.9.0"
+  version: "0.9.1"
   suite: semipilot
 ---
 
@@ -87,6 +87,11 @@ Files a build deleted were deleted by the build, not by the person. `uncommitted
 
 "What's next?", "what's coming?", "show the list": `semipilot chat later` (free) and show its `show`. "Drop X" / "we don't need X":
 `semipilot chat later drop "<title>"`, only when they said so. To build one, `start` with its title and summary.
+
+## Reviewing a merge request
+
+A URL of an open pull or merge request with "review this": that is the `semipilot-review` skill. Load it and follow it (it
+always asks which model).
 
 ## Which parts are worth it (evals)
 

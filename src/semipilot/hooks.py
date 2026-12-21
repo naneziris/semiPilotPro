@@ -32,8 +32,8 @@ POST_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 # Claude Code rules for semiPilot itself. `ask` comes before `allow` and prompts in every permission mode, auto mode too:
 # what only a person may decide. The rest of `semipilot chat` runs without a prompt, or a conversation is not one.
 ASK = ["Bash(semipilot chat approve *)", "Bash(semipilot chat drop *)", "Bash(semipilot --drop *)", "Bash(semipilot spec approve *)",
-       "Bash(semipilot approve *)", "Bash(semipilot eval *)"]
-ALLOW = ["Bash(semipilot chat *)", "Bash(semipilot status *)"]
+       "Bash(semipilot approve *)", "Bash(semipilot eval *)", "Bash(semipilot review-mr --post *)"]
+ALLOW = ["Bash(semipilot chat *)", "Bash(semipilot status *)", "Bash(semipilot models)", "Bash(semipilot models *)"]
 
 
 def settings_path(repo: Path, private: bool) -> Path:

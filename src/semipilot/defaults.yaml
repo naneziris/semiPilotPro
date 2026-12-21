@@ -346,6 +346,7 @@ autonomy:
 review:
   agent: true
   max_findings: 20
+  models: []                     # `semipilot review-mr`: model names added to the list you choose from
 
 # Who reads the specs before you approve them, per risk tier: a model (sonnet, opus), null = `models.gate-critic`, or off
 # (then only `openspec validate` checks them, and the proposal says so). Up to 0.8.0 the same strong critic read every change;
