@@ -1,5 +1,7 @@
 # In the chat
 
+All steps from an idea to merged code: **[the whole pipeline](pipeline.md)**. This page is about what happens in the chat.
+
 `/semipilot` in Claude Code is the whole of semiPilot: you never need a terminal.
 
 ```
@@ -28,10 +30,10 @@ You can ask anything meanwhile, also "how is it going?". `/semipilot` alone says
 ## A new feature: OpenSpec first
 
 ```
-You: /opsx:explore the user should be able to build their own workout plan
+You: /openspec-explore the user should be able to build their own workout plan
 AI:  Your problem statement says the misses come from a session you don't want that day. Is your own plan about
-     that? …   (OpenSpec's explore: one question at a time, it reads the code, writes nothing)
-You: /opsx:propose add-own-plans
+     that? …   (OpenSpec's explore: one question at a time, it reads the code, saves nothing unless you ask)
+You: /openspec-propose add-own-plans
 AI:  Created proposal, specs, design and tasks in openspec/changes/add-own-plans/.   (you read and correct them)
 You: /semipilot add-own-plans
 AI:  Taking over the OpenSpec change add-own-plans… Checking it…
@@ -39,7 +41,7 @@ AI:  Taking over the OpenSpec change add-own-plans… Checking it…
        ▸ Build it      Change something
 ```
 
-- `/opsx:explore` and `/opsx:propose` are OpenSpec's own commands (`openspec init --tools claude,github-copilot --scope project`
+- `/openspec-explore` and `/openspec-propose` are OpenSpec's own commands (`openspec init --tools claude,github-copilot --scope project`
   installs them; it keeps your `openspec/` folder and `schema: semipilot`). With that schema the change already has what
   semiPilot needs: a risk, and a test named for every scenario.
 - `semipilot init` adds a `context:` to `openspec/config.yaml` that sends them to `docs/problem-statement.md` and
@@ -47,13 +49,14 @@ AI:  Taking over the OpenSpec change add-own-plans… Checking it…
 - `/semipilot <change>` takes the change over as a stage of one change: a fresh critic reads it (what it rejects, you or
   semiPilot fix), the plan of a risky change, your approval, the build, the review and the request. The change may still be
   uncommitted; nothing else may be.
-- Do not build it with `/opsx:apply`: that skips the critic, your approval and the tests that must fail first.
+- A big feature: let explore split it and save each part as a draft change ([how](pipeline.md#1-split-a-big-feature-once)).
+- Do not build it with `/openspec-apply-change`: that skips the critic, your approval and the tests that must fail first.
 - `/semipilot` asked for a new feature in words suggests these steps first. For small, clear things it can scope and write the
   change itself.
 
 ## What you approve, and what colleagues review
 
-Whether OpenSpec's `/opsx:propose` wrote the change or semiPilot did (its drafter follows the same workflow), it has `proposal.md`, `specs/<capability>/spec.md`,
+Whether OpenSpec's `/openspec-propose` wrote the change or semiPilot did (its drafter follows the same workflow), it has `proposal.md`, `specs/<capability>/spec.md`,
 `design.md` when it earns its place, and `tasks.md`, each from `openspec instructions <artifact>`. **`tasks.md` is the plan**:
 the proposal in the chat lists its items, a risky change's plan follows it item by item, and the build ticks each item when
 its checks pass. Someone who uses OpenSpec without semiPilot reviews the change folder like any other. semiPilot's own files

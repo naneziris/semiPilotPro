@@ -38,7 +38,8 @@ AI:  Building. You can leave; I'll notify you when it is done or needs you.
        https://github.com/you/app/pull/7
 ```
 
-A bug, a typo and a goal that takes weeks start the same way: **[every flow as a conversation](shortcut.md)**.
+Bugs, typos and other small, clear things go this way. A feature starts in OpenSpec, and a big one is split there first:
+**[the whole pipeline](docs/pipeline.md)**, from an idea to merged code.
 
 ## Quick start
 
@@ -47,7 +48,7 @@ npm i -g @fission-ai/openspec
 pipx install git+https://github.com/naneziris/semiPilotPro.git
 cd your-project
 semipilot init --harness claude      # or --harness copilot
-openspec init --tools claude,github-copilot --scope project   # OpenSpec's /opsx:explore and /opsx:propose
+openspec init --tools claude,github-copilot --scope project   # OpenSpec's /openspec-explore and /openspec-propose
 ```
 
 Confirm the `checks` in `.semipilot/config.yaml`, fill in `AGENTS.md`, write what the product is for in
@@ -56,10 +57,13 @@ Confirm the `checks` in `.semipilot/config.yaml`, fill in `AGENTS.md`, write wha
 Then, in Claude Code:
 
 ```
-/opsx:explore the user builds their own workout plan     think it through: the story, where it fits, what is out
-/opsx:propose add-own-plans                              OpenSpec writes proposal, specs, design and tasks.md: read them
-/semipilot add-own-plans                                 a critic reads it, you approve, semiPilot builds it and opens the request
+/openspec-explore the user builds their own workout plan     think it through: the story, where it fits, what is out
+/openspec-propose add-own-plans                              OpenSpec writes proposal, specs, design and tasks.md: read them
+/semipilot add-own-plans                                     a critic reads it, you approve, semiPilot builds it and opens the request
 ```
+
+A big feature? Let explore split it, and save each part as a draft change: `openspec view` is then your plan
+([how](docs/pipeline.md#1-split-a-big-feature-once)).
 
 For a small, clear fix you can skip OpenSpec: `/semipilot fix the typo on the login page` (or `semipilot "…"` in a terminal).
 First time through: **[a new project](docs/guide-greenfield.md)** · **[an existing one](docs/guide-brownfield.md)**.
@@ -67,22 +71,22 @@ First time through: **[a new project](docs/guide-greenfield.md)** · **[an exist
 ## How it works
 
 ```
- you            semiPilot                                                                      you
-┌──────────────┐  ┌──────────────────────┐   ┌──────────────────────────────────────────────┐  ┌───────┐
-│ OpenSpec     │─▶│ semiPilot: a fresh   │─y▶│ plan → critics → locked tests (must fail)     │─▶│ read  │
-│ /opsx:explore│  │ critic reads it,     │   │   → tasks → your checks → review              │  │ merge │
-│ /opsx:propose│  │ plans the risky part │   │ specs + cards updated → one draft request     │  └───┬───┘
-│ (you, Claude)│  └──────────────────────┘   └──────────────────────────────────────────────┘      │
-    ▲                                        hours, without you                                 │
-    └───────────────────────  semipilot  ◀── the next stage  ───────────────────────────────────┘
+ you                    semiPilot                                                                 you
+┌───────────────────┐  ┌──────────────────────┐   ┌───────────────────────────────────────────┐  ┌───────┐
+│ OpenSpec          │─▶│ a fresh critic       │─y▶│ plan → critics → locked tests (must fail) │─▶│ read  │
+│ /openspec-explore │  │ reads it,            │   │   → tasks → your checks → review          │  │ merge │
+│ /openspec-propose │  │ plans the risky part │   │ specs + cards updated → one draft request │  └───┬───┘
+└───────────────────┘  └──────────────────────┘   └───────────────────────────────────────────┘      │
+    ▲                                              hours, without you                                │
+    └─────────────────────────  openspec view: the next draft change  ◀──────────────────────────────┘
 ```
 
 **OpenSpec decides what to build, semiPilot builds it and proves it.** A new feature starts with OpenSpec's own commands:
-`/opsx:explore` thinks it through with you, from what the product is for and how people move through it;
-`/opsx:propose` writes the change (`proposal.md`, specs, `design.md`, `tasks.md`), which you read and correct.
-`/semipilot <change>` takes it from there. For small, clear things semiPilot can also scope and write the change itself,
-and big goals are cut into **stages**: one to four changes, one approval, one request. The details are in
-[docs/stages.md](docs/stages.md) and [docs/chat.md](docs/chat.md).
+`/openspec-explore` thinks it through with you, from what the product is for and how people move through it;
+`/openspec-propose` writes the change (`proposal.md`, specs, `design.md`, `tasks.md`), which you read and correct.
+`/semipilot <change>` takes it from there, as a **stage**: one approval, one request. The plan for what comes later is kept in
+OpenSpec too, as draft changes. For small, clear things semiPilot can also scope and write the change itself. All steps:
+[docs/pipeline.md](docs/pipeline.md); what happens inside a stage: [docs/stages.md](docs/stages.md).
 
 | | |
 |---|---|
@@ -141,7 +145,8 @@ Verified by the orchestrator after every agent call, or built into the command l
 
 | | |
 |---|---|
-| [**Start here**](shortcut.md) | Every flow as a conversation |
+| [**Start here: the whole pipeline**](docs/pipeline.md) | From an idea to merged code, and how to pick it up again tomorrow |
+| [Conversations](shortcut.md) | What semiPilot asks and answers, shown in a terminal |
 | [New project](docs/guide-greenfield.md) · [Existing project](docs/guide-brownfield.md) | From nothing to the first merged change, setup included |
 | [Stages](docs/stages.md) | What happens between your `y` and the request |
 | [Concepts](docs/concepts.md) | Why it works this way, what is enforced, and when not to use it |

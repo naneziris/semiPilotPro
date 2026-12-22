@@ -6,18 +6,19 @@
 pipx uninstall semipilot; pipx install git+https://github.com/naneziris/semiPilotPro.git
 cd your-project
 semipilot init --harness claude      # the new skills, and a context for OpenSpec in openspec/config.yaml
-openspec init --tools claude,github-copilot --scope project   # optional: OpenSpec's own explore skill, and /opsx:* for colleagues
+openspec init --tools claude,github-copilot --scope project   # /openspec-explore and /openspec-propose in your chat
 git add -A && git commit -m "chore: semiPilot 0.9"
 ```
 
 Start Claude Code again. A stage that is open continues. What is different:
 
-- **New features start in OpenSpec**: `/opsx:explore`, `/opsx:propose <name>`, then `/semipilot <name>`, which takes the change
+- **[The whole pipeline](pipeline.md)** on one page, from an idea to merged code.
+- **New features start in OpenSpec**: `/openspec-explore`, `/openspec-propose <name>`, then `/semipilot <name>`, which takes the change
   over ([chat.md](chat.md#a-new-feature-openspec-first)). `openspec init --tools claude,github-copilot --scope project` installs
   the commands; `semipilot init` points them at your problem statement and journey (`context:` in `openspec/config.yaml`).
 - Put what the product is for in `docs/problem-statement.md` and how people move through it in `docs/product/journey.md`
   (other paths: `stage.problem_statement`, `stage.journey`). Every proposal then names the need it serves and where it fits.
-- Changes are written the way `/opsx:propose` writes them (`openspec instructions` per file). Same file names as before.
+- Changes are written the way `/openspec-propose` writes them (`openspec instructions` per file). Same file names as before.
 - `tasks.md` is the plan: the proposal lists its items, and a risky change's plan follows it one item per task.
 - The drafter may ask one question instead of guessing.
 

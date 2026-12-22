@@ -16,6 +16,23 @@ questions.
 
 **"OpenSpec is not set up".** `npm i -g @fission-ai/openspec`, then `semipilot init` again.
 
+## The chat suggests other steps than the docs
+
+It uses `semipilot spec critique`, `spec approve`, `approve` or `go <change>`, or offers to save `explored.md`. Usually the project's skills
+are older than your semiPilot. Compare `semipilot --version` with the `version:` in `.claude/skills/semipilot/SKILL.md` (Copilot:
+`.agents/skills/`). When they differ, on an up-to-date `main` and not on a stage's branch:
+
+```bash
+semipilot init --harness claude      # or copilot
+git diff                             # what it changed
+git add -A && git commit -m "chore: update the semiPilot skills"
+```
+
+Then start the agent again. The steps that are right: [pipeline.md](pipeline.md).
+
+**`/opsx:explore` is unknown.** OpenSpec 2 calls it `/openspec-explore`. That is unknown too? `openspec init --tools
+claude,github-copilot --scope project`, commit, start the agent again.
+
 ## It does not start
 
 | Message | What to do |
@@ -65,6 +82,9 @@ your own.
 
 ## The request
 
+**"Review the changes", but the editor shows none.** They are committed on the stage's branch. Read the draft request, or
+`git diff main...HEAD` ([pipeline.md](pipeline.md#3-review-and-merge)).
+
 **"No request was opened".** The reason is the forge CLI's own message. The branch is there: open the request yourself, merge it, then
 `semipilot`. `gh auth status` or `glab auth status` shows a login problem. "Cannot tell where…": set `forge.provider`.
 
@@ -90,6 +110,9 @@ failure_patterns:
 ```
 
 ## A single change run by hand
+
+**Tests miss a key that is set under `environment:`.** `go`, `run`, `approve` and `resume` do not read that setting; only a stage does. Set the
+value in your shell, or build the change with `/semipilot <change>`.
 
 `semipilot status` names the next command. A refusal names the file and the fix. The stop reasons are listed in
 [stop-reasons.md](../skills/semipilot/references/stop-reasons.md).

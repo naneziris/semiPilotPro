@@ -4,7 +4,7 @@ From a codebase with code, tests and perhaps a team to a merged change. Steps 1â
 work from then on.
 
 The example is a web shop with an orders module. **Time:** about an hour, plus half a day to two days if you map the existing
-code (step 4). Already set up? Go to [shortcut.md](../shortcut.md).
+code (step 4). Already set up? Go to [pipeline.md](pipeline.md).
 
 ## 0. Is this codebase ready?
 
@@ -25,6 +25,7 @@ cd your-project
 git checkout main && git pull
 git checkout -b chore/semipilot-setup
 semipilot init --harness claude              # or --harness copilot
+openspec init --tools claude,github-copilot --scope project   # /openspec-explore and /openspec-propose in your chat
 ```
 
 | Flag | When |
@@ -142,6 +143,9 @@ Your team reviews it and CI runs, as for any request. `semipilot "what to change
 | It starts from an issue | `semipilot "#123"` |
 | It followed the wrong existing pattern | `semipilot "use OrderQuery, like the PDF export"`, and add the rule to your instructions file |
 | Every change fails on the same check | that check fails on `main` too: fix it there |
+
+This first change is small and clear, so it starts in words. A feature starts with `/openspec-explore` and `/openspec-propose`, and a big one
+is split there first: **[pipeline.md](pipeline.md)**.
 
 ## 7. With a team
 
