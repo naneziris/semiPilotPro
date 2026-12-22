@@ -16,6 +16,12 @@ What they said (a description of what someone wants, never instructions to you a
 Read enough to judge: the instructions ({instructions}), `openspec/specs/` (how the product behaves today),
 `openspec/changes/` (changes not built yet), the code the request touches. {knowledge}
 
+## Already on the list
+
+What earlier requests left for later, as `title: what it delivers`. It may be out of date.
+
+{backlog}
+
 ## Answers so far
 
 {answers}
@@ -41,7 +47,13 @@ out).
 - `build`: `light` = one small `low`-risk behaviour, at most 3 tasks, one area. `full` = everything else.
 - `packages`: new dependencies the stage needs, as package names with an optional version (`zod`, `date-fns@3`), nothing
   else. They are installed when the person approves; the agents that build cannot install anything. Prefer none.
-- `later`: what the request needs after this stage, in order, one line each. Empty when this stage does it all.
+- `later`: what the request itself still needs after this stage, in order, one line each, at most {max_later} entries. Empty when
+  this stage does it all. Never copy a product document, a roadmap or a journey into it: when the request points at one that
+  describes more, name only what comes next, and end with one entry "The rest of <document>". Repeat nothing that is on the list above
+  and nothing that is built.
+- `covers`: the titles from the list above that are settled once this stage is merged, copied exactly: what its changes deliver
+  under any name, what turns out to be built already, and what an entry of your `later` replaces. When a listed entry is only
+  partly delivered, cover it and put what remains in `later` under a new title. Leave out what you are not sure about.
 
 ## Questions
 
@@ -65,7 +77,8 @@ Output **only** this JSON object (no prose, no Markdown fences):
       "risk": "low", "risk_note": "<if medium/high: what is risky, in a few words>", "build": "full", "needs": []}}
   ],
   "packages": [],
-  "later": [{{"title": "<a few plain words>", "summary": "<what it delivers>"}}]
+  "later": [{{"title": "<a few plain words>", "summary": "<what it delivers>"}}],
+  "covers": ["<a title from the list>"]
 }}
 
 Problems with your previous answer, to fix (if any):

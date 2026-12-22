@@ -4,6 +4,21 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.9.5] — 2026-12-22
+
+### Fixed
+- **The list of what is left for later kept what was already built, and the same thing several times.** Entries were only compared
+  by exact title, and only left the list when the next stage was started from "what is next". Now an entry leaves it when a
+  later stage builds the same change, or says that it takes the entry on. A change that got stuck and was built in a later round is no
+  longer "left over".
+- The scoper did not know the list, so every new request added its own version. It now gets the list, answers with what the
+  stage settles (`covers`, shown before you approve), and may add at most `stage.max_later` (5) entries.
+- A change taken over from OpenSpec settles entries too: `Takes off the list: <title>; <title>` in its `proposal.md`.
+- What you drop from the list was only dropped on your computer. The next stage now records it, so it is gone for everybody once that is merged.
+
+### Changed
+- `/semipilot` says that there is nothing to exit before `/opsx:explore`, and when `/opsx:propose` has to wait.
+
 ## [0.9.4] — 2026-12-21
 
 ### Fixed

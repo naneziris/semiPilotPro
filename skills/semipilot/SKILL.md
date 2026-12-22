@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.9.4"
+  version: "0.9.5"
   suite: semipilot
 ---
 
@@ -47,6 +47,14 @@ The way to a new feature is OpenSpec's own commands, then semiPilot:
 3. `/semipilot <change-name>`: `semipilot chat start "<change-name>"`. semiPilot takes it over: a fresh critic reads it, the
    risky plan, their approval, the build, the review and the request.
 
+Before step 3, run `semipilot chat later`. When the change does what something on the list describes, under any title, ask which of
+those it replaces (AskUserQuestion, several answers allowed) and add one line at the end of its `proposal.md`, while no stage branch
+exists yet: `Takes off the list: <title>; <title>`, copied exactly. Those leave the list when the request is merged.
+
+There is nothing to exit: semiPilot is a process of its own, and this skill only talks to it. `/opsx:explore` can be typed in this
+chat, or in a new one (`/clear`), which keeps the context small. While semiPilot builds, exploring is fine because it only reads;
+`/opsx:propose` writes files into the same folder, so it waits until the request is merged and `main` is checked out.
+
 So when someone asks `/semipilot` for a new feature, a screen, or anything vague: suggest those steps in two lines and ask with
 AskUserQuestion: **Explore it with OpenSpec first** (recommended) or **Let semiPilot propose it now** (it scopes and writes
 the change itself, fine for small, clear things). A small fix, a typo, continuing a stage, or a change id: go on directly.
@@ -80,7 +88,8 @@ Files a build deleted were deleted by the build, not by the person. `uncommitted
 ## What is on the list
 
 "What's next?", "what's coming?", "show the list": `semipilot chat later` (free) and show its `show`. "Drop X" / "we don't need X":
-`semipilot chat later drop "<title>"`, only when they said so. To build one, `start` with its title and summary.
+`semipilot chat later drop "<title>"`, only when they said so. When entries look like the same thing, or like something that is built,
+check the code and `openspec/specs/`, say which, and offer to drop them. To build one, `start` with its title and summary.
 
 ## Reviewing a merge request
 

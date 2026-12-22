@@ -274,6 +274,7 @@ infra:
 # A stage: what `semipilot "…"` builds after one approval (docs/stages.md).
 stage:
   max_changes: 4                 # changes per stage; every one more makes the request longer to review
+  max_later: 5                   # entries one request may add to the list of what is left for later
   max_hours: 12                  # working time (waiting for a usage limit not counted); then it stops and reports
   wait_for_quota: true
   light_attempts: 3              # attempts of a light build before it is undone and listed

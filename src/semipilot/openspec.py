@@ -231,7 +231,7 @@ class Change:
         body = self._section(self.proposal, "Risk")
         # the optional one-line fields (`Delivery:`, `Tags:`, `Type:`) may sit in this section; they are not the note
         body = "\n".join(l for l in body.splitlines()
-                         if not re.match(r"^\s*[-*]?\s*\**(Delivery|Tags|Type)\**\s*:", l, re.IGNORECASE)).strip()
+                         if not re.match(r"^\s*[-*]?\s*\**(Delivery|Tags|Type|Takes off the list)\**\s*:", l, re.IGNORECASE)).strip()
         if not body:
             return None, ""
         first = body.strip().splitlines()[0].strip().lstrip("-* ").replace("**", "")
@@ -277,6 +277,11 @@ class Change:
         """Conventional-commit type for the run branch and commits: a `Type:` line in the proposal, else feat."""
         m = re.search(r"^\s*[-*]?\s*\**Type\**\s*:\s*`?([a-z]+)`?", self.proposal, re.MULTILINE | re.IGNORECASE)
         return m.group(1).lower() if m else "feat"
+
+    def covers(self) -> list[str]:
+        """What this change takes off the list of things left for later: `Takes off the list: One title; another`."""
+        m = re.search(r"^\s*[-*]?\s*\**Takes off the list\**\s*:\**\s*(.+)$", self.proposal, re.MULTILINE | re.IGNORECASE)
+        return [t.strip().strip('"`') for t in m.group(1).split(";") if t.strip()] if m else []
 
     def title(self) -> str:
         m = re.search(r"^#\s+(?:Proposal\s*[:—–-]\s*)?(.+?)\s*$", self.proposal, re.MULTILINE)
