@@ -4,6 +4,15 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [Unreleased]
+
+### Docs
+- **[The whole pipeline](docs/pipeline.md)** on one page: split a big feature with explore, keep the parts as OpenSpec draft changes,
+  propose and build one at a time, review, and pick it up again another day. The other pages point there.
+- The plan is what `openspec view` shows. semiPilot's own list of what was left for later is described as leftovers, not as a plan.
+- OpenSpec 2's command names: `/openspec-explore`, `/openspec-propose`, `/openspec-apply-change` instead of `/opsx:*`.
+- Troubleshooting: skills older than the CLI, where to see the changes of a finished build, `environment:` in single steps.
+
 ## [0.9.5] — 2026-12-22
 
 ### Fixed

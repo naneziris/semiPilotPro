@@ -24,8 +24,8 @@ the specs once they are. Everything it adds is checked mechanically ([openspec.m
 
 | Step | Who | Output |
 |---|---|---|
-| 1. Explore | **you** and Claude: `/opsx:explore` | the story, where it fits, decisions; nothing written |
-| 2. Propose | **you** and Claude: `/opsx:propose <name>` | the OpenSpec change: proposal with `## Risk`, spec deltas whose every scenario is tagged `[check: <test>]`, design, `tasks.md` |
+| 1. Explore | **you** and Claude: `/openspec-explore` | the story, where it fits, decisions; for a big feature the split, saved as draft changes when you ask for it |
+| 2. Propose | **you** and Claude: `/openspec-propose <name>` | the OpenSpec change: proposal with `## Risk`, spec deltas whose every scenario is tagged `[check: <test>]`, design, `tasks.md` |
 | 3. Hand over | **you**: `/semipilot <name>` | a stage of that one change |
 | 1–3 instead, for small clear things | **you**: `/semipilot …`; then the scoper (an edit, or 1–4 changes), at most three questions, and the drafter (OpenSpec's propose workflow) | the same files |
 | 5. Critique | gate critic, a fresh process | APPROVED, or what has to change |
@@ -36,9 +36,13 @@ the specs once they are. Everything it adds is checked mechanically ([openspec.m
 | 9. Archive | OpenSpec, on the branch | the deltas in `openspec/specs/`, an eval task |
 | 10. Request | the program | one draft request, pushed |
 | 11. Review and merge | **you** | |
-| 12. Next | **you**: `semipilot` | the next stage |
+| 12. Next | **you**: `semipilot`, then `openspec view` | the merge is noticed; the next draft change |
 
-[stages.md](stages.md) describes the same from the outside.
+How to run it: [pipeline.md](pipeline.md). [stages.md](stages.md) describes the same from the outside.
+
+The plan has one home: OpenSpec. A draft change (only `proposal.md`) is planned, a change with `tasks.md` is ready or being built, an
+archived one is done. semiPilot's own list of what a request in words left over is not a plan
+([why](pipeline.md#the-list-left-for-later)).
 
 ## Tagged scenarios
 

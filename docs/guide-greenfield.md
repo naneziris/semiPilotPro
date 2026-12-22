@@ -3,7 +3,7 @@
 From an empty folder to a merged change. Steps 1–4 are setup, once per project. Step 5 is how you work from then on.
 
 The example is a small Python program called **shelf** (a reading list). Only step 2 and the `checks` in step 4 depend on
-your stack. Already set up? Go to [shortcut.md](../shortcut.md).
+your stack. Already set up? Go to [pipeline.md](pipeline.md).
 
 ## 0. What you need
 
@@ -55,9 +55,10 @@ For a web app: create it with its own generator (Vite, Next.js, …), add a test
 
 ```bash
 semipilot init --harness claude      # or: --harness copilot
+openspec init --tools claude,github-copilot --scope project   # /openspec-explore and /openspec-propose in your chat
 ```
 
-It sets up OpenSpec in the project too. What it writes is listed in [getting-started.md](getting-started.md#what-init-writes);
+`semipilot init` creates OpenSpec's folders too. What it writes is listed in [getting-started.md](getting-started.md#what-init-writes);
 you only need to look at two files.
 
 ## 4. Finish the setup
@@ -143,11 +144,15 @@ from both.
 
 ## 6. The whole product
 
-Now say the big thing in one go, with everything you know about it:
+Now take the big thing to your chat, with everything you know about it, and split it:
 
 ```
-You: semipilot "shelf should also track what I am reading, let me rate finished books, search by author, and export everything as CSV"
+You: /openspec-explore shelf should also track what I am reading, let me rate finished books, search by author, and export
+     everything as CSV
+     …
+You: Save each part as its own OpenSpec change, proposal only, a few lines each.
 ```
 
-You get stage 1 of several. Approve, leave, merge, `semipilot`. [shortcut.md](../shortcut.md#a-big-goal) shows it,
-[stages.md](stages.md) explains it, [troubleshooting.md](troubleshooting.md) helps when it stops.
+Commit the drafts. Then, for each: `/openspec-propose <change>`, read it, `/semipilot <change>`, review, merge.
+**[pipeline.md](pipeline.md) shows every step**, [stages.md](stages.md) explains what happens during the build,
+[troubleshooting.md](troubleshooting.md) helps when it stops.

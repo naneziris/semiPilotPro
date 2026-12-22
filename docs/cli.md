@@ -8,9 +8,11 @@ Every command finds the project from the current directory: the nearest folder w
 | Command | What it does | Exit codes |
 |---|---|---|
 | `semipilot "what I want"` | Starts a stage. While a request is open: adds a correction to it. While a proposal waits: changes it. `semipilot "#12"` or an issue's URL starts from an issue. | 0 done · 3 waits for you · 2 paused or nothing could be built · 1 cannot start |
+| `semipilot <change>` | Builds an OpenSpec change that `/openspec-propose` wrote ([pipeline.md](pipeline.md)) | same |
 | `semipilot` | Continues: shows the waiting proposal, resumes a paused build, notices the merge, proposes the next stage | same |
 | `semipilot --drop` | Throws away the open stage and its branch (during a correction: only the correction). Asks first | 0 · 3 kept |
 | `semipilot status` | Where the stage stands, and other OpenSpec changes with their next command | 0 |
+| `semipilot later [--drop "<title>"]` | What requests in words left over; `--drop` takes an entry off. Not your plan: that is `openspec view` ([why](pipeline.md#the-list-left-for-later)) | 0 · 1 not on the list |
 | `semipilot init [--harness claude\|copilot] [--skills both] [--here] [--private] [--no-knowledge] [--no-hooks] [--per-change] [--force]` | Sets up the project, or brings it up to date ([what it writes](getting-started.md#what-init-writes)) | 0 |
 | `semipilot doctor [--live]` | Checks the setup; `--live` makes one small model call to check the login | 0 · 1 something to fix |
 | `semipilot chat start\|go\|answer\|approve\|wait\|look\|stop\|drop\|line` | The same flow for an agent's chat: one JSON object per command. `/semipilot` uses it ([chat.md](chat.md)) | 0 · 1 refused, with the right command |
@@ -34,7 +36,8 @@ a terminal or the chat: without either, semiPilot stops with exit code 3 instead
 
 ## Single steps
 
-For one OpenSpec change outside a stage ([openspec.md](openspec.md#a-change-you-wrote-yourself)). `semipilot --help-all` lists them.
+For one OpenSpec change outside a stage ([openspec.md](openspec.md#a-change-you-wrote-yourself)). You do not need them in the
+[pipeline](pipeline.md). They do not look at `ready:` or `environment:` in the config. `semipilot --help-all` lists them.
 
 | Command | What it does | Exit codes |
 |---|---|---|

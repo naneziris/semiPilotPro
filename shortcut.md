@@ -1,5 +1,7 @@
 # semiPilot as a conversation
 
+**Building a feature? Follow [the whole pipeline](docs/pipeline.md).** This page shows what semiPilot says along the way.
+
 In Claude Code: `/semipilot what I want`, and `/semipilot` to go on. The conversation is the same, with buttons instead of `y`
 ([docs/chat.md](docs/chat.md)). Below it is shown in a terminal, where there are two things to type in your project:
 
@@ -35,6 +37,9 @@ The `checks` decide what "done" means. `semipilot doctor` tells you what is stil
 ---
 
 ## A feature
+
+Small and clear enough to say in one sentence. For anything vaguer, explore and propose it first
+([pipeline](docs/pipeline.md#which-way-in)).
 
 ```
 You: semipilot "let users export their workout history as CSV"
@@ -80,58 +85,54 @@ That is all. The specs, the knowledge cards and the tests came in with the merge
 
 ## A big goal
 
-The same command. semiPilot cuts the goal into **stages** of one to four changes. You approve a stage, it builds it for
-hours, you merge, and `semipilot` proposes the next one.
+Split it in OpenSpec first, then build one part at a time ([the whole pipeline](docs/pipeline.md)). In the chat:
 
 ```
-You: semipilot "a training log: log workouts, see the history and the total volume, export as CSV"
-AI:  2 questions first (Enter = my suggestion):
-       1. Where are workouts stored?  [a JSON file in the user's folder]
-       2. Which time zone does a workout's date use?  [the user's own]
-You: ⏎  ⏎
+You: /openspec-explore a training log: log workouts, see the history and the total volume, export as CSV
+AI:  …   (you agree on the parts)
+You: Save each part as its own OpenSpec change, proposal only, a few lines each.
+AI:  Created add-workout-log, add-history and add-csv-export.
+     ← you commit them
 
-AI:  Stage 1 of 2: Log and see workouts
-       You can log a workout and find it again.
+You: /openspec-propose add-workout-log
+AI:  Completed specs, design and tasks.          ← you read and correct them
+```
 
-       1. Store workouts                       risky: new storage format   full build
-       2. Show the history                     low risk                    full build
-       3. Show the total volume of a workout   low risk                    light build
+Then hand it over, in the chat (`/semipilot add-workout-log`) or in a terminal:
+
+```
+You: semipilot add-workout-log
+AI:  Taking over the OpenSpec change add-workout-log…
+     Checking it…
+
+     Log workouts
+       1. Log workouts   risky: new storage format   full build
 
        What will be true when it is done:
          • A logged workout is still there after a restart
-         • Newest workout first
-         • An empty history says so
-         • The volume is sets × reps × weight
 
-       The plan for the risky part (Store workouts):
+       The plan for the risky part (Log workouts):
          1. the file format and its version
          2. save and load
-         Read it: openspec/changes/store-workouts/semipilot/implementation-plan.md
-
-       Later: Export as CSV
+         Read it: openspec/changes/add-workout-log/semipilot/implementation-plan.md
 
      Approve?  y, or type what to change:
 You: y
-
-AI:  Building. You can leave; I'll notify you when it is done or needs you.
-     [1/3] Store workouts
-           ✓ the file format and its version
-           ✓ save and load
-     [1/3] Store workouts: done
      …
-     Log and see workouts: 3 of 3 changes built, all checks pass.
-       https://github.com/you/app/pull/7
-
-     ← you merge it
+     ← you review and merge the request
 
 You: semipilot
-AI:  Log and see workouts: merged.
-     Next:
-       • Export as CSV
-     …
-     Stage 2 of 2: Export as CSV
-     Approve?  y, or type what to change:
+AI:  Log workouts: merged.
+
+You: openspec view
+     Draft Changes
+       ○ add-csv-export
+       ○ add-history                             ← the next one: propose it, hand it over
 ```
+
+Said in words instead (`semipilot "a training log: …"`), semiPilot cuts the goal into stages itself and notes the rest on a list of its
+own. That works, but OpenSpec does not know that list
+([why not to plan with it](docs/pipeline.md#the-list-left-for-later)).
 
 **Risky** means: a mistake there is expensive and tests would not show it. A stage has at most one such change. It goes
 first, and its plan is part of what you approve. Read that plan.
@@ -218,6 +219,7 @@ A used-up Claude limit is not a pause: semiPilot waits for the reset and goes on
 | You want to… | Type |
 |---|---|
 | see where things stand | `semipilot status` |
+| see what is planned | `openspec view` |
 | throw away what is open | `semipilot --drop` |
 | start from an issue | `semipilot "#12"` |
 | check the setup | `semipilot doctor` |

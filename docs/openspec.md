@@ -7,8 +7,12 @@ OpenSpec, so you can stop using semiPilot at any time.
 
 **OpenSpec decides what "done" means; semiPilot proves it was reached.**
 
-You do not need to know OpenSpec to use semiPilot, and you never run its commands. This page is for when you want to know what
-is going on, or use both.
+You use a few of OpenSpec's commands: `/openspec-explore`, `/openspec-propose` and `openspec view`
+([the whole pipeline](pipeline.md)). For small, clear things you need none of them. This page is for when you want to know what is
+going on underneath.
+
+**Command names.** OpenSpec 2 installs its chat commands as skills: `/openspec-explore`, `/openspec-propose`,
+`/openspec-apply-change`. OpenSpec 1 and some messages call them `/opsx:explore`, `/opsx:propose` and `/opsx:apply`.
 
 1. **Never fork OpenSpec.** semiPilot uses only what OpenSpec offers for extension: a custom schema, extra files in a change
    folder, and its CLI.
@@ -87,11 +91,11 @@ Colleagues who use OpenSpec without semiPilot review semiPilot's changes like th
 (`openspec status` and `openspec instructions <artifact>` for each file). The `semipilot` schema adds to them only what it
 checks mechanically: a `## Risk` section, a `[check: <test>]` tag on every scenario, and the approval. `tasks.md` is the plan
 for everyone; semiPilot's extras live in the change's `semipilot/` folder. With `openspec init --tools claude,github-copilot
---scope project` the team also has `/opsx:explore` and `/opsx:propose`, and `/semipilot` explores with OpenSpec's own skill.
+--scope project` the team also has `/openspec-explore` and `/openspec-propose`.
 
 ## A change you wrote yourself
 
-The usual way: `/opsx:explore`, `/opsx:propose <name>`, then `/semipilot <name>` (or `semipilot <name>` in a terminal). That
+The usual way: `/openspec-explore`, `/openspec-propose <name>`, then `/semipilot <name>` (or `semipilot <name>` in a terminal). That
 makes it a stage of one change: critic, risky plan, your approval, build, review, request, as for a change semiPilot wrote.
 
 Step by step instead, with OpenSpec's chat commands or by hand, using the `semipilot` schema:
@@ -116,7 +120,7 @@ Built in a chat although it said full build? `semipilot verify <id> --interactiv
 
 ## Guarding against plain apply
 
-`/opsx:apply` (`/openspec-apply-change`) on a semipilot change skips every guarantee. You need OpenSpec's chat commands for
+`/openspec-apply-change` on a semipilot change skips every guarantee. You need OpenSpec's chat commands for
 explore and propose, so the project has apply too. What guards it:
 
 1. OpenSpec reports the change as `blocked` until the approval exists. **Limit:** it only checks that the file exists.

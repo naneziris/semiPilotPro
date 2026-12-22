@@ -2,16 +2,16 @@
 
 A **stage** is one to four OpenSpec changes that you approve together, that are built one after another on one branch,
 and that you review as one draft request. `semipilot "…"` proposes one, `y` builds it. [shortcut.md](../shortcut.md)
-shows the conversation; this page says what happens behind it.
+shows the conversation, [pipeline.md](pipeline.md) all steps before and after it; this page says what happens behind it.
 
 ```
- /opsx:explore, /opsx:propose <name>      OpenSpec, with you: the change, written and read by you
+ /openspec-explore, /openspec-propose <name>      OpenSpec, with you: the change, written and read by you
    │
  /semipilot <name>     takes that change over (critic, risky plan, approval, build) — or, for small clear things:
  semipilot "what I want"
-   │  scope        one agent reads the project: an edit, or 1–4 changes (the rest is "later")
+   │  scope        one agent reads the project: an edit, or 1–4 changes (the rest goes on the "later" list)
    │  questions    at most three, each with a suggestion; usually none after exploring
-   │  drafts       one agent writes the OpenSpec changes the way /opsx:propose does; scripts check them
+   │  drafts       one agent writes the OpenSpec changes the way /openspec-propose does; scripts check them
    │  critic       a fresh, read-only agent grades every change; what it rejects is fixed or shown to you
    │  risky plan   the one risky change is planned and its plan reviewed
    ▼
@@ -20,7 +20,7 @@ shows the conversation; this page says what happens behind it.
    │  build        change by change: full or light. A stuck one is undone and listed
    │  archive      OpenSpec merges the specs, on the branch
    ▼
- one draft request ──▶ you merge it ──▶ semipilot ──▶ the next stage
+ one draft request ──▶ you merge it ──▶ semipilot ──▶ the next change (openspec view)
 ```
 
 ## What decides "full" or "light"

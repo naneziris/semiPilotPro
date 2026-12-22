@@ -1,6 +1,6 @@
 # Reference: installing, what `init` writes, single steps
 
-To build something: **[shortcut.md](../shortcut.md)**. For the first time, setup included: **[new project](guide-greenfield.md)** or
+To build something: **[pipeline.md](pipeline.md)**. For the first time, setup included: **[new project](guide-greenfield.md)** or
 **[existing project](guide-brownfield.md)**.
 
 ## Install
@@ -57,7 +57,7 @@ branches and commits belong to the whole repository.
 
 ```
 openspec/changes/<id>/
-    proposal.md, specs/, design.md, tasks.md      OpenSpec's, written the way /opsx:propose writes them. tasks.md is the plan
+    proposal.md, specs/, design.md, tasks.md      OpenSpec's, written the way /openspec-propose writes them. tasks.md is the plan
                                                   you read; its boxes are ticked as tasks are proven
     semipilot/
         approval.json              your approval, with a hash of every file above
@@ -76,7 +76,8 @@ The files of a stage are in [stages.md](stages.md#where-it-is-written-down).
 ## Single steps
 
 `semipilot` does all of this for you. The single commands remain for one OpenSpec change that you wrote yourself, outside a
-stage. Run them in a terminal of your own.
+stage. Run them in a terminal of your own. They do not look at `ready:` or `environment:` in `.semipilot/config.yaml`: tests that need a
+value from there fail unless you set it in your shell. A stage (`/semipilot <change>`) does both.
 
 | Step | Command |
 |---|---|
