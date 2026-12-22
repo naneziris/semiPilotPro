@@ -64,6 +64,8 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
         L.append("**New packages:** " + ", ".join(str(p.get("name", p)) if isinstance(p, dict) else str(p) for p in o["packages"]))
     if o.get("later"):
         L.append("**Left for later:** " + ", ".join(o["later"]))
+    if o.get("covers"):
+        L.append("**Takes off the list, once merged:** " + ", ".join(o["covers"]))
     L.append("**To read it in full:** " + ", ".join(f"`{c['folder']}`" for c in ch) + " (proposal.md, specs, design.md, tasks.md)")
     if o.get("openspec"):
         L.append("**Written with OpenSpec** (`/opsx:propose`); semiPilot checked it and builds it.")

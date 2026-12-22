@@ -184,7 +184,8 @@ class Stage:
         return [c for c in self.data["changes"] if c["status"] == "done"]
 
     def left(self) -> list[dict]:
-        return [c for c in self.data["changes"] if c["status"] in ("stuck", "skipped")]
+        built = {c["id"] for c in self.built()}  # stuck in one round and built in a later one: built
+        return [c for c in self.data["changes"] if c["status"] in ("stuck", "skipped") and c["id"] not in built]
 
 
 def _read_json(text: Optional[str]) -> Optional[dict]:
@@ -213,12 +214,34 @@ def stage_ids(repo: Path, ref: str) -> list[str]:
     return sorted({l[len(prefix):].split("/")[2] for l in out.splitlines() if l.endswith("/stage.json")}) if code == 0 else []
 
 
+def _title(t: str) -> str:
+    return " ".join(str(t).lower().split())
+
+
+def pending(repo: Path, ref: str) -> list[Stage]:
+    """The merged stages that still have something open, newest first, each with only that in `left()` and `later`.
+
+    Something a stage left is no longer open when a later stage continued it (`follows`), built the same change or one with
+    that title, said that it takes it on (`covers`), or was started after a person took it off the list (`dropped`)."""
+    done = sorted((s for s in (load(repo, i, ref=ref) for i in stage_ids(repo, ref)) if s),
+                  key=lambda s: s.data.get("created", ""), reverse=True)
+    followed, gone = {s.data.get("follows") for s in done}, {_title(t) for t in dismissed(repo)}
+    ids, out = set(), []
+    for s in done:  # `ids` and `gone` hold what this stage and the newer ones settled
+        if s.id not in followed:
+            open_ = {c["id"] for c in s.left() if c["id"] not in ids and _title(c["title"]) not in gone}
+            data = {**s.data, "changes": [c for c in s.data["changes"] if c["status"] not in ("stuck", "skipped") or c["id"] in open_],
+                    "later": [l for l in s.later if _title(l["title"]) not in gone]}
+            if open_ or data["later"]:
+                out.append(Stage(repo, data))
+        ids |= {c["id"] for c in s.built()}
+        gone |= {_title(t) for t in [c["title"] for c in s.built()] + (s.data.get("covers") or []) + (s.data.get("dropped") or [])}
+    return out
+
+
 def unfinished(repo: Path, ref: str) -> Optional[Stage]:
     """The newest merged stage that left something for later and was not followed up yet."""
-    done = [s for s in (load(repo, i, ref=ref) for i in stage_ids(repo, ref)) if s]
-    followed = {s.data.get("follows") for s in done}
-    rest = [s for s in done if s.id not in followed and (s.later or s.left())]
-    return max(rest, key=lambda s: s.data.get("created", "")) if rest else None
+    return next(iter(pending(repo, ref)), None)
 
 
 def _dismissed_file(repo: Path) -> Path:
@@ -243,17 +266,16 @@ def dismiss(repo: Path, title: str) -> bool:
     return True
 
 
-def backlog(repo: Path, ref: str = "HEAD") -> list[dict]:
+def backlog(repo: Path, ref: str = "HEAD", but: Optional[str] = None) -> list[dict]:
     """Everything merged stages left for later and nobody took up yet, newest first: [{"title", "summary", "from", "left_over"}].
-    The newest stage's items come first, because that is what `semipilot` offers after a merge."""
-    done = [s for s in (load(repo, i, ref=ref) for i in stage_ids(repo, ref)) if s]
-    followed, gone, seen, out = {s.data.get("follows") for s in done}, dismissed(repo), set(), []
-    for s in sorted((s for s in done if s.id not in followed), key=lambda s: s.data.get("created", ""), reverse=True):
+    The newest stage's items come first, because that is what `semipilot` offers after a merge. `but`: without this stage's."""
+    seen, out = set(), []
+    for s in (s for s in pending(repo, ref) if s.id != but):
         items = [{"title": c["title"], "summary": c.get("summary", ""), "left_over": c.get("reason") or "not built"} for c in s.left()]
         items += [{"title": l["title"], "summary": l.get("summary", ""), "left_over": ""} for l in s.later]
         for i in items:
-            k = i["title"].lower()
-            if k not in gone and k not in seen:
+            k = _title(i["title"])
+            if k not in seen:
                 seen.add(k)
                 out.append({**i, "from": s.title})
     return out
@@ -601,6 +623,7 @@ class Pilot:
             "status": "scoping", "no": int(follows.no) + 1 if follows else 1, "follows": follows.id if follows else None,
             "base": base, "branch": "", "base_commit": self.git.head(), "round": 1, "why": "", "qa": [], "notes": [], "changes": [],
             "packages": [], "installed": [], "new_tags": [], "later": [], "mr": {}, "issue": issue, "minutes": 0.0,
+            "covers": [], "dropped": sorted(dismissed(self.repo)),  # committed with the stage: off the list for everybody
             "created": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
         if cid:
             return self.adopt(cid)
@@ -613,6 +636,8 @@ class Pilot:
         tier = (ch.risk()[0] or "low").lower()
         risk = tier if tier in risk_mod.TIERS else "low"
         self.say(f"Taking over the OpenSpec change {cid}…")
+        named = {_title(t) for t in ch.covers()} | {_title(ch.title())}
+        s.data["covers"] = [i["title"] for i in backlog(self.repo) if _title(i["title"]) in named]
         s.data.update(adopted=cid, request=f"Build the OpenSpec change `{cid}` as it is written in {osm.CHANGES_DIR}/{cid}/.",
                       status="drafting", why="Written with OpenSpec; semiPilot checks and builds it.")
         self.name(ch.title())
@@ -635,11 +660,6 @@ class Pilot:
     def next_stage(self) -> int:
         """After a merge: what the last stage left for later, or nothing."""
         s = unfinished(self.repo, "HEAD")
-        gone = dismissed(self.repo)
-        if s:
-            s.data["later"] = [l for l in s.later if l["title"].lower() not in gone]
-            if not (s.later or s.left()):
-                s = None
         if not s:
             self.say('Nothing to continue. Say what you want:  semipilot "…"')
             return 0
@@ -714,13 +734,15 @@ class Pilot:
             if old.get("key") == key:
                 return old["scope"]
         errors, r = "(none)", self.runner()
+        listed = backlog(self.repo, but=s.follows)  # what `follows` left is in the request already
         for _ in range(3):
             res = r.run("scoper", self.prompt(
                 "stage-scope", request=text, context=context, max_changes=limit, errors=errors, answers=self.answers(),
-                product=self.product(),
+                product=self.product(), max_later=int(self.scfg.get("max_later", 5)),
+                backlog="\n".join(f"- {i['title']}: {i['summary']}" for i in listed) or "(nothing)",
                 escalate=", ".join(f"`{p}`" for t in ("medium", "high") for p in (esc.get(t) or [])) or "(none)"), "scope")
             out = Runner.extract_json(res.text)
-            problems = self.scope_problems(out, limit, answered=bool(s.qa) or bool(feedback))
+            problems = self.scope_problems(out, limit, answered=bool(s.qa) or bool(feedback), listed=[i["title"] for i in listed])
             if not problems:
                 asked.unlink(missing_ok=True)
                 if out["questions"]:
@@ -729,7 +751,7 @@ class Pilot:
             errors = "\n".join(f"- {p}" for p in problems)
         raise StageError("could not work out a stage from that. Say it differently, or smaller.\n" + errors)
 
-    def scope_problems(self, o: Optional[dict], limit: int, answered: bool) -> list[str]:
+    def scope_problems(self, o: Optional[dict], limit: int, answered: bool, listed: list[str] = ()) -> list[str]:
         """Check the scope and normalise it in place. [] = usable."""
         if not o:
             return ["no JSON object found in your answer"]
@@ -742,6 +764,15 @@ class Pilot:
             for q in (o.get("questions") or []) if isinstance(q, dict) and q.get("question")][:3]
         o["later"] = [{"title": str(l["title"]).strip(), "summary": str(l.get("summary") or "").strip()}
                       for l in (o.get("later") or []) if isinstance(l, dict) and l.get("title")]
+        most = int(self.scfg.get("max_later", 5))
+        if len(o["later"]) > most:
+            return [f"{len(o['later'])} entries in `later`: at most {most}. Join what belongs together, and name the document that has the rest"]
+        on = {_title(t): t for t in listed}
+        o["covers"] = [str(t) for t in o.get("covers") or []]
+        unknown = [t for t in o["covers"] if _title(t) not in on]
+        if unknown:
+            return [f"`covers` takes titles from the list, exactly as written there; not on it: {'; '.join(unknown)}"]
+        o["covers"] = [on[_title(t)] for t in o["covers"]]
         o["packages"] = [str(p) for p in o.get("packages") or []]
         bad = [p for p in o["packages"] if not PACKAGE.match(p)]
         if bad:
@@ -804,7 +835,8 @@ class Pilot:
         keep = [c for c in s.data["changes"] if c["id"] not in old]
         s.data.update(scope=scope, status="drafting", why=str(scope.get("why") or ""), packages=scope["packages"])
         if int(s.round) == 1:
-            s.data["later"] = scope["later"]
+            s.data["later"], s.data["covers"] = scope["later"], []
+        s.data["covers"] = sorted({*(s.data.get("covers") or []), *(scope.get("covers") or [])})
         s.data["changes"] = keep + [
             {"id": c["id"], "title": c["title"], "kind": str(c.get("kind") or "feat"), "summary": str(c.get("summary") or ""),
              "risk": c["risk"], "risk_note": str(c.get("risk_note") or ""), "build": c["build"], "needs": c["needs"],
@@ -1108,7 +1140,7 @@ class Pilot:
                              "reviewer_notes": c.get("notes") or [],
                              "tasks": [first_line(t.text, 140) for t in osm.find(self.repo, c["id"]).task_items()],
                              "folder": f"{osm.CHANGES_DIR}/{c['id']}/"} for c in todo],
-                "packages": s.packages, "later": [l["title"] for l in s.later], "missing": missing,
+                "packages": s.packages, "later": [l["title"] for l in s.later], "covers": s.data.get("covers") or [], "missing": missing,
                 "openspec": bool(s.data.get("adopted"))}
 
     def proposal(self, missing: list[dict] = ()) -> list[str]:
@@ -1140,6 +1172,7 @@ class Pilot:
         L += ["", f"  New packages, installed when you approve: {', '.join(s.packages)}"] if s.packages else []
         L += ["", f"  New knowledge areas: {', '.join(s.new_tags)}"] if s.new_tags else []
         L += ["", "  Later: " + "; ".join(l["title"] for l in s.later)] if s.later and int(s.round) == 1 else []
+        L += ["", "  Takes off the list: " + "; ".join(s.data["covers"])] if s.data.get("covers") else []
         notes = [n for c in todo for n in c.get("notes") or []]
         if notes:
             L += ["", "  The reviewer wants you to know:"] + [f"    • {n}" for n in notes]

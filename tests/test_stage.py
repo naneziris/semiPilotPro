@@ -903,3 +903,99 @@ def test_a_change_with_other_uncommitted_files_is_not_taken(sh):
     sh.agents([], [])
     with pytest.raises(st.StageError, match=r"outside the change \(notes.txt\)"):
         sh.say("add-add")
+
+
+# ---------------------------------------------------------------- 0.9.5: the list only holds what is still open
+def merged(sh, *stages):
+    """Commit finished stages to main, oldest first: (id, changes [(id, title, status)], later titles, extra fields)."""
+    for n, (sid, changes, later, extra) in enumerate(stages):
+        d = sh.repo / ".semipilot" / "stages" / sid
+        d.mkdir(parents=True)
+        (d / "stage.json").write_text(json.dumps({
+            "id": sid, "title": sid, "status": "open", "round": 1, "no": 1, "goal": sid, "follows": None, "rev": 1,
+            "created": f"2026-12-{10 + n}T10:00:00+00:00", "later": [{"title": t, "summary": t} for t in later],
+            "changes": [{"id": i, "title": t, "summary": t, "status": x} for i, t, x in changes], **extra}))
+    sh.commit("stages")
+    sh.git("push", "-q", "origin", "main")
+
+
+def titles(sh):
+    return [i["title"] for i in st.backlog(sh.repo)]
+
+
+def test_what_was_stuck_and_then_built_is_not_left_over(sh):
+    merged(sh, ("one", [("a", "Form", "stuck"), ("b", "Screen", "stuck"), ("a", "Form", "done")], [], {}),
+           ("two", [("b", "Today's screen", "done")], [], {}))
+    assert titles(sh) == [] and st.unfinished(sh.repo, "HEAD") is None
+
+
+def test_an_entry_leaves_the_list_when_a_later_stage_takes_it_on(sh):
+    merged(sh, ("one", [], ["Log sets", "Breaks", "Partners"], {}), ("two", [("x", "Logging", "done")], ["Progress"], {"covers": ["Log sets"], "dropped": ["breaks"]}))
+    assert titles(sh) == ["Progress", "Partners"]
+
+
+def test_an_older_stage_settles_nothing_that_was_asked_for_later(sh):
+    merged(sh, ("one", [("x", "Progress", "done")], [], {"covers": ["Look"], "dropped": ["breaks"]}), ("two", [], ["Progress", "Look", "Breaks"], {}))
+    assert titles(sh) == ["Progress", "Look", "Breaks"]
+
+
+def test_a_dropped_leftover_is_not_offered_as_next(sh):
+    merged(sh, ("old", [], ["Partners"], {}), ("new", [("a", "Form", "stuck")], [], {}))
+    assert st.unfinished(sh.repo, "HEAD").id == "new"
+    assert st.dismiss(sh.repo, "Form")
+    assert st.unfinished(sh.repo, "HEAD").id == "old"
+
+
+def test_a_new_request_sees_the_list_and_says_what_it_settles(sh):
+    merged(sh, ("one", [], ["Adding numbers", "Divide", "Old idea"], {}))
+    st.dismiss(sh.repo, "Old idea")
+    a = change("add")
+    sh.agents([scope(a, covers=["Sums"]), scope(a, covers=["adding numbers"])], [draft(a)], ["add"])
+    code_, out = sh.say("a calculator", "y")
+    asked = [c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]]
+    assert code_ == 0 and "- Adding numbers: Adding numbers" in asked[0] and "Old idea" not in asked[0]
+    assert len(asked) == 2 and "not on it: Sums" in asked[1]                                      # a made-up title is sent back
+    assert "Takes off the list: Adding numbers" in out
+    assert titles(sh) == ["Divide"]
+    sh.merge()
+    sh.git("checkout", "-q", "main")
+    assert "Adding numbers" in titles(sh)                                                         # not merged here yet
+    sh.git("pull", "-q")
+    (sh.repo / ".semipilot/runs/dismissed.json").unlink()                                         # a colleague's computer
+    assert titles(sh) == ["Divide"]
+
+
+def test_a_request_cannot_flood_the_list(sh):
+    a = change("add")
+    sh.agents([scope(a, later=[{"title": f"Idea {n}"} for n in range(9)]), scope(a, later=[{"title": "The rest of the journey"}])], [draft(a)], ["add"])
+    assert sh.say("everything in the journey", "y")[0] == 0
+    asked = [c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]]
+    assert len(asked) == 2 and "9 entries in `later`: at most 5" in asked[1]
+    assert [l["title"] for l in sh.current().later] == ["The rest of the journey"]
+
+
+def test_the_next_stage_is_not_told_that_its_own_items_are_listed(sh):
+    merged(sh, ("one", [], ["Multiply"], {}))
+    b = change("mul")
+    sh.agents([scope(b)], [draft(b)], ["mul"])
+    assert sh.say(None, "y", "y")[0] == 0
+    prompt = [c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]][0]
+    assert "(nothing)" in prompt.split("## Already on the list")[1].split("## Answers")[0]
+
+
+def test_a_change_from_openspec_takes_its_entries_off_the_list(sh):
+    merged(sh, ("one", [], ["Log today's sets", "Add two numbers", "Progress"], {}))
+    d = sh.repo / "openspec/changes/add-add"
+    (d / "specs/add").mkdir(parents=True)
+    (d / ".openspec.yaml").write_text("schema: semipilot\ncreated: 2026-12-21\n")
+    kw = {"title": "Add two numbers", "area": "add", "fn": "add", "risk": "low",
+          "extra": "\nTakes off the list: log today's sets; something unknown\n"}
+    (d / "proposal.md").write_text(PROPOSAL.format(**kw))
+    (d / "specs/add/spec.md").write_text(SPEC.format(**kw))
+    (d / "tasks.md").write_text("# Tasks\n\n- [ ] 1.1 Add add; verify test_add passes\n")
+    sh.agents([], [], ["add"])
+    code_, out = sh.say("add-add", "y")
+    assert code_ == 0, out
+    assert "Takes off the list: Log today's sets; Add two numbers" in out                         # named, and by its own title
+    assert "Takes off" not in sh.current().data["changes"][0]["risk_note"]
+    assert titles(sh) == ["Progress"]
