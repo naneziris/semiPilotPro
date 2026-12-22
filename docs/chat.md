@@ -85,6 +85,10 @@ semiPilot: 3 of 9 tasks · writing the code · 40s
 
 It replaces a status line of your own. Without it: ask "how is it going?".
 
+## Watching it in VS Code
+
+[semiPilot Office](../vscode/README.md) shows the agents as small characters at their desks, with what each one is doing. Live, at no cost.
+
 ## How it works
 
 `semipilot chat start` starts the process and returns. `semipilot chat wait` runs in the background and ends when there is a question or a

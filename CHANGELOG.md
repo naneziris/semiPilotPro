@@ -6,6 +6,10 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 
 ## [Unreleased]
 
+### Added
+- **semiPilot Office** ([vscode/](vscode/README.md)), a VS Code extension: every agent is a small character at a desk, and a bubble says what
+  it is doing now. Live, it only reads files semiPilot writes anyway, and it uses no tokens. Installed by hand from a `.vsix`.
+
 ### Docs
 - **[The whole pipeline](docs/pipeline.md)** on one page: split a big feature with explore, keep the parts as OpenSpec draft changes,
   propose and build one at a time, review, and pick it up again another day. The other pages point there.

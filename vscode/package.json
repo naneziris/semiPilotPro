@@ -1,0 +1,52 @@
+{
+  "name": "semipilot-office",
+  "displayName": "semiPilot Office",
+  "description": "Watch semiPilot's agents work: small characters at their desks, live, without using any tokens.",
+  "version": "0.1.0",
+  "publisher": "naneziris",
+  "license": "MIT",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/naneziris/semiPilotPro.git", "directory": "vscode" },
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Visualization", "Other"],
+  "icon": "media/icon.png",
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:.semipilot/config.yaml", "workspaceContains:*/.semipilot/config.yaml"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "semipilotOffice", "title": "semiPilot Office", "icon": "media/icon.svg" }]
+    },
+    "views": {
+      "semipilotOffice": [{ "id": "semipilotOffice.view", "name": "Office", "type": "webview" }]
+    },
+    "commands": [
+      { "command": "semipilotOffice.show", "title": "Show the Office", "category": "semiPilot" },
+      { "command": "semipilotOffice.openTab", "title": "Open the Office in a Tab", "category": "semiPilot", "icon": "$(link-external)" },
+      { "command": "semipilotOffice.demo", "title": "Office: Start or Stop the Demo", "category": "semiPilot", "icon": "$(play)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "semipilotOffice.demo", "when": "view == semipilotOffice.view", "group": "navigation@1" },
+        { "command": "semipilotOffice.openTab", "when": "view == semipilotOffice.view", "group": "navigation@2" }
+      ]
+    },
+    "configuration": {
+      "title": "semiPilot Office",
+      "properties": {
+        "semipilotOffice.openWhenABuildStarts": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the office when semiPilot starts to work. The cursor stays where it is."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "npx --yes @vscode/vsce package --no-dependencies --out semipilot-office.vsix"
+  }
+}
