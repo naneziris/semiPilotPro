@@ -4,6 +4,16 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.9.7] — 2026-12-23
+
+### Added
+- **`update.py`**: put a downloaded `semiPilotPro-main` next to a project, run the script in the project, and the `semipilot` command and the
+  project are on that version. No network, pip or pipx ([how](docs/upgrading.md#from-a-downloaded-zip-no-network-no-pip)).
+
+### Fixed
+- After `semipilot init` git could miss updated skill files, because they came with an old file date and the same size: they were
+  updated on disk but not committed. If `git status` shows skill files you did not touch, commit them.
+
 ## [0.9.6] — 2026-12-23
 
 ### Fixed

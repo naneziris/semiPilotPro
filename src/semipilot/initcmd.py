@@ -63,7 +63,7 @@ def install_schema(repo: Path, force: bool, report: list) -> bool:
     action = "update" if dest.exists() else "write"
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"), copy_function=shutil.copy)
     report.append((action, dest))
     return True
 

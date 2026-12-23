@@ -22,7 +22,9 @@ The tool is pure Python and bundles its one runtime dependency:
    whole: `bin/`, `src/` and `skills/` belong together.
 2. Run `bin/semipilot` (macOS/Linux) or `bin\semipilot.cmd` (Windows), by its full path, from your PATH or through an alias.
 
-Nothing is written outside the folder; deleting it uninstalls it. Without the `jsonschema` package a plan is validated by
+To update it, or to get a `semipilot` command that works everywhere: `update.py` ([how](upgrading.md#from-a-downloaded-zip-no-network-no-pip)).
+
+Without `update.py` nothing is written outside the folder; deleting it uninstalls it. Without the `jsonschema` package a plan is validated by
 shape only. `PYTHON=/path/to/python3 bin/semipilot …` picks the interpreter. CI covers Linux and macOS, not Windows.
 
 ### OpenSpec without Node
