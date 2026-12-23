@@ -187,6 +187,10 @@ def verify(repo: Path, cfg: dict, change_id: str, base: Optional[str] = None, de
     if not cfg.get("checks"):
         raise ChangeError("no `checks` configured in .semipilot/config.yaml")
     files = sorted({f for fs in tests.values() for f in fs if not f.startswith("(check:")})
+    from . import ready
+    not_there = ready.problems(cfg, Path(repo), say=log) if ready.configured(cfg) else []
+    if not_there:
+        raise ChangeError(f"not yet: {not_there[0]['name']}. {not_there[0]['fix']}")
     log(f"running {len(cfg['checks'])} check(s) at {head[:8]} …")
     ok, errors, results = run_checks(cfg, Path(repo), task_tests=files)
     if not ok:

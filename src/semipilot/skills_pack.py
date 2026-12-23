@@ -71,6 +71,22 @@ def _newer(a: str, b: str) -> bool:
     return bool(ka and kb and ka > kb)
 
 
+def outdated(project: Path) -> str:
+    """One sentence when a skill in the project is from another version than this semipilot, "" when all is well. An old skill
+    sends the chat through steps that no longer exist, and nothing else would show it."""
+    from . import __version__
+    for harness, d in SKILL_DIRS.items():
+        for name in SKILLS:
+            v = skill_version(Path(project) / d / name)
+            if _newer(__version__, v):
+                return (f"The semiPilot skills in this project ({d}/) are from {v}, semipilot is {__version__}: the chat may suggest steps "
+                        f"that are out of date. On your main branch: `semipilot init --harness {harness}`, commit, start the chat again.")
+            if _newer(v, __version__):
+                return (f"The semiPilot skills in this project ({d}/) are from {v}, but semipilot on this computer is {__version__}: update "
+                        "semipilot.")
+    return ""
+
+
 def install_skills(project: Path, harness: str, force: bool = False, names: Optional[tuple] = None) -> list:
     """Copy the skills into the harness's project skill folder. Returns [(action, path)].
 

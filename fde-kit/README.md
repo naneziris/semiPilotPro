@@ -17,11 +17,11 @@ Works in Claude Code now, and in GitHub Copilot CLI and VS Code agent mode with 
 2. Copy everything in this folder into the root of the client repo, including the hidden `.claude` folder.
 3. In the repo: `semipilot init --harness claude`, then `openspec init --tools claude,github-copilot --scope project`, then
    `semipilot doctor`. Commit.
-4. Start Claude Code in the repo and type `/` to check that the skills, `/opsx:*` and `/semipilot` are listed.
+4. Start Claude Code in the repo and type `/` to check that the skills, `/openspec-*` and `/semipilot` are listed.
 
 ## Flow
 discovery-interview → problem-statement → client confirms → journey (`docs/product/journey.md`) → per feature:
-`/opsx:explore` → `/opsx:propose <name>` → read and correct it → `/semipilot <name>` → approve → review the draft request
+`/openspec-explore` → `/openspec-propose <name>` → read and correct it → `/semipilot <name>` → approve → review the draft request
 (`/semipilot-review <url>`) → merge → next feature
 
 ## Moving to Copilot CLI later

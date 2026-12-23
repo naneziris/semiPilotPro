@@ -13,8 +13,8 @@ Rules:
 - The following test files are LOCKED and will be reverted if you change them: {locked_tests}
   Make the implementation satisfy them. You MAY add new test files for behaviour the locked tests don't cover.
 - Locked tests of later tasks import files that do not exist yet. A type check or build of the whole project reports them
-  ("cannot find module"): that is expected and not yours to fix. The orchestrator's checks leave those test files out until
-  their task is built. Do not add placeholder files for them.
+  ("cannot find module"), and tests of behaviour of later tasks fail: that is expected and not yours to fix. The
+  orchestrator's checks leave those test files out until their task is built. Do not add placeholder files for them.
 - Never weaken, skip or delete a test.
 - When the errors below cannot be fixed inside this task (something is not running or not installed, the cause is in a file you
   may not change, a locked test is wrong), do not try again: stop with the `BLOCKED:` line and name the cause. Another attempt

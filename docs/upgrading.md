@@ -1,5 +1,17 @@
 # Upgrading
 
+## To 0.9.6
+
+```bash
+pipx uninstall semipilot; pipx install git+https://github.com/naneziris/semiPilotPro.git
+cd your-project                      # on an up-to-date main
+semipilot init --harness claude      # the skills and OpenSpec's semipilot schema
+git add -A && git commit -m "chore: semiPilot 0.9.6"
+```
+
+Start Claude Code again. No network for that? [Update the offline package](../offline/INSTALL-OFFLINE.md#updating-later). A build that is
+stuck because tests of several tasks share a file goes on with `semipilot`.
+
 ## From 0.8 to 0.9
 
 ```bash

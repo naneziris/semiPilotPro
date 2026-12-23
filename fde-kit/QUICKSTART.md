@@ -17,7 +17,7 @@ It takes about half a day. Do the steps in order. Each step tells you:
 | OpenSpec CLI | Global | npm's global folder | Anywhere |
 | semiPilot CLI | Global (your user) | pipx's own environment (`~/.local/pipx`), command in `~/.local/bin` | Anywhere |
 | Kit skills (discovery, problem statement) | Per project | `<repo>/.claude/skills/` | Already inside `fde-kit`; copied with it |
-| OpenSpec setup | Per project | `<repo>/openspec/` (set up by `semipilot init`), and its chat commands `/opsx:*` (`openspec init --scope project`) | Repo root |
+| OpenSpec setup | Per project | `<repo>/openspec/` (set up by `semipilot init`), and its chat commands `/openspec-*` (`openspec init --scope project`) | Repo root |
 | semiPilot setup | Per project | `<repo>/.semipilot/` plus its schema and skills | Repo root |
 | Secret protection settings | Per project | `<repo>/.claude/settings.json` and `<repo>/.semipilot/config.yaml` | Repo root |
 
@@ -124,7 +124,7 @@ git config core.hooksPath .githooks
 openspec init --tools claude,github-copilot --scope project
 ```
 
-**Why:** this adds OpenSpec's chat commands to the repo: `/opsx:explore` to think a feature through and `/opsx:propose` to write it as an OpenSpec change. It keeps the `openspec/` folder and `schema: semipilot`. It also adds `/opsx:apply`: don't use it on these changes, because it builds without semiPilot's critic, your approval and the tests that must fail first. `/semipilot <change>` builds them.
+**Why:** this adds OpenSpec's chat commands to the repo: `/openspec-explore` to think a feature through and `/openspec-propose` to write it as an OpenSpec change. It keeps the `openspec/` folder and `schema: semipilot`. It also adds `/openspec-apply-change`: don't use it on these changes, because it builds without semiPilot's critic, your approval and the tests that must fail first. `/semipilot <change>` builds them.
 
 ```bash
 semipilot doctor
@@ -237,8 +237,8 @@ git add -A && git commit -m "Skeleton and semiPilot checks"
    ```
 2. Think it through and write it down with OpenSpec, in Claude Code:
    ```
-   /opsx:explore a /health page that returns ok
-   /opsx:propose add-health-page
+   /openspec-explore a /health page that returns ok
+   /openspec-propose add-health-page
    ```
    **Why:** explore asks what you mean and reads the code; propose writes the change in `openspec/changes/add-health-page/`: proposal, specs (each scenario names the test that proves it), design and `tasks.md`, the plan. Read them and correct what is wrong.
 3. Hand it to semiPilot:
@@ -263,7 +263,7 @@ git add -A && git commit -m "Skeleton and semiPilot checks"
 - [ ] All the kit's skills show when you type `/` in `claude` inside the project
 - [ ] Reading `.env` is refused
 - [ ] You've written one problem statement with the skills
-- [ ] One change has gone from `/opsx:propose` through `/semipilot` and your approval to a merged request
+- [ ] One change has gone from `/openspec-propose` through `/semipilot` and your approval to a merged request
 
 ## For a real client
 
@@ -279,7 +279,7 @@ The global tools from steps 1–2 are already installed, and the kit fix from st
 
 ## The flow for every story after that
 
-discovery-interview → problem-statement → client confirms → journey (`docs/product/journey.md`) → story map → split stories to ≤ 1 day → per story: `/opsx:explore` → `/opsx:propose <name>` → read and correct → `/semipilot <name>` → approve → review the draft request → merge → demo
+discovery-interview → problem-statement → client confirms → journey (`docs/product/journey.md`) → story map → split stories to ≤ 1 day → per story: `/openspec-explore` → `/openspec-propose <name>` → read and correct → `/semipilot <name>` → approve → review the draft request → merge → demo
 
 Small, clear fixes skip OpenSpec: `/semipilot <what to fix>` scopes and writes the change itself. semiPilot works on one stage at a time: merge or drop it before you start the next.
 

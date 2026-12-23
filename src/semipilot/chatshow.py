@@ -68,7 +68,7 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
         L.append("**Takes off the list, once merged:** " + ", ".join(o["covers"]))
     L.append("**To read it in full:** " + ", ".join(f"`{c['folder']}`" for c in ch) + " (proposal.md, specs, design.md, tasks.md)")
     if o.get("openspec"):
-        L.append("**Written with OpenSpec** (`/opsx:propose`); semiPilot checked it and builds it.")
+        L.append("**Written with OpenSpec** (`/openspec-propose`); semiPilot checked it and builds it.")
     blocked = any(c.get("objection") for c in ch)
     return L, ([] if blocked else ["Build it"]) + ["Change something"]
 
@@ -125,6 +125,14 @@ SIMPLE = {
 REPLIES = {"Build it": "approve", "Done, go on": "y", "Stop for today": "n", "Go on from there": "y", "Plan it again": "new",
            "Fix that first": "n", "Build anyway": "y", "Start that": "y", "Not now": "n", "Keep it": "y", "Undo it": "n",
            "Yes": "y", "No": "n", "Yes, throw it away": "drop", "It's merged": "go"}
+
+
+def warn(o: dict, sentence: str) -> dict:
+    """Put one more sentence below what is shown."""
+    if not sentence:
+        return o
+    o = {"tell_the_person": "Show `show` to the person now, as it is.", **o}
+    return {**o, "show": (o["show"] + "\n\n" if o.get("show") else "") + f"**Update needed:** {sentence}"}
 
 
 def add(o: dict) -> dict:

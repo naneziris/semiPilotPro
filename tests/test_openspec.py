@@ -268,7 +268,7 @@ def test_status_shows_change_stages(hsc, capsys):
     (hsc.change_dir / "design.md").write_text("# Design\n\nedited\n")
     assert feature_state(lay, FEATURE, hsc.cfg)[0] == "changed after approval"
     (hsc.change_dir / "semipilot" / "approval.json").unlink()
-    assert feature_state(lay, FEATURE, hsc.cfg)[0] == "change drafted, not approved"
+    assert feature_state(lay, FEATURE, hsc.cfg)[0] == "written, not approved"
     (hsc.change_dir / ".openspec.yaml").write_text("schema: spec-driven\n")
     (hsc.repo / "openspec" / "config.yaml").write_text("schema: spec-driven\n")
     assert feature_state(lay, FEATURE, hsc.cfg)[0].startswith("plain OpenSpec change")

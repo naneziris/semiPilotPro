@@ -4,14 +4,14 @@ Everything needed is in this zip. Nothing is downloaded from GitHub, PyPI or npm
 
 | Folder | What | Version |
 |---|---|---|
-| `semipilot/wheels/` | semiPilot and the Python packages it needs (PyYAML, jsonschema), for macOS (Apple silicon and Intel), Windows and Linux, Python 3.10 to 3.13 | {version} |
+| `semipilot/wheels/` | semiPilot and the Python packages it needs (PyYAML, jsonschema), for macOS (Apple silicon and Intel), Windows and Linux, Python 3.10 to 3.15 | {version} |
 | `semipilot/semipilot-{version}.tar.gz` | semiPilot's source, with its docs (`docs/`) | {version} |
 | `openspec/` | OpenSpec with the packages it needs, and an `openspec` command (`openspec.cmd` on Windows) | {openspec} |
 | `fde-kit/` | the FDE kit: `AGENTS.md`, the discovery-interview and problem-statement skills, its quickstart | {version} |
 
 ## What the computer needs
 
-- **Python 3.10 to 3.13** (`python3 --version`; on Windows `py --version`)
+- **Python 3.10 to 3.15** (`python3 --version`; on Windows `py --version`)
 - **Node.js 22.20 or newer** (`node --version`). OpenSpec does not run on older versions.
 - **git**, and **Claude Code** (or GitHub Copilot CLI) signed in. Claude Code still needs its own internet access to work.
 - For merge-request features (`semipilot review-mr`, opening requests): `gh` or `glab`, signed in to your company's forge.
@@ -71,7 +71,7 @@ From the project's root:
 ```bash
 cp -R ~/tools/fde-offline/fde-kit/. .                         # the kit, including the hidden .claude folder
 semipilot init --harness claude                                # or --harness copilot
-openspec init --tools claude,github-copilot --scope project    # /opsx:explore and /opsx:propose
+openspec init --tools claude,github-copilot --scope project    # /openspec-explore and /openspec-propose
 semipilot doctor
 git add -A && git commit -m "chore: FDE kit, semiPilot and OpenSpec"
 ```
@@ -83,13 +83,13 @@ Windows: `Copy-Item -Recurse -Force $env:USERPROFILE\tools\fde-offline\fde-kit\*
 the guard hooks, and a `context:` in `openspec/config.yaml` that sends OpenSpec to the problem statement and the journey.
 `semipilot doctor` lists what is still missing; `checks configured` is expected in a new project until you set its commands.
 
-Start Claude Code in the project and type `/`: the kit's skills, `/opsx:*` and `/semipilot` should be listed.
+Start Claude Code in the project and type `/`: the kit's skills, `/openspec-*` and `/semipilot` should be listed.
 
 ## 4. The flow
 
 1. `/discovery-interview`, then `/problem-statement` → `docs/problem-statement.md`, confirmed by the client.
 2. How people will move through the product → `docs/product/journey.md`.
-3. Per feature: `/opsx:explore <idea>`, `/opsx:propose <name>` (read and correct the files), then `/semipilot <name>`:
+3. Per feature: `/openspec-explore <idea>`, `/openspec-propose <name>` (read and correct the files), then `/semipilot <name>`:
    a critic reads it, you approve, semiPilot builds it and opens the request.
 4. Small, clear fixes: `/semipilot <what>` directly.
 5. Any open merge request: `/semipilot-review <url>` (it asks which model).
@@ -98,8 +98,37 @@ The kit's `QUICKSTART.md` walks through a first project end to end; this file re
 
 ## Updating later
 
-Get a newer zip, then `pipx install --force semipilot --pip-args="--no-index --find-links=<new folder>/semipilot/wheels"`
-(or `pip install --upgrade …`), replace the `openspec` folder, and run `semipilot init --harness claude` in each project again.
+Get the newer `fde-offline-<version>.zip` onto the computer. Finish or stop a build that is running.
+
+1. **Replace the folder**, so the PATH from step 2 stays right:
+
+   ```bash
+   mv ~/tools/fde-offline ~/tools/fde-offline-old
+   unzip ~/Downloads/fde-offline-{version}.zip -d ~/tools
+   ```
+
+2. **Install semiPilot again** from the new wheels:
+
+   ```bash
+   cd ~/tools/fde-offline
+   pipx uninstall semipilot
+   pipx install semipilot --pip-args="--no-index --find-links=$PWD/semipilot/wheels"
+   ```
+
+   Without pipx: `python3 -m pip install --user --upgrade --no-index --find-links semipilot/wheels semipilot`
+   (Windows: `py -m pip install --user --upgrade --no-index --find-links semipilot\wheels semipilot`).
+
+3. **In each project**, on an up-to-date main branch:
+
+   ```bash
+   semipilot init --harness claude      # or copilot: the skills and OpenSpec's semipilot schema
+   git add -A && git commit -m "chore: semiPilot {version}"
+   ```
+
+   Do not copy `fde-kit/` over a project again: it would replace your `AGENTS.md`.
+
+4. **Check**: `semipilot --version` says `{version}`, `semipilot doctor` has no complaint about versions. Start Claude Code again. Then
+   delete `~/tools/fde-offline-old`.
 
 ## Licences
 

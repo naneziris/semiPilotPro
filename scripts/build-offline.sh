@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds dist/fde-offline-<version>.zip: semiPilot (wheels for macOS, Windows and Linux, Python 3.10-3.13), OpenSpec with
+# Builds dist/fde-offline-<version>.zip: semiPilot (wheels for macOS, Windows and Linux, Python 3.10-3.15), OpenSpec with
 # its packages, the FDE kit and INSTALL-OFFLINE.md. Everything a computer without GitHub, PyPI or npm needs.
 # Needs python3 (3.11+, with `build`), pip, node 22.20+, npm and zip. The release workflow runs it on every v* tag.
 set -euo pipefail
@@ -26,7 +26,7 @@ PLATFORMS=(
 for tags in "${PLATFORMS[@]}"; do
   args=()
   for t in $tags; do args+=(--platform "$t"); done
-  for py in 3.10 3.11 3.12 3.13; do
+  for py in 3.10 3.11 3.12 3.13 3.14 3.15; do
     python3 -m pip download -q --only-binary=:all: "${args[@]}" --python-version "$py" \
       --dest "$PKG/semipilot/wheels" "pyyaml>=6" "jsonschema>=4" || { echo "no wheels for ${tags%% *}, Python $py"; exit 1; }
   done

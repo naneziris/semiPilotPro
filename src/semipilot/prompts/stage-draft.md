@@ -1,6 +1,6 @@
 SEMIPILOT DRAFT — you are invoked by semiPilot, not by a human. Nobody will answer questions.
 
-Write the OpenSpec changes of one stage, the way OpenSpec's own propose workflow (`/opsx:propose`) writes them. A person reads
+Write the OpenSpec changes of one stage, the way OpenSpec's own propose workflow (`/openspec-propose`) writes them. A person reads
 them, approves once, and then agents build them unattended: whatever you leave vague, they will guess. People who use
 OpenSpec without semiPilot review these files too, so they must look like any other OpenSpec change.
 

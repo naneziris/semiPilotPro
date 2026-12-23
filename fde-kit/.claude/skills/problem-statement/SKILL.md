@@ -58,4 +58,4 @@ The smallest thing that tests the riskiest assumption, ideally runnable within d
 - No solution design beyond the first slice. Architecture comes after the client confirms.
 - Mark every unconfirmed point as an assumption.
 - Finish by listing the three points the client is most likely to correct, so the user can raise them first.
-- After the client confirms, the next step is the journey (`docs/product/journey.md`: how people move through the product), then features: `/opsx:explore` to think one through, `/opsx:propose <name>` to write the OpenSpec change, and `/semipilot <name>` to have it checked, approved and built.
+- After the client confirms, the next step is the journey (`docs/product/journey.md`: how people move through the product), then features: `/openspec-explore` to think one through, `/openspec-propose <name>` to write the OpenSpec change, and `/semipilot <name>` to have it checked, approved and built.
