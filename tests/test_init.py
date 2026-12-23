@@ -136,7 +136,7 @@ def test_cli_init_and_status(tmp_path, capsys):
     (change / ".openspec.yaml").write_text("schema: semipilot\n")
     (change / "proposal.md").write_text("# Proposal: Hello\n")
     main(["--repo", str(repo), "status"])
-    assert "change drafted, not approved" in capsys.readouterr().out
+    assert "planned: a proposal, no tasks yet" in capsys.readouterr().out
     assert main(["--repo", str(repo), "doctor", "--offline"]) in (0, 1)
 
 

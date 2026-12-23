@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.9.5"
+  version: "0.9.6"
   suite: semipilot
 ---
 
@@ -28,7 +28,7 @@ Every command prints one JSON object with a `state`. Run `semipilot` exactly lik
 | Pass on what they answered | `semipilot chat answer "their answer"` |
 
 1. With words after `/semipilot`: `start` (but see the next section for new features). With the id of an OpenSpec change that is
-   not built yet (`/opsx:propose` wrote it): `start "<change-id>"`, and semiPilot takes that change over. Without words:
+   not built yet (`/openspec-propose` wrote it): `start "<change-id>"`, and semiPilot takes that change over. Without words:
    `look`, say where things stand, and offer the next step. When they say it is merged: `go`.
 2. After every `start`, `go`, `answer` and `approve` that gives `working`: run `wait` in the background, tell the person in one line
    what happens now, and end your turn. You are called when `wait` ends. Never poll, never sleep, never run `wait` twice at a time.
@@ -41,8 +41,8 @@ If they ask something meanwhile, answer it. For "how is it going?" run `look`: n
 
 The way to a new feature is OpenSpec's own commands, then semiPilot:
 
-1. `/opsx:explore <the idea>`: think it through with Claude, from the problem statement and the journey.
-2. `/opsx:propose <change-name>`: OpenSpec writes `proposal.md`, the specs, `design.md` and `tasks.md`, with the `semipilot`
+1. `/openspec-explore <the idea>`: think it through with Claude, from the problem statement and the journey.
+2. `/openspec-propose <change-name>`: OpenSpec writes `proposal.md`, the specs, `design.md` and `tasks.md`, with the `semipilot`
    schema (risk, a test named for every scenario). They read and correct those files; `tasks.md` is the plan.
 3. `/semipilot <change-name>`: `semipilot chat start "<change-name>"`. semiPilot takes it over: a fresh critic reads it, the
    risky plan, their approval, the build, the review and the request.
@@ -51,17 +51,17 @@ Before step 3, run `semipilot chat later`. When the change does what something o
 those it replaces (AskUserQuestion, several answers allowed) and add one line at the end of its `proposal.md`, while no stage branch
 exists yet: `Takes off the list: <title>; <title>`, copied exactly. Those leave the list when the request is merged.
 
-There is nothing to exit: semiPilot is a process of its own, and this skill only talks to it. `/opsx:explore` can be typed in this
+There is nothing to exit: semiPilot is a process of its own, and this skill only talks to it. `/openspec-explore` can be typed in this
 chat, or in a new one (`/clear`), which keeps the context small. While semiPilot builds, exploring is fine because it only reads;
-`/opsx:propose` writes files into the same folder, so it waits until the request is merged and `main` is checked out.
+`/openspec-propose` writes files into the same folder, so it waits until the request is merged and `main` is checked out.
 
 So when someone asks `/semipilot` for a new feature, a screen, or anything vague: suggest those steps in two lines and ask with
 AskUserQuestion: **Explore it with OpenSpec first** (recommended) or **Let semiPilot propose it now** (it scopes and writes
 the change itself, fine for small, clear things). A small fix, a typo, continuing a stage, or a change id: go on directly.
-You cannot run `/opsx:*` for them: tell them to type it. If `/opsx:explore` is unknown, OpenSpec's skills are not installed:
+You cannot run `/openspec-*` for them: tell them to type it. If `/openspec-explore` is unknown, OpenSpec's skills are not installed:
 `openspec init --tools claude,github-copilot --scope project`.
 
-Never build an OpenSpec change with `/opsx:apply` on a `semipilot` change: that skips the critic, the approval and the tests
+Never build an OpenSpec change with `/openspec-apply-change` on a `semipilot` change: that skips the critic, the approval and the tests
 first. semiPilot builds it.
 
 ## Show what it says

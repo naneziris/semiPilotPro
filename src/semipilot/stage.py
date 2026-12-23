@@ -576,7 +576,7 @@ class Pilot:
 
     # ------------------------------------------------------------------ a new stage
     def adoptable(self, text: str) -> Optional[str]:
-        """The id of an OpenSpec change that is written and not built yet (`/opsx:propose` made it), when that is all the
+        """The id of an OpenSpec change that is written and not built yet (`/openspec-propose` made it), when that is all the
         request names: `add-export`, or `build add-export`."""
         t = re.sub(r"^(build|implement|apply|go|run)\s+", "", text.strip().strip("`\"'"), flags=re.IGNORECASE).strip("`\"' ")
         ch = osm.find(self.repo, t, archived_ok=False) if osm.valid_id(t) else None
@@ -584,7 +584,7 @@ class Pilot:
 
     def start(self, text: str, follows: Optional[Stage] = None) -> int:
         cid = None if follows else self.adoptable(text)
-        if cid:  # it may still be uncommitted, as /opsx:propose leaves it: only its own folder may be
+        if cid:  # it may still be uncommitted, as /openspec-propose leaves it: only its own folder may be
             dirty = set(self.git.run("ls-files", "--others", "--exclude-standard").splitlines()
                         + self.git.run("diff", "--name-only", "HEAD").splitlines())
             others = sorted(p for p in dirty if p and not p.startswith(f"{osm.CHANGES_DIR}/{cid}/") and not self.git.is_local(p))
@@ -630,7 +630,7 @@ class Pilot:
         return self.shape(text)
 
     def adopt(self, cid: str) -> int:
-        """A change written with OpenSpec (`/opsx:explore`, `/opsx:propose`) becomes a stage of one change: the same
+        """A change written with OpenSpec (`/openspec-explore`, `/openspec-propose`) becomes a stage of one change: the same
         checks, critic, plan of a risky change, approval, build and request as a change semiPilot wrote itself."""
         s, ch = self.s, osm.find(self.repo, cid, archived_ok=False)
         tier = (ch.risk()[0] or "low").lower()

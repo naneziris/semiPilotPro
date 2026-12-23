@@ -4,7 +4,28 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
-## [Unreleased]
+## [0.9.6] — 2026-12-23
+
+### Fixed
+- **A task was checked with tests of later tasks when they shared a file.** All tests are written first, and those of later tasks are
+  left out of a task's checks, but only as whole, new files. A new `App.test.tsx` with the tests of two tasks, or a new test
+  added to one that existed, made the first task fail until it was stuck, though its code was right. Now:
+  - A script looks after the test-writer: tests of several tasks in one file go back to it once, with the names. Still
+    mixed: it stops before any code is written (`tests_shared`).
+  - A test file that existed is checked as it was until the last task with tests in it is built. The old tests keep counting.
+  - A file belongs to a task by the names of its tests. `test_add_twice` is no longer taken for `test_add`, and a word in a comment
+    no longer counts. Builds that got stuck on this go on with `semipilot`.
+- `ready:` and `environment:` also count outside a stage: `go`, `run`, `resume`, `approve` and `verify` look at them first. A key that was
+  only set there was missing in the tests.
+- After `/openspec-propose`, and in `semipilot status`, the next step is `/semipilot <change>`, not `semipilot spec critique`, whose
+  verdict was not reused. A change that is only a proposal is shown as planned.
+- The skill, the messages and the FDE kit use OpenSpec 2's command names (`/openspec-explore`, `/openspec-propose`).
+- `tasks.md` no longer gets steps for `kb.py index` or the manifest: semiPilot does that itself.
+
+### Changed
+- `semipilot`, `semipilot status`, `doctor` and the chat say when the project's skills are from another version than semiPilot.
+- A single change that is built says on which branch it is committed and which `git diff` shows it.
+- The offline package and the FDE kit of 0.9.3 are part of `main` now, so every release has the zip. It works with Python 3.14 and 3.15 too.
 
 ### Added
 - **semiPilot Office** ([vscode/](vscode/README.md)), a VS Code extension: every agent is a small character at a desk, and a bubble says what
@@ -37,6 +58,18 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 ### Fixed
 - A plan whose tasks carry a `category` (the kind of work, which the planner has been asked for since 0.8.5) was refused by
   semiPilot's own plan format check, so risky changes could not be planned at all. The format now allows it.
+
+## [0.9.3] — 2026-12-21
+
+### Added
+- **The FDE kit lives here now** (`fde-kit/`): `AGENTS.md`, the discovery-interview and problem-statement skills, and the
+  quickstart, updated for the OpenSpec-first flow (`/opsx:explore`, `/opsx:propose`, `/semipilot <change>`). No third-party
+  skills are included.
+- **An offline package with every release.** A `v*` tag builds `fde-offline-<version>.zip` (GitHub Actions,
+  `.github/workflows/offline-release.yml`) and attaches it to the release: semiPilot with the Python packages it needs for
+  macOS, Windows and Linux (Python 3.10-3.13), OpenSpec with its packages and an `openspec` command, the FDE kit, and
+  `INSTALL-OFFLINE.md`. For computers that cannot reach GitHub, PyPI or npm. `scripts/build-offline.sh` builds the same zip
+  locally. Nothing of it is committed: the repository holds no third-party code.
 
 ## [0.9.2] — 2026-12-21
 

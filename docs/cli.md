@@ -37,7 +37,7 @@ a terminal or the chat: without either, semiPilot stops with exit code 3 instead
 ## Single steps
 
 For one OpenSpec change outside a stage ([openspec.md](openspec.md#a-change-you-wrote-yourself)). You do not need them in the
-[pipeline](pipeline.md). They do not look at `ready:` or `environment:` in the config. `semipilot --help-all` lists them.
+[pipeline](pipeline.md). `semipilot --help-all` lists them.
 
 | Command | What it does | Exit codes |
 |---|---|---|

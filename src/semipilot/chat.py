@@ -211,7 +211,8 @@ def progress(repo: Path, p: Pilot) -> dict:
 
 def look(repo: Path) -> dict:
     from . import chatshow
-    return chatshow.add(_look(repo))
+    from .skills_pack import outdated
+    return chatshow.warn(chatshow.add(_look(repo)), outdated(repo))
 
 
 def _look(repo: Path) -> dict:

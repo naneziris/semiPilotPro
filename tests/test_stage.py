@@ -876,7 +876,7 @@ def test_a_change_written_with_openspec_is_checked_approved_and_built(sh):
     import subprocess as sp
     sp.run(["git", "config", "user.email", "t@t"], cwd=sh.repo)
     a = change("add", risk="medium")
-    d = sh.repo / "openspec/changes/add-add"                                                      # what /opsx:propose leaves: uncommitted
+    d = sh.repo / "openspec/changes/add-add"                                                      # what /openspec-propose leaves: uncommitted
     (d / "specs/add").mkdir(parents=True)
     (d / ".openspec.yaml").write_text("schema: semipilot\ncreated: 2026-12-21\n")
     kw = {"title": a["title"], "area": "add", "fn": "add", "risk": "medium", "extra": ""}
@@ -999,3 +999,109 @@ def test_a_change_from_openspec_takes_its_entries_off_the_list(sh):
     assert "Takes off the list: Log today's sets; Add two numbers" in out                         # named, and by its own title
     assert "Takes off" not in sh.current().data["changes"][0]["risk_note"]
     assert titles(sh) == ["Progress"]
+
+
+# ---------------------------------------------------------------- 0.9.6: tests of several tasks in one file
+def lazy(fn):
+    """A test that only fails when it runs, like a UI test in a shared file."""
+    return f"\ndef test_{fn}():\n    from calc.{fn} import {fn}\n    assert {fn}(2, 3) == {OPS[fn][1]}\n"
+
+
+SMOKE = "def test_smoke():\n    import calc\n"
+SPLIT = "not one file per task"
+
+
+def shared_tests(sh, monkeypatch, *writes, whole=False, t1=None, t2=None, answers=("y",)):
+    """two_tasks, but the test-writer writes this. `whole`: the check runs every test, not only the task's files."""
+    real = sh.agents
+
+    def agents(*a, first=None, **kw):
+        return real(*a, first={**first, WRITER: [step(actions=w) for w in writes]}, **kw)
+    monkeypatch.setattr(sh, "agents", agents)
+    if whole:
+        sh.cfg["checks"][-1]["cmd"] = sh.cfg["checks"][-1]["cmd"].replace("{task_tests}", "").strip()
+    two_tasks(sh, t1 or [step(actions=[code("add")])], t2 or [step(actions=[code("mul")])])
+    return sh.say("add and multiply", *answers)
+
+
+def test_tests_of_two_tasks_in_one_new_file_are_split_first(sh, monkeypatch):
+    code_, out = shared_tests(sh, monkeypatch, [write("tests/test_app.py", lazy("add") + lazy("mul"))],
+                              [write("tests/test_app.py", lazy("add")), write("tests/test_app_mul.py", lazy("mul"))])
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    again = [c["prompt"] for c in sh.calls() if SPLIT in c["prompt"]]
+    assert len(again) == 1 and "`tests/test_app.py`: T1 has test_add; T2 has test_mul" in again[0]
+    assert asked(sh, "only task T1") == 1 and asked(sh, "only task T2") == 1 and asked(sh, "You are the test-fixer") == 0
+
+
+def test_a_shared_new_file_that_stays_shared_stops_before_any_code(sh, monkeypatch):
+    both = [write("tests/test_app.py", lazy("add") + lazy("mul"))]
+    code_, out = shared_tests(sh, monkeypatch, both, both)
+    assert code_ == 2 and "holds the tests of T1 and T2" in out, out
+    assert asked(sh, "only task T1") == 0
+
+
+def test_an_old_test_file_with_a_later_tasks_test_is_checked_as_it_was(sh, monkeypatch):
+    """T1 has to pass the whole suite: with the old file in it, without T2's new test."""
+    code_, out = shared_tests(sh, monkeypatch, [a_test("add"), write("tests/test_smoke.py", SMOKE + lazy("mul"))], whole=True)
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    assert asked(sh, SPLIT) == 0 and asked(sh, "only task T1") == 1 and asked(sh, "only task T2") == 1
+    assert "test_mul" in sh.git("show", "HEAD:tests/test_smoke.py")                          # the new version is what is committed
+    assert not sh.git("status", "--porcelain").strip()
+
+
+def test_the_old_tests_still_count_while_a_later_tasks_version_waits(sh, monkeypatch):
+    breaks = step(actions=[code("add"), write("calc/__init__.py", "raise RuntimeError('broken')\n")])
+    code_, out = shared_tests(sh, monkeypatch, [a_test("add"), write("tests/test_smoke.py", SMOKE + lazy("mul"))], whole=True,
+                              t1=[breaks, step(actions=[code("add"), write("calc/__init__.py", "")])])
+    assert code_ == 0, out
+    assert asked(sh, "only task T1") == 2
+
+
+def test_an_old_file_two_tasks_have_to_change_waits_for_the_last_one(sh, monkeypatch):
+    old = [write("tests/test_smoke.py", SMOKE + lazy("add") + lazy("mul"))]
+    code_, out = shared_tests(sh, monkeypatch, old, old, whole=True)
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    assert asked(sh, SPLIT) == 1 and asked(sh, "only task T1") == 1
+    assert any("its new tests ran only when the last of them was built" in w for w in
+               json.loads(next(sh.repo.glob("openspec/changes/**/implementation-progress.json")).read_text())["warnings"])
+
+
+def test_a_wrong_last_task_still_fails_on_a_file_that_waited(sh, monkeypatch):
+    old = [write("tests/test_smoke.py", SMOKE + lazy("add") + lazy("mul"))]
+    code_, out = shared_tests(sh, monkeypatch, old, old, whole=True, t2=[step(actions=[code("mul", ok=False)]), step(actions=[code("mul")])])
+    assert code_ == 0, out
+    assert asked(sh, "only task T2") == 2
+
+
+def test_an_old_test_that_was_changed_for_two_tasks_does_not_block_the_first(sh, monkeypatch):
+    """Neither version of the file holds for T1: the old one asserts what T1 changes, the new one tests T2."""
+    (sh.repo / "tests/test_none.py").write_text("def test_no_add():\n    import pathlib\n    assert not pathlib.Path('calc/add.py').exists()\n")
+    sh.commit("an old test T1 makes wrong")
+    new = [write("tests/test_none.py", lazy("add") + lazy("mul"))]
+    code_, out = shared_tests(sh, monkeypatch, new, new, whole=True)
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    assert asked(sh, "only task T1") == 1
+
+
+def test_a_build_of_an_older_version_with_one_shared_file_goes_on(sh, monkeypatch):
+    """Its tests are locked already, and the shared file is the only test file there is."""
+    sh.git("rm", "-q", "tests/test_smoke.py")
+    sh.commit("no tests yet")
+    monkeypatch.setattr("semipilot.orchestrator.Loop.shared_test_files", lambda self: {})
+    code_, out = shared_tests(sh, monkeypatch, [write("tests/test_app.py", lazy("add") + lazy("mul"))], answers=("y", "y"))
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    assert asked(sh, "only task T1") == 1 and asked(sh, "only task T2") == 1
+
+
+# ---------------------------------------------------------------- 0.9.6: skills of another version
+def test_old_skills_are_named_in_status_and_in_the_chat(sh, capsys):
+    from semipilot import chat
+    from semipilot.skills_pack import outdated
+    assert outdated(sh.repo) == "" and "Update needed" not in str(chat.look(sh.repo))
+    d = sh.repo / ".claude/skills/semipilot"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "SKILL.md").write_text('---\nname: semipilot\nmetadata:\n  version: "0.9.1"\n---\n')
+    said = chat.look(sh.repo)
+    assert "Update needed" in said["show"] and "0.9.1" in said["show"] and "semipilot init --harness claude" in said["show"]
+    (d / "SKILL.md").write_text('---\nname: semipilot\nmetadata:\n  version: "99.0"\n---\n')
+    assert "update semipilot" in outdated(sh.repo)

@@ -27,6 +27,7 @@ tasks a fresh set of attempts and continues at whatever stage stopped — planni
 | `plan_approval` | The critics accepted the plan and the feature's risk tier (medium or high, or raised by the paths the plan touches) asks a human to read it. Nothing is built yet. | Read `implementation-plan.md`. `semipilot approve <id>` continues; `semipilot replan <id> -m "<what to change>"` sends it back to the planner. |
 | `task_review` | High risk: a task is done and committed; the run waits before the next one. The detail names the commit. | `git show <sha>`. `semipilot resume <id>` accepts and continues; `semipilot rollback <id> <task>` rejects. |
 | `replan_requested` | You sent the plan back with `replan --no-run`. | `semipilot resume <id>` plans again (and stops for approval again). |
+| `tests_shared` | The test-writer put new tests of several tasks in one file, also after it was told. The first of these tasks could never pass, so nothing was built. | Continue: the tests are written again. If it keeps happening, say in `AGENTS.md`: one new test file per task. |
 | `tests_not_red` | Only with `tests.red_check: halt`: a task's locked tests pass before any implementation exists. | Read those tests. `resume` goes on anyway; otherwise sharpen the criteria and start over. |
 
 A `preflight` that cannot start (exit 1) prints its reason directly: unapproved or missing spec, untagged 

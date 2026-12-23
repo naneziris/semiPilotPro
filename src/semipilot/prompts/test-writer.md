@@ -12,9 +12,12 @@ test against the most conventional name for this repository and log the choice i
 {plan_tasks}
 
 Rules:
-- **One test file per task**, named after the task's acceptance refs. A file must only import interfaces created by
-  its own task (or its dependencies): the orchestrator runs each task's files in isolation while earlier tasks are
-  being implemented; a module-level import of a later task's code breaks that.
+- **One new test file per task**, named after the task's acceptance refs. This wins over the project's own layout: when
+  `App.test.tsx` exists and two tasks change the app, write `App.<topic>.test.tsx` for each and add nothing to `App.test.tsx`.
+  A script checks it. A file must only import interfaces created by its own task (or its dependencies): each task is
+  checked before the later ones exist, so one test of a later task in its file makes it fail forever.
+- An existing test that asserts behaviour a criterion CHANGES: change that test where it is, with the `ref` in its name. The
+  original version is used until the task that changes the behaviour is built.
 - Only create or modify test files matching: {test_patterns}. Do not touch implementation files.
 - Tests must fail now for the RIGHT reason: because behaviour is missing, not because of a typo in an import.
 - Prefer few, precise tests over many speculative ones. No tests for behaviour not in the criteria.

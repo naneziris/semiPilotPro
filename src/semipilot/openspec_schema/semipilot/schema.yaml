@@ -247,6 +247,8 @@ artifacts:
         (say so in the proposal).
       - semiPilot: the loop ticks a box only when the planner's task that covers it is verified by the checks and
         committed - write each item so a reviewer can tell which part of the delta it delivers.
+      - semiPilot: when the project has module cards (`docs/cards/`), say in a task which card it changes and what, but never
+        write a step for `kb.py index` or `manifest.json`, and no task of its own for cards: semiPilot does that part itself.
       - Group related tracked tasks under ## numbered headings
       - Each tracked task MUST be a checkbox: `- [ ] X.Y Task description`
       - Tasks should be small enough to complete in one session
@@ -304,11 +306,13 @@ artifacts:
     template: approval.md
     instruction: |
       This artifact is NOT part of proposing: when you propose or continue a change, stop once tasks.md exists
-      and tell the user the next step is `semipilot spec critique <change-id>` in a terminal. Do not run it yourself.
+      and tell the user the next step: read the files and correct them, then type `/semipilot <change-id>` in Claude Code (or
+      run `semipilot <change-id>` in a terminal). A fresh critic reads the change there and they approve it. Do not run it yourself.
       Do NOT write this file and do not create it with any tool or command (never run `semipilot spec approve`
       yourself): it is the human gate.
-      `semipilot spec critique <change-id>` has a separate, fresh critic grade the change. On APPROVED the user, if
-      they agree, runs `semipilot spec approve <change-id>`, which pins a content hash of proposal.md, the spec deltas,
+      Only for a change built by hand (`Delivery: interactive`), do not suggest it otherwise: `semipilot spec critique
+      <change-id>` has a separate, fresh critic grade the change. On APPROVED the user, if they agree, runs
+      `semipilot spec approve <change-id>`, which pins a content hash of proposal.md, the spec deltas,
       design.md and tasks.md. An edit to any of them after approval needs a new approval.
     requires:
       - tasks

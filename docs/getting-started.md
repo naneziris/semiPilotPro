@@ -76,8 +76,7 @@ The files of a stage are in [stages.md](stages.md#where-it-is-written-down).
 ## Single steps
 
 `semipilot` does all of this for you. The single commands remain for one OpenSpec change that you wrote yourself, outside a
-stage. Run them in a terminal of your own. They do not look at `ready:` or `environment:` in `.semipilot/config.yaml`: tests that need a
-value from there fail unless you set it in your shell. A stage (`/semipilot <change>`) does both.
+stage. Run them in a terminal of your own.
 
 | Step | Command |
 |---|---|

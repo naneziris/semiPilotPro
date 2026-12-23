@@ -19,8 +19,8 @@ questions.
 ## The chat suggests other steps than the docs
 
 It uses `semipilot spec critique`, `spec approve`, `approve` or `go <change>`, or offers to save `explored.md`. Usually the project's skills
-are older than your semiPilot. Compare `semipilot --version` with the `version:` in `.claude/skills/semipilot/SKILL.md` (Copilot:
-`.agents/skills/`). When they differ, on an up-to-date `main` and not on a stage's branch:
+are older than your semiPilot: `semipilot status`, `semipilot doctor` and the chat then say "Update needed". On an up-to-date
+`main`, not on a stage's branch:
 
 ```bash
 semipilot init --harness claude      # or copilot
@@ -80,6 +80,10 @@ limit is announced on the screen with the time.
 **It was started inside an agent's chat.** That agent's shell cuts long commands off and then retries on its own. Use a terminal of
 your own.
 
+**"… holds the tests of T1 and T2".** Every task is checked before the later ones exist, so each needs a test file of its own. The
+test-writer mixed them twice. Run `semipilot` again; does it keep happening, add to `AGENTS.md`: "Acceptance tests: one new test file
+per task, never in an existing test file."
+
 ## The request
 
 **"Review the changes", but the editor shows none.** They are committed on the stage's branch. Read the draft request, or
@@ -110,9 +114,6 @@ failure_patterns:
 ```
 
 ## A single change run by hand
-
-**Tests miss a key that is set under `environment:`.** `go`, `run`, `approve` and `resume` do not read that setting; only a stage does. Set the
-value in your shell, or build the change with `/semipilot <change>`.
 
 `semipilot status` names the next command. A refusal names the file and the fix. The stop reasons are listed in
 [stop-reasons.md](../skills/semipilot/references/stop-reasons.md).

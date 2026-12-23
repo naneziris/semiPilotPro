@@ -39,6 +39,7 @@ from .config import (INSTRUCTION_CANDIDATES, Layout, instructions_file, kb_comma
                      sync_excludes)
 from . import guard
 from . import openspec as openspec_mod
+from . import ready as ready_mod
 from . import review as review_mod
 from . import risk as risk_mod
 from . import usage as usage_mod
@@ -148,6 +149,15 @@ class Git:
     def show_file(self, ref: str, path: str) -> Optional[str]:
         """A project file's content at `ref`, or None when it does not exist there."""
         r = subprocess.run(["git", "show", f"{ref}:{self.prefix}{path}"], cwd=self.repo, capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
+
+    def diff_lines_between(self, a: str, b: str, path: str) -> tuple[int, int]:
+        """Lines added and removed in one file between two commits."""
+        p = self.run("diff", "--numstat", "--relative", a, b, "--", path, check=False).split("\t")
+        return (int(p[0]), int(p[1])) if len(p) > 2 and p[0].isdigit() else (0, 1)
+
+    def show_bytes(self, ref: str, path: str) -> Optional[bytes]:
+        r = subprocess.run(["git", "show", f"{ref}:{self.prefix}{path}"], cwd=self.repo, capture_output=True)
         return r.stdout if r.returncode == 0 else None
 
     def local_branches(self, limit: int = 100) -> list[str]:
@@ -548,6 +558,11 @@ def is_contract_error(errors: str, cfg: dict) -> bool:
 
 
 # =============================================================================== test lock
+# A line that names a test, in the languages semiPilot meets: `def test_x`, `it("x"`, `func TestX`, `t.Run("x"`, `@Test`,
+# or a line that is only the name (a formatter puts a long one below its `it(`).
+TEST_LINE = re.compile(r"""\b(?:def|fn|func|function|void|it|test|describe|context|scenario|Run)\b|^\s*[@"'`]""", re.IGNORECASE)
+
+
 class TestLock:
     def __init__(self, repo: Path, patterns: list[str]):
         self.repo = repo
@@ -578,6 +593,17 @@ class TestLock:
 
 
 # =============================================================================== prompts
+SPLIT_TESTS = """
+
+## Your tests are written, but not one file per task
+
+{files}
+
+Each task is checked before the later ones exist, so the first task in such a file can never pass. Split these files now:
+one new file per task (for example `App.<topic of the task>.test.tsx` next to `App.test.tsx`), this wins over the project's own
+layout. Move the tests as they are, with the imports and helpers they need. A file that was in the repository before keeps
+only its own tests. Change nothing else.
+"""
 LEGACY_NAMES = {"plan-fidelity-critic": "spec-critic"}  # loop role/prompt names before 0.2.1
 
 
@@ -1069,8 +1095,9 @@ class Loop:
                                  "its own test, so the evidence names one scenario per test")
         problems = [] if self.stage.get("planning") else c.approval_problems()  # the plan is part of what you approve
         if problems:
-            raise PreflightError(f"{rel}: {problems[0]}. Have it reviewed with `semipilot spec critique "
-                                 f"{self.feature}`, then approve it with `semipilot spec approve {self.feature}`.")
+            raise PreflightError(f"{rel}: {problems[0]}. Build it with `semipilot {self.feature}`: a "
+                                 "critic reads it and you approve it there. (By hand: `semipilot spec critique "
+                                 f"{self.feature}`, then `semipilot spec approve {self.feature}`.)")
         declared, _ = c.risk()
         try:
             risk_mod.declared_risk({"risk": declared or ""})
@@ -1395,6 +1422,7 @@ class Loop:
         crit = self.check_spec()
         self.check_knowledge_layer()
         self.check_tree(stack=stack)
+        self.make_ready()
         self.log(f"{self.feature}: OpenSpec change, {len(crit)} tagged scenario(s), approval valid, tree clean")
 
         # temporary progress for the preflight logs
@@ -1438,6 +1466,25 @@ class Loop:
         finally:
             self.finish()
         return self.progress.stop_reason
+
+    def make_ready(self) -> None:
+        """`ready:` and `environment:` for a change built outside a stage (a stage asks the person, and sets its own hook).
+        Without this its checks miss what the config names, and that looks like broken code."""
+        if self.cfg.get("_ready") or not ready_mod.configured(self.cfg):
+            return
+        missing = ready_mod.problems(self.cfg, self.repo, say=self.log)
+        if missing:
+            raise PreflightError(f"not yet: {missing[0]['name']}. {missing[0]['fix']}")
+        self.cfg["_ready"] = self.settle
+
+    def settle(self) -> bool:
+        """A check failed: was something not running? True when it is there again, so the check is worth another go."""
+        names = list((self.cfg.get("environment") or {}).get("names") or {})
+        before, started = [os.environ.get(n) for n in names], []
+        missing = ready_mod.problems(self.cfg, self.repo, say=lambda m: (started.append(m), self.log(m)))
+        if missing:
+            raise HaltRun("not_ready", f"not yet: {missing[0]['name']}. {missing[0]['fix']}")
+        return bool(started) or before != [os.environ.get(n) for n in names]
 
     def begin_run(self) -> None:
         """The run's branch (a new one; in a stage the stage's), checkpoint, decisions file and runner."""
@@ -1514,6 +1561,7 @@ class Loop:
                                  f"any local branch). Start one with `semipilot go {self.feature}`.")
         branch = cp[0]
         self.check_approval_still_holds(branch)
+        self.make_ready()
         if self.git.current_branch() != branch:
             if self.git.is_dirty():
                 raise PreflightError(f"the run is on branch {branch}, but you are on {self.git.current_branch()} with "
@@ -1823,8 +1871,30 @@ class Loop:
                              plan_tasks=[{k: t[k] for k in ("id", "title", "expected_files", "acceptance_checks", "interfaces") if k in t}
                                          for t in self.plan["tasks"]],
                              test_patterns=self.cfg["tests"]["patterns"], **self.kl_context())
+        self.write_tests(prompt, "test-writer")
+        shared = self.shared_test_files()
+        if shared:
+            self.log("tests of several tasks in one file: " + ", ".join(shared) + " → the test-writer splits them")
+            lines = [f"- `{f}`: " + "; ".join(f"{t} has {', '.join(refs)}" for t, refs in by.items()) for f, by in shared.items()]
+            self.write_tests(prompt + SPLIT_TESTS.format(files="\n".join(lines)), "test-writer-split")
+            shared = self.shared_test_files()
+            new = [f for f in shared if self.git.show_file(self.progress.base_commit, f) is None]
+            if new:
+                self.reset_tree("tests of several tasks in one file")
+                raise HaltRun("tests_shared", f"{new[0]} holds the tests of {' and '.join(shared[new[0]])}, also after a second try. "
+                                              "The first of these tasks could never pass its checks")
+        self.lock.lock()
+        sha = self.git.commit(self.commit_message("acceptance tests (locked)", kind="test"), exclude=self.managed())
+        self.progress.tests_commit = sha
+        self.log(f"locked {len(self.lock.checksums)} test file(s) at {sha[:8]}")
+        self.save()
+        self.red_check(crit)
+        self.save()
+
+    def write_tests(self, prompt: str, label: str) -> None:
+        """One call of the test-writer. Only its test files stay."""
         snap = self.local_snapshot()
-        res = self.runner.run("test-writer", prompt, "test-writer")
+        res = self.runner.run("test-writer", prompt, label)
         self.restore_local(snap, "the test-writer")
         self.guard_branch("the test-writer")
         q = blocked_question(res.text)
@@ -1837,23 +1907,49 @@ class Loop:
             self.git.restore_paths(self.progress.base_commit, non_test)
             self.progress.warnings.append(f"test-writer touched non-test files, reverted: {', '.join(non_test)}")
         self.enforce_protect(self.progress.base_commit, "the test-writer")
-        self.lock.lock()
-        sha = self.git.commit(self.commit_message("acceptance tests (locked)", kind="test"), exclude=self.managed())
-        self.progress.tests_commit = sha
-        self.log(f"locked {len(self.lock.checksums)} test file(s) at {sha[:8]}")
-        self.save()
-        self.red_check(crit)
-        self.save()
+
+    # Which task a test file belongs to: the acceptance refs its tests are named after.
+    def refs_in(self, text: str) -> set[str]:
+        """The plan's acceptance refs that name a test in this file; when no test does, those anywhere in it. A ref can be an
+        ordinary word (`save`), and that word in a comment or a call makes it no test of that task. The longest ref
+        counts: `test_add_twice` is not `test_add`."""
+        checks = {str(c.get("name")) for c in self.cfg["checks"]}
+        refs = {r for t in self.plan["tasks"] for r in t["acceptance_checks"]} - checks - {""}
+        if not refs:
+            return set()
+        named = re.compile("|".join(re.escape(r) for r in sorted(refs, key=len, reverse=True)))
+        tests = "\n".join(line for line in text.splitlines() if TEST_LINE.search(line))
+        return set(named.findall(tests)) or set(named.findall(text))
+
+    def refs_of_file(self, f: str) -> set[str]:
+        try:
+            return self.refs_in((self.repo / f).read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            return set()
+
+    def shared_test_files(self) -> dict[str, dict[str, list[str]]]:
+        """Files the test-writer wrote new tests of more than one task into: {file: {task: its refs}}. The first of those
+        tasks would be checked with tests of code that does not exist yet. A ref that several tasks have is no problem as
+        long as one task has all of the file's."""
+        out = {}
+        for f in self.git.changed_files(self.progress.base_commit):
+            if self.is_managed(f) or not self.lock.matches(f) or not (self.repo / f).exists():
+                continue
+            new = self.refs_of_file(f) - self.refs_in(self.git.show_file(self.progress.base_commit, f) or "")
+            if not new or any(new <= set(t["acceptance_checks"]) for t in self.plan["tasks"]):
+                continue
+            by, left = {}, set(new)
+            for t in topo_sort(self.plan["tasks"]):
+                mine = left & set(t["acceptance_checks"])
+                if mine:
+                    by[t["id"]] = sorted(mine)
+                    left -= mine
+            out[f] = by
+        return out
 
     def own_test_files(self, task: dict) -> list[str]:
         """Locked test files that name one of this task's acceptance refs."""
-        refs = set(task["acceptance_checks"])
-        files = []
-        for f in sorted(self.lock.checksums):
-            fp = self.repo / f
-            if fp.exists() and any(r in fp.read_text(encoding="utf-8", errors="ignore") for r in refs):
-                files.append(f)
-        return files
+        return [f for f in sorted(self.lock.checksums) if self.refs_of_file(f) & set(task["acceptance_checks"])]
 
     def red_check(self, crit: list[dict]) -> None:
         """Red before green: with no implementation yet, each task's locked tests must FAIL. A test that already
@@ -2151,58 +2247,69 @@ class Loop:
             msg = (msg + "; " if msg else "") + f"added new test files: {', '.join(new_tests)}"
         return True, msg, extra
 
+    def refs_due(self, task: dict) -> set[str]:
+        """The acceptance refs that have to pass now: this task's and those of the tasks already done."""
+        due = {task["id"]} | {e["id"] for e in self.progress.tasks if e["status"] == "done"}
+        return {r for t in self.plan["tasks"] if t["id"] in due for r in t["acceptance_checks"]}
+
     def task_tests(self, task: dict) -> list[str]:
-        refs = set(task["acceptance_checks"])
-        for e in self.progress.tasks:
-            if e["status"] == "done":
-                refs |= set(next(t for t in self.plan["tasks"] if t["id"] == e["id"])["acceptance_checks"])
-        files = []
-        for f in sorted(self.lock.checksums):
-            fp = self.repo / f
-            if fp.exists() and any(r in fp.read_text(encoding="utf-8", errors="ignore") for r in refs):
-                files.append(f)
+        due, held = self.refs_due(task), self.held_tests(task)
+        files = [f for f in sorted(self.lock.checksums) if f not in held and self.refs_of_file(f) & due]
         new = [f for f in self.git.changed_files(self.last_good_commit())
                if self.lock.matches(f) and f not in self.lock.checksums and not self.is_managed(f)]
         return files + new
 
-    def later_tests(self, task: dict) -> list[str]:
-        """The locked test files of this run that belong only to tasks not built yet. They import code that does not
-        exist yet, so a check of the whole project (tsc, next build, mypy) cannot pass while they are there."""
+    def held_tests(self, task: dict) -> dict[str, Optional[bytes]]:
+        """The test files of this run that cannot pass yet, because they test tasks that are not built: {file: what is
+        there during the check}. None = the file is left out. A file that was there before the run is checked as it was,
+        until its last task is built. Only when an old test in it was changed, and a task with tests in it is due, nobody
+        knows which version holds: then it is left out."""
         if not self.progress.tests_commit:
-            return []
-        added = self.git.run("diff", "--name-only", "--relative", "--diff-filter=A",
-                             f"{self.progress.tests_commit}~1", self.progress.tests_commit, check=False).splitlines()
-        now = set(self.task_tests(task))
-        refs = {r for e in self.progress.tasks if e["status"] != "done" and e["id"] != task["id"]
-                for t in self.plan["tasks"] if t["id"] == e["id"] for r in t["acceptance_checks"]}
-        out = []
-        for f in added:
-            fp = self.repo / f
-            if f in self.lock.checksums and f not in now and fp.exists() \
-                    and any(r in fp.read_text(encoding="utf-8", errors="ignore") for r in refs):
-                out.append(f)
+            return {}
+        before = f"{self.progress.tests_commit}~1"
+        written = self.git.run("diff", "--name-status", "--relative", "--no-renames", "--diff-filter=AM",
+                               before, self.progress.tests_commit, check=False).splitlines()
+        due, out = self.refs_due(task), {}
+        for line in written:
+            status, _, f = line.partition("\t")
+            refs = self.refs_of_file(f) if f in self.lock.checksums else set()
+            if not refs - due:  # everything in it is due, or it names nothing (a helper, a fixture)
+                continue
+            only_added = self.git.diff_lines_between(before, self.progress.tests_commit, f)[1] == 0
+            out[f] = self.git.show_bytes(before, f) if status == "M" and (only_added or not refs & due) else None
+            if refs & due:
+                note = (f"{f} holds tests of several tasks: its new tests ran only when the last of them was built, so the "
+                        "earlier tasks were committed without them")
+                if note not in self.progress.warnings:
+                    self.progress.warnings.append(note)
         return out
 
     @contextlib.contextmanager
-    def without(self, files: list[str]):
-        """Run the block without these files. They are tracked: a run killed in between gets them back on resume."""
+    def without(self, files: dict[str, Optional[bytes]]):
+        """Run the block without these files, or with other content in them. They are tracked: a run killed in between
+        gets them back on resume."""
         away, moved = self.sdir() / "later-tests", []
         try:
-            for f in files:
+            for f, instead in files.items():
                 to = away / f
                 to.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(self.repo / f), str(to))
                 moved.append((to, self.repo / f))
+                if instead is not None:
+                    (self.repo / f).write_bytes(instead)
             yield
         finally:
             for to, back in moved:
                 back.parent.mkdir(parents=True, exist_ok=True)
+                back.unlink(missing_ok=True)
                 shutil.move(str(to), str(back))
 
     def check_task(self, task: dict) -> tuple[bool, str, list[dict]]:
-        tests = self.task_tests(task)
-        with self.without(self.later_tests(task)):
-            return self.checks(task_tests=tests)
+        tests, held = self.task_tests(task), self.held_tests(task)
+        left = tests or [f for f in self.lock.checksums if held.get(f, b"") is not None]
+        only = None if left else [c["name"] for c in self.cfg["checks"] if "{task_tests}" not in str(c.get("cmd", ""))]
+        with self.without(held):  # a test runner without a single test file fails: nothing to run is not a failure
+            return self.checks(task_tests=tests, only=only) if only != [] else (True, "", [])
 
     def final_checks(self) -> None:
         if any(t["status"] != "done" for t in self.progress.tasks):

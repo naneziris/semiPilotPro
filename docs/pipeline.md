@@ -147,11 +147,9 @@ Until it is empty, the chat asks whether a new change replaces something on it, 
 ## Signs that you are on another route
 
 `semipilot spec critique`, `spec approve`, `approve` and `go <change>` build one change step by step, by hand
-([cli.md](cli.md#single-steps)). You do not need them here. Some messages still suggest them:
+([cli.md](cli.md#single-steps)). You do not need them here.
 
 | You see | Do |
 |---|---|
-| propose ends with "run `semipilot spec critique <change>`" | `/semipilot <change>` instead: it runs the same critic, and does not reuse the first one's verdict |
-| `semipilot status` says that for a draft | `/openspec-propose <change>` first |
 | Claude offers to save `explored.md`, or uses `spec approve` and `go` | the project's skills are older than your semiPilot: [troubleshooting](troubleshooting.md#the-chat-suggests-other-steps-than-the-docs) |
 | "Ready for implementation", or `/openspec-apply-change` | `/semipilot <change>` instead: apply skips the critic, your approval and the tests that must fail first |

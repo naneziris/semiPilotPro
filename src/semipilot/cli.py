@@ -48,6 +48,7 @@ from .harness import UnknownHarnessError, get_harness
 from .orchestrator import (HUMAN_GATES, Git, Loop, NeedsAnswers, PreflightError, Progress, parse_questions)
 from .runner import HaltRun
 from .skills_pack import SKILL_DIRS, SKILLS
+from .skills_pack import outdated as outdated_skills
 
 
 def find_repo(start: Path) -> Path:
@@ -172,6 +173,7 @@ def cmd_doctor(a) -> int:
     if harness:
         check(f"skill pack in {SKILL_DIRS[harness.name]}/ ({', '.join(SKILLS)})",
               harness.name in installed, f"run `semipilot init --harness {harness.name}` (or --skills both)")
+    check("skills and semipilot have the same version", not outdated_skills(repo), outdated_skills(repo))
     for h in installed:
         if not harness or h != harness.name:
             info(f"skill pack also installed for {h} ({SKILL_DIRS[h]}/)")
@@ -371,9 +373,11 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
         if not (ch.dir / "proposal.md").exists():
             return "issue only, no proposal yet", "write the proposal with OpenSpec"
         if ch.approval() is None:
-            return "change drafted, not approved", f"semipilot spec critique {slug}, then semipilot spec approve {slug}"
+            if not ch.tasks_md.strip():
+                return "planned: a proposal, no tasks yet", f"in your agent's chat: /openspec-propose {slug}"
+            return "written, not approved", f"semipilot {slug}   (in the chat: /semipilot {slug})"
         if ch.approval_problems():
-            return "changed after approval", f"semipilot spec critique {slug}, then semipilot spec approve {slug}"
+            return "changed after approval", f"semipilot {slug}   (in the chat: /semipilot {slug})"
         ver = ch.verification()
         if ver is not None:
             if ver.get("invalid") or ver.get("approval_hash") != ch.content_hash():
@@ -400,6 +404,9 @@ def cmd_status(a) -> int:
     from .stage import status_lines
     for line in status_lines(repo, cfg):
         say(line)
+    old = outdated_skills(repo)
+    if old:
+        say(old)
     in_stage = {c for s in (repo / ".semipilot" / "stages").glob("*/stage.json") for c in
                 [x["id"] for x in json.loads(s.read_text(encoding="utf-8")).get("changes", [])]}
     feats = [f for f in lay.list_features() if f not in in_stage]
@@ -443,11 +450,13 @@ NEXT_STEP = {
     "replan_requested": ("the plan was sent back with your feedback", "semipilot go {f}"),
     "protected_change": ("an agent changed a protected file or added what looks like a credential; nothing was committed",
                          "read the detail above (it says why and the way forward), then `semipilot go {f}`"),
+    "tests_shared": ("the test-writer put the tests of several tasks in one file, twice", "`semipilot go {f}` writes the tests again; does it keep happening, say in AGENTS.md: one new test file per task"),
+    "not_ready": ("something your checks need is not running, or a key is missing", "see the detail above, then `semipilot go {f}`"),
     "tests_not_red": ("locked tests pass before any implementation exists", "read those tests (they may prove nothing), then `semipilot go {f}` to go on anyway, or sharpen the criteria and start over"),
 }
 
 
-def say_stop(reason: str, feature: str, detail: str = "", report: str = "") -> None:
+def say_stop(reason: str, feature: str, detail: str = "", report: str = "", diff: str = "") -> None:
     what, nxt = NEXT_STEP.get(reason, (reason, "semipilot review {f}"))
     say(f"{'Your turn' if reason in HUMAN_GATES else 'Stopped'}: {what}  [{reason}]")
     if detail and reason != "plan_approval":  # (that one's detail is the Next line below)
@@ -455,7 +464,19 @@ def say_stop(reason: str, feature: str, detail: str = "", report: str = "") -> N
         say(f"  {detail.strip() if reason == 'protected_change' else detail.strip().splitlines()[-1][:300]}")
     if report:
         say(f"Report:  {report}")
+    if diff:
+        say(f"Changes: {diff}")
     say(f"Next:    {nxt.format(f=feature)}")
+
+
+def where_changes(loop: Loop) -> str:
+    """A finished build is committed, so an editor shows no changes: say how to see them."""
+    p = loop.progress
+    if not p or p.stop_reason not in ("completed", "completed_with_blocked") or not p.branch or not p.base_commit:
+        return ""
+    stat = loop.git.stat_between(p.base_commit, p.branch, exclude=loop.managed())
+    return (f"committed on {p.branch}: {stat['files']} files, +{stat['added']} -{stat['removed']}. "
+            f"To see them: git diff {p.base_branch or 'main'}...{p.branch}")
 
 
 def warn_if_inside_agent() -> None:
@@ -503,7 +524,7 @@ def cmd_run(a) -> int:
         say("Ready. Start the run in a plain terminal tab of your own (not inside an agent chat), with the machine awake:")
         say(f"  semipilot go {a.feature}" + ("        # macOS: caffeinate -i semipilot go " + a.feature if sys.platform == "darwin" else ""))
         return 0
-    say_stop(reason, a.feature, loop.progress.stop_detail if loop.progress else "", Layout(repo).rel(loop.report_path))
+    say_stop(reason, a.feature, loop.progress.stop_detail if loop.progress else "", Layout(repo).rel(loop.report_path), where_changes(loop))
     return after_run(loop, reason)
 
 
@@ -533,7 +554,7 @@ def cmd_resume(a) -> int:
         say(f"\nCannot resume: {e}")
         return 1
     say()
-    say_stop(reason, slug, loop.progress.stop_detail if loop.progress else "", Layout(repo).rel(loop.report_path))
+    say_stop(reason, slug, loop.progress.stop_detail if loop.progress else "", Layout(repo).rel(loop.report_path), where_changes(loop))
     return after_run(loop, reason)
 
 
@@ -1079,7 +1100,7 @@ def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
                 return cmd_mr(ns)
             say(f"{cid}: done — read `semipilot review {cid}`, merge {p.branch}, then `semipilot go {cid}` archives it")
             return 0
-        if r in ("quota_exhausted", "auth_failure", "agent_unavailable", "copilot_unavailable", "rolled_back",
+        if r in ("not_ready", "quota_exhausted", "auth_failure", "agent_unavailable", "copilot_unavailable", "rolled_back",
                  "replan_requested", "budget_exhausted"):
             say_stop(r, cid, p.stop_detail)
             if r in ("auth_failure", "budget_exhausted") and not (_interactive() and _ask("Fixed it? Resume now? [y/N] ")
@@ -1480,7 +1501,7 @@ def request_text(argv: list, commands: set) -> Optional[str]:
     if len(rest) > 1 or " " in rest[0].strip() or ISSUE.fullmatch(rest[0]):
         return " ".join(rest).strip()
     from . import openspec as osm
-    try:  # one word that names an OpenSpec change not built yet (`/opsx:propose` wrote it): build that one
+    try:  # one word that names an OpenSpec change not built yet (`/openspec-propose` wrote it): build that one
         if osm.valid_id(rest[0]) and osm.active_dir(find_repo(Path(argv[1] if argv[:1] == ["--repo"] else ".")), rest[0]):
             return rest[0]
     except SystemExit:
@@ -1501,6 +1522,9 @@ def pilot(start: Path, step) -> int:
         return 3
     if step and sys.stdin.isatty() and os.environ.get("CLAUDECODE"):
         warn_if_inside_agent()
+    old = outdated_skills(repo)
+    if old:
+        say(old + "\n")
     p = Pilot(repo, load_config(repo), say=say, ask=_ask_person if sys.stdin.isatty() else None)
     try:
         return step(p)
