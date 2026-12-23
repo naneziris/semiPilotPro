@@ -98,6 +98,10 @@ The kit's `QUICKSTART.md` walks through a first project end to end; this file re
 
 ## Updating later
 
+**Only semiPilot, with one script:** put the unzipped GitHub download (`semiPilotPro-main`, or `semipilot/semipilot-{version}.tar.gz` of this
+package, unpacked) next to your project and run `python3 ../semiPilotPro-main/update.py` in the project. Details: `docs/upgrading.md` in that
+folder. The steps below replace the whole package, OpenSpec included.
+
 Get the newer `fde-offline-<version>.zip` onto the computer. Finish or stop a build that is running.
 
 1. **Replace the folder**, so the PATH from step 2 stays right:

@@ -68,6 +68,7 @@ A big feature? Let explore split it, and save each part as a draft change: `open
 For a small, clear fix you can skip OpenSpec: `/semipilot fix the typo on the login page` (or `semipilot "…"` in a terminal).
 First time through: **[a new project](docs/guide-greenfield.md)** · **[an existing one](docs/guide-brownfield.md)**.
 
+**Updating from a downloaded zip?** Put it next to your project and run [`update.py`](docs/upgrading.md#from-a-downloaded-zip-no-network-no-pip).
 **No GitHub, PyPI or npm on that computer?** Every release has `fde-offline-<version>.zip` on the
 [Releases](https://github.com/naneziris/semiPilotPro/releases) page: semiPilot, OpenSpec and the FDE kit, with
 `INSTALL-OFFLINE.md`. **Starting with a client?** The [FDE kit](fde-kit/) (discovery and problem-statement skills, `AGENTS.md`,

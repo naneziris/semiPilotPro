@@ -105,7 +105,8 @@ def install_skills(project: Path, harness: str, force: bool = False, names: Opti
         action = "update" if dest.exists() else "write"
         if dest.exists():
             shutil.rmtree(dest)
-        shutil.copytree(src, dest, ignore=IGNORE)
+        # `copy`, not `copy2`: with the old file date git can miss a file that changed and kept its size (0.9.5 -> 0.9.6)
+        shutil.copytree(src, dest, ignore=IGNORE, copy_function=shutil.copy)
         report.append((action, dest))
     for name in RETIRED if names is None else ():
         if (dest_root / name / "SKILL.md").exists():

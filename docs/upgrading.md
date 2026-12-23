@@ -1,5 +1,35 @@
 # Upgrading
 
+## From a downloaded zip (no network, no pip)
+
+1. On GitHub: **Code → Download ZIP**. Bring the zip to the computer.
+2. Unzip it and put the folder **next to your project**. Delete an older `semiPilotPro-main` there first.
+
+   ```
+   Projects/
+     projectA/
+     semiPilotPro-main/
+   ```
+
+3. In the project, on an up-to-date main branch and with no build running:
+
+   ```bash
+   cd Projects/projectA
+   python3 ../semiPilotPro-main/update.py          # Windows: py ..\semiPilotPro-main\update.py
+   ```
+
+4. Start Claude Code or Copilot again.
+
+The script says what it will do and asks first. The `semipilot` command then starts from that folder (a copy installed with pipx or pip is
+removed), and the project's skills, hooks and OpenSpec schema get the same version, also when that is an older one. Your config,
+`AGENTS.md` and code stay as they are. It offers to commit its files.
+
+- **Keep the folder**: `semipilot` starts from there. Moved it? Run `update.py` again.
+- **Several projects**: run it in each. There is one `semipilot` command per computer, so all of them should use the same folder.
+- **OpenSpec** is not in the GitHub zip. It comes with the [offline package](../offline/INSTALL-OFFLINE.md) and stays as it is.
+
+A project that does not use semiPilot yet: `../semiPilotPro-main/bin/semipilot init --harness claude` once, then the script.
+
 ## To 0.9.6
 
 ```bash
