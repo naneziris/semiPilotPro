@@ -100,7 +100,7 @@ def run_reviewer(loop) -> None:
     max_findings = int(cfg.get("max_findings", 20))
     prompt = loop.prompt("reviewer", feature=loop.feature, risk=(p.risk or {}).get("effective", "low"),
                          spec_path=loop.spec_rel, questions_path=loop.questions_rel, decisions_path=loop.decisions_rel,
-                         plan_path=loop.lay.rel(loop.lay.implementation_plan(loop.feature)), base=p.base_commit[:12],
+                         plan_path=loop.lay.rel(loop.lay.plan_to_read(loop.feature)), base=p.base_commit[:12],
                          head=head[:12], state_path=loop.lay.rel(loop.lay.root), tasks=tasks,
                          signals="\n".join(f"- {s}" for s in sig) or "- nothing unusual", max_findings=str(max_findings),
                          **{k: v for k, v in loop.kl_context().items() if k == "knowledge"})

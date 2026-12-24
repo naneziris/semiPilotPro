@@ -49,12 +49,15 @@ claude,github-copilot --scope project`, commit, start the agent again.
 
 ## A change was not built
 
-The request and `semipilot status` give the reason; `.semipilot/stages/<stage>/stuck/<change>.md` says what was tried.
+The request and `semipilot status` give the reason; `.semipilot/runs/stage-<stage>-stuck/<change>.md` says what was tried (on the
+computer that built it). Run `semipilot` again: with nothing changed it goes on from its tests and finished tasks; when you change the
+specs, the tests whose scenarios stayed the same are kept.
 
 | Reason | What it means, and what helps |
 |---|---|
 | `failing: <tests>` | Three attempts did not pass. Often the test expects something the spec never said: say it in the next request |
 | `it turned out to be risky (<files>)` | Its plan touches a path under `autonomy.escalate`. The next stage shows you that plan. Do you trust the path? Take it out of the list |
+| `BLOCKED: <test file> … is wrong` | Another agent looked at the locked test and found it right, or could not tell. Read the test and its scenario, and say which one counts |
 | `it needs an answer: …` / `BLOCKED: …` | Put the answer in the next request |
 | `it needs <another change>` | That one was not built |
 | `it breaks an existing check` | Its own tests pass, but something else broke: usually a real conflict with what exists |

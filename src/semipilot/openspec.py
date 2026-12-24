@@ -31,7 +31,7 @@ import re
 import shlex
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -54,6 +54,7 @@ _REQ = re.compile(r"^###\s+Requirement:\s*(.+?)\s*$")
 _SCEN = re.compile(r"^####\s+Scenario:\s*(.+?)\s*$")
 _BOX = re.compile(r"^(\s*[-*]\s+)\[([^\]]*)\](\s+)(.*)$")
 _ITEM_ID = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+")
+_FACT = re.compile(r"^\s+[-*]\s+\**(Files|Checks|Creates|Needs)\**\s*:\**\s*(.*)$", re.IGNORECASE)
 
 
 class OpenSpecError(Exception):
@@ -85,6 +86,8 @@ class TaskItem:
     text: str
     done: bool
     line: int       # 0-based line index in tasks.md
+    body: str = ""  # the whole item: its line and those below it, without the facts
+    facts: dict = field(default_factory=dict)  # what the build needs, from its `Files:`, `Checks:`, `Creates:` and `Needs:` lines
 
 
 # ----------------------------------------------------------------------------- locating changes
@@ -361,14 +364,31 @@ class Change:
 
     # ------------------------------------------------------------------ tasks.md
     def task_items(self) -> list[TaskItem]:
-        items = []
+        items: list[TaskItem] = []
+        fact = None
         for i, line in enumerate(self.tasks_md.split("\n")):
             m = _BOX.match(line)
             if not m:
+                if line.startswith("#"):
+                    fact = None
+                elif items and line[:1].isspace() and line.strip():
+                    f = _FACT.match(line)
+                    if f:
+                        fact = f.group(1).lower()
+                        items[-1].facts[fact] = f.group(2).strip()
+                    elif fact and not re.match(r"^\s+[-*]\s", line):
+                        items[-1].facts[fact] += " " + line.strip()
+                    elif fact and fact == "creates" and re.match(r"^\s+[-*]\s+`", line):
+                        items[-1].facts[fact] += " " + line.strip()
+                    else:
+                        fact = None
+                        items[-1].body += "\n" + line.strip()
                 continue
+            fact = None
             text = m.group(4).strip()
             idm = _ITEM_ID.match(text)
-            items.append(TaskItem(idm.group(1) if idm else f"L{i + 1}", text, m.group(2).strip().lower() == "x", i))
+            items.append(TaskItem(idm.group(1) if idm else f"L{i + 1}", text, m.group(2).strip().lower() == "x", i,
+                                  text[idm.end():] if idm else text))
         return items
 
     def set_done(self, done_ids: set) -> bool:

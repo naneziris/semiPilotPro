@@ -48,10 +48,20 @@ skills/             the Agent Skills pack — also the source of kb.py and the k
 5. Transient/unknown-once → reset the tree, back off, retry the same call. Fatal/quota → `HaltRun`. A sustained
    outage trips the breaker → `HaltRun("agent_unavailable")`.
 6. The orchestrator verifies the effect (branch, test lock, scope, diff size, checks) and decides: commit, retry with
-   the errors, test-fixer, or block.
+   the errors, test-fixer, or block. A `BLOCKED:` that names a locked test of this change goes to the test-fixer first
+   (`repair_test`): it judges the claim, and its correction is a commit of its own, with a line in the report.
+
+## The plan
+
+`taskplan.py` turns `tasks.md` into the plan when its open items have `Files:` and `Checks:`, and `validate_plan` accepts the result.
+Then there is no planner call and no plan critic: the spec critic and the person read that list. Otherwise the planner makes the plan
+as before, and `implementation-plan.md` shows it.
 
 ## State
 
+- **While a change is built** its `semipilot/` folder has the working files below. **When it is archived**, `record.py` moves them to
+  `.semipilot/runs/<run>/` (not in git) and leaves `record.json`: the same keys, only what `metrics` and `eval` read. Everything that
+  reads them goes through `record.read`, which also understands changes archived before 0.9.9.
 - `implementation-progress.json` (in the change's `semipilot/` folder) is the checkpoint: tasks with status, attempts, commit,
   blocked reason, diff stats; budget used; infra summary; the test lock's checksums; critique history.
 - `plan.json` lives in `state_dir` during the run (outside the repository) and is copied into that folder at

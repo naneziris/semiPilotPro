@@ -367,7 +367,8 @@ task_categories:
   logic: {about: "rules and calculations without a screen", paths: ["**/lib/**", "src/**/*.ts"]}
   setup: {about: "configuration, scripts and tooling", paths: ["*.config.*", "package.json", "scripts/**", ".github/**", "tsconfig*.json"]}
 
-# Who reads a plan before it is built, per risk tier. Scripts check every plan first (sizes, files, that every scenario is
+# Who reads a plan of the planner before it is built, per risk tier. (A plan taken from tasks.md was read by the spec critic and by
+# you: see `openspec.plan_from_tasks`.) Scripts check every plan first (sizes, files, that every scenario is
 # covered). plan-fidelity-critic: does the plan build what the specs say? plan-critic: is it a good plan?
 plan_critics:
   low: []
@@ -526,6 +527,8 @@ openspec:
   validate: true           # preflight runs `openspec validate <id>`; false only where the CLI cannot be installed
   strict: false            # true: `openspec validate --strict` (warnings fail too)
   require_tasks_coverage: true   # every open tasks.md item must be covered by a plan task (`covers`)
+  plan_from_tasks: true    # tasks.md with `Files:` and `Checks:` per item is the plan; false: the planner and its critic always run
+  tidy_on_archive: true    # an archived change keeps a short record.json; checkpoint, plan and report stay on this computer
   eval_on_archive: true    # `semipilot archive` also makes an eval task from the archived change
 
 # Trial semipilot in a team repository without committing it: semipilot's own files (.semipilot/, the skill pack,

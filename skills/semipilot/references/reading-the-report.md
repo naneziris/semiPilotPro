@@ -1,6 +1,6 @@
 # Reading `report.md`
 
-Every change of a stage has one: `openspec/changes/<id>/semipilot/report.md` (`semipilot review <id>` prints it). Read it
+Every change of a stage has one: `semipilot review <id>` prints it, on the computer that built the change. Read it
 in this order: the order of its sections is the order of risk. A change built light has no report; its proof is
 `verification.json` next to it and its commits.
 
@@ -33,7 +33,5 @@ Built so that the first ten minutes of the review go to the right places.
 | **9. Warnings** | Locked-test edits that were reverted, out-of-scope files within tolerance, test-fixer contract edits (**review these**), tests already green before the code, refs no test names, tree resets, tool calls the permission rules refused (per role). | A test-fixer edit must only change imports/names/signatures — check it. Refused tool calls: did the agent need something it may not do? Do that step yourself. |
 | **10–11** | Next steps and a PR description draft. | For a single change run by hand. In a stage the request is already open. |
 
-Files next to the report: `open-questions.md` (the answers), `implementation-plan.md` (tasks,
-interfaces, the cards it updates), `plan.json`, `rejection-log.md`, `implementation-progress.json`
-(checkpoint), and per-call logs in `.semipilot/runs/<run-id>/` (git-ignored; each log has the prompt, the agent's
-answer, stdout, stderr and the classification).
+A finished change has the report in `.semipilot/runs/<run-id>/` (git-ignored), with `plan.json`, the checkpoint, and one log per call
+(the prompt, the agent's answer, stdout, stderr and the classification). In git it leaves `record.json`: tasks, attempts, cost, verdict.

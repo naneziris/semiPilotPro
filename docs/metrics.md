@@ -8,8 +8,8 @@ semipilot metrics --write    # the same into .semipilot/metrics.md
 semipilot metrics --json     # the rows, for your own charts
 ```
 
-The numbers come from each change's checkpoint (`implementation-progress.json`). It is committed on the branch
-and reaches the base branch with the merge, so run `metrics` on the base branch to see every merged change. The
+The numbers come from each change's `record.json` (while it is built: its checkpoint, `implementation-progress.json`). It
+reaches the base branch with the merge, so run `metrics` on the base branch to see every merged change. The
 file is regenerated, never appended to, so two branches never conflict over it. In private mode the checkpoints
 stay local, and so do the metrics.
 

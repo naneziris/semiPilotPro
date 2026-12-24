@@ -56,6 +56,20 @@ answer only `BLOCKED: <the question, in plain words>` and write nothing else.
 - **`tasks.md` is the plan the person reads.** Agents build it item by item, in that order, and tick each item when its
   checks pass: write each item so a reviewer can tell what it delivers and where (files, functions), and keep the order a
   builder can follow.
+- **For a `full` build, `tasks.md` is also the plan the scripts work with.** Below every item, indented by two spaces:
+  ```
+  - [ ] 1.1 <what it delivers and where; how to verify it>
+    - Files: `src/a.ts`, `src/b.ts`
+    - Checks: `<ref>`, `<ref>`
+    - Creates: `name(arg: Type): Result`
+    - Needs: none
+  ```
+  `Files`: every file of code or configuration the item creates or changes, at most {max_files}, exact paths, and only files you
+  looked at or that will be new. An agent that touches others is stopped. No test files, no cards. Several items may name the same
+  file. `Checks`: the refs of the scenarios (`[check: <ref>]`) that pass when the item is done. Every ref stands in exactly one item: the
+  first one after which it can pass. `Creates`: public names that are new or change, with their full signature. The tests are written
+  against them before the code exists, so be exact. Leave it out when there are none. `Needs`: the items it builds on; left out = the
+  item before it. An item without a scenario of its own belongs to the item that needs it.
 - Name capabilities after the area of the product; with a knowledge layer, after its tags where one fits. Reuse an
   existing capability instead of adding a near-duplicate.
 - A later change may rely on an earlier one of the stage: say so in its Impact.

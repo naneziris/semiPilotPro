@@ -71,7 +71,7 @@ def main() -> int:
     calls_path = os.environ.get("FAKE_AGENT_CALLS")
     if calls_path:
         with open(calls_path, "a") as f:
-            f.write(json.dumps({"argv": argv, "dialect": "claude" if claude else "copilot", "prompt": prompt[:12000],
+            f.write(json.dumps({"argv": argv, "dialect": "claude" if claude else "copilot", "prompt": prompt[:40000],
                                 "stdin": claude}) + "\n")
 
     step = {"exit": 0, "stdout": "OK"}

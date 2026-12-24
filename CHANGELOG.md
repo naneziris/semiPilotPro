@@ -4,6 +4,27 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.9.9] — 2026-12-24
+
+Less in the request, and less to pay. In one project two thirds of the cost was planning, and 2,000 of a request's 4,700 lines were
+semiPilot's own files.
+
+### Changed
+- **`tasks.md` is the plan.** Its items say which files they change (`Files:`) and which scenarios they make true (`Checks:`), and where it
+  helps `Creates:` and `Needs:`. A script turns that into the plan, so no planner reads all the code a second time to retell it, and no
+  critic reads the retelling. The spec critic checks the new lines. A list without them, or one the scripts refuse, goes to the planner as
+  before (`openspec.plan_from_tasks: false`: always).
+- **A finished change leaves about 30 lines** (`record.json`) instead of its checkpoint, plan, report and what was tried. Those are on the
+  branch while it builds and on your computer afterwards. `stage.json` is a third as long. `metrics` and `eval` give the same numbers, also
+  for changes archived earlier.
+
+### Fixed
+- **A wrong locked test no longer ends a build.** When the implementer stops because of one, the test-fixer looks at it without the code
+  in the tree. It corrects the test, or says why it is right; then the question goes to you as before. No test can be removed that way,
+  the correction is a commit of its own, and the report asks you to read it.
+- **Changing the specs of a stuck change no longer throws all its tests away.** They come back, and the test-writer changes only those whose
+  scenario changed, with the reason why the build got stuck.
+
 ## [0.9.8] — 2026-12-24
 
 ### Added

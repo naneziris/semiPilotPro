@@ -288,7 +288,8 @@ def test_archive_after_merge(hsc):
     hsc.git("checkout", "-q", "main")
     hsc.git("merge", "-q", "--no-ff", "-m", "merge", "feat/calc")
     moved = hsc.do(lambda: changes.archive(hsc.repo, hsc.cfg, FEATURE, log=lambda *_: None))
-    assert moved.name.endswith("-calc") and (moved / "semipilot" / "report.md").exists()
+    assert moved.name.endswith("-calc") and (moved / "semipilot" / "record.json").exists()
+    assert not (moved / "semipilot" / "report.md").exists() and list(hsc.repo.glob(".semipilot/runs/calc-*/report.md"))
     assert "[check: test_add]" in (hsc.repo / "openspec" / "specs" / "calc" / "spec.md").read_text()
     from semipilot import metrics
     rows = metrics.collect(hsc.repo)

@@ -1,6 +1,6 @@
 # Gate 1 checklist (OpenSpec change)
 
-Work through all eight. A change fails Gate 1 if any item fails; report all failures in one verdict so the author
+Work through all of them. A change fails Gate 1 if any item fails; report all failures in one verdict so the author
 fixes them in one round.
 
 ## 1. Observable, tagged scenarios
@@ -48,6 +48,14 @@ fixes them in one round.
 - tasks.md has roughly ≤ 8 tasks, each plausibly ≤ 5 files.
 - **Reject when larger**, with a proposed first slice ("Slice 1: Addition and Multiplication; move Division to a
   second change").
+- With `Files:` / `Checks:` lines below the items (`Delivery: interactive` needs none), no planner comes after you. Look at the
+  code and check, item by item:
+  - `Files:` names every file the item must change, also the caller, the type or the configuration that has to change with it, and the
+    existing ones exist.
+  - Each ref stands in one item, and can pass when that item and the ones before it are built.
+  - `Creates:` has the signatures the scenarios need, and no two items or design.md say something different about one.
+- **Reject when** a file is missing without which the item cannot work, a ref stands in an item after which it cannot pass, or a
+  signature contradicts design.md. Not for a file that is merely unnecessary.
 
 ## 8. Risk tier
 - proposal.md has `## Risk` whose first word is `low`, `medium` or `high`, followed by one sentence on what the tests
@@ -70,5 +78,5 @@ fixes them in one round.
   test written first would keep honest.
 
 ## Not reasons to reject
-Wording preferences, formatting, a different but equally valid scope split, or anything the planner can decide
-(names, files, algorithms). Put those in *Notes for the reviewer* if they matter.
+Wording preferences, formatting, a different but equally valid scope split, or anything the builder can decide
+(private names, algorithms, one file more or less than you would touch). Put those in *Notes for the reviewer* if they matter.

@@ -29,9 +29,9 @@ the specs once they are. Everything it adds is checked mechanically ([openspec.m
 | 3. Hand over | **you**: `/semipilot <name>` | a stage of that one change |
 | 1–3 instead, for small clear things | **you**: `/semipilot …`; then the scoper (an edit, or 1–4 changes), at most three questions, and the drafter (OpenSpec's propose workflow) | the same files |
 | 5. Critique | gate critic, a fresh process | APPROVED, or what has to change |
-| 6. Plan the risky one | planner, critics | files, interfaces and checks for each item of `tasks.md`, which stays the plan you read |
+| 6. Plan | a script | `tasks.md` is the plan: every item says its files, interfaces and checks. Only when that is incomplete a planner and a critic do it |
 | 7. Approve | **you**: `y` | one approval per change, pinned to a hash of its files |
-| 8. Build, full | planner → critics → test-writer → implementer per task → reviewer | one commit per task, a report |
+| 8. Build, full | test-writer → implementer per task → reviewer | one commit per task, a report |
 | 8. Build, light | builder, then `verify` | one commit, a proof |
 | 9. Archive | OpenSpec, on the branch | the deltas in `openspec/specs/`, an eval task |
 | 10. Request | the program | one draft request, pushed |
@@ -50,7 +50,7 @@ Every scenario heading ends with `[check: <ref>]`, naming the test (or `lint` / 
 the contract that lets the middle run unattended:
 
 - a change with an untagged scenario is not built;
-- the planner may only use tagged refs, and coverage is checked **both ways** (every ref covered by a task, every task's refs
+- the plan may only use tagged refs, and coverage is checked **both ways** (every ref covered by a task, every task's refs
   real);
 - the test-writer names one test after each ref;
 - each task's test run is scoped to the test files containing its refs (`{task_tests}`).
@@ -62,11 +62,11 @@ the contract that lets the middle run unattended:
 | scoper | read | your words, the project | an edit, or the stage: changes, risk, questions, packages, later |
 | drafter | write, kept only in the change folders | the scope, your answers, objections | the OpenSpec changes |
 | gate critic | read | one change, the checklist | APPROVED or REJECTED |
-| planner | read | the change, the code, resolved knowledge | the plan |
-| plan-fidelity critic, plan critic | read | the plan and the change; conventions, sizing, contracts | accept, or issues |
+| planner | read | the change, the code, resolved knowledge | the plan, when `tasks.md` is not enough for one |
+| plan-fidelity critic, plan critic | read | with a planner only: the plan and the change; conventions, sizing, contracts | accept, or issues |
 | test-writer | write | scenarios, interfaces, test conventions | locked tests, one file per task |
 | implementer | write | **one task only**, the names of the locked tests | code and the module's card |
-| test-fixer | write | an import or signature error in a locked test | a minimal, logged fix, never an assertion |
+| test-fixer | write | an import or signature error in a locked test, or the implementer's claim that a test is wrong | a minimal, logged fix; or "the test is right" |
 | builder | write | one small change, or an edit | tests and code of a light build |
 | reviewer | read | the whole diff of a change | advice: a rubric, findings, what to read first |
 | chore | write | one finding (`semipilot chore` only) | one small fix |

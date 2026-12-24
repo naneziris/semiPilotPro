@@ -64,11 +64,10 @@ openspec/changes/<id>/
     semipilot/
         approval.json              your approval, with a hash of every file above
         critique.md                what the critic said
-        implementation-plan.md     per item of tasks.md: the files, interfaces and checks the agents use
         decisions.md               every assumption that was made. Read it first
-        report.md                  what was built, with the evidence
         verification.json          the proof of a light build
-        rejection-log.md, plan.json, implementation-progress.json
+        record.json                a finished build in short: tasks, attempts, cost, verdict
+        (while it builds: the checkpoint, plan and report; afterwards they are in .semipilot/runs/, not in git)
 openspec/changes/archive/<date>-<id>/             the same, once it is built
 harness-evals/<id>/                               the change as a task for `semipilot eval`
 ```

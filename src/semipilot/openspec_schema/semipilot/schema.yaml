@@ -247,6 +247,13 @@ artifacts:
         its own, create the rest as a change of its own with only a proposal.md, and say so to the user.
       - semiPilot: the loop ticks a box only when the planner's task that covers it is verified by the checks and
         committed - write each item so a reviewer can tell which part of the delta it delivers.
+      - semiPilot: this list is the plan the build works with. Below every tracked task, indented by two spaces, plain bullets:
+        `- Files: ` every file of code or configuration it creates or changes, exact paths in backticks (at most ~5; no tests, no
+        cards; check that existing ones exist; several tasks may name the same file). `- Checks: ` the refs of the scenarios
+        (`[check: <ref>]`) that pass when it is done; every ref in exactly one task, the first after which it can pass.
+        `- Creates: ` (only when there are any) new or changed public names with their full signature: the tests are written
+        against them before the code exists. `- Needs: ` (optional) the tasks it builds on; left out = the task before it.
+        Without `Files` and `Checks` an extra agent has to read everything again and plan.
       - semiPilot: when the project has module cards (`docs/cards/`), say in a task which card it changes and what, but never
         write a step for `kb.py index` or `manifest.json`, and no task of its own for cards: semiPilot does that part itself.
       - Group related tracked tasks under ## numbered headings

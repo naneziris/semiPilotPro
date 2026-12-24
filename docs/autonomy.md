@@ -53,7 +53,7 @@ first.
 
 ## The report
 
-`openspec/changes/<id>/semipilot/report.md` of every full build, also the source of its section in the request:
+`semipilot review <id>` prints the report of every full build. It is also the source of its section in the request:
 
 | Part | What it tells you |
 |---|---|

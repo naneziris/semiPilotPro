@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import openspec as osm
+from . import record
 from .config import Layout
 
 
@@ -254,13 +255,7 @@ def verification_problems(repo: Path, c: "osm.Change") -> tuple[list[str], list[
 
 # ----------------------------------------------------------------------------- archive
 def run_checkpoint(c: "osm.Change") -> Optional[dict]:
-    p = c.sp_dir / "implementation-progress.json"
-    if not p.exists():
-        return None
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except ValueError:
-        return None
+    return record.read(c.sp_dir)
 
 
 def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=print, on_branch: bool = False) -> Path:
@@ -315,6 +310,8 @@ def archive(repo: Path, cfg: dict, change_id: str, plain: bool = False, log=prin
     moved = osm.archived_dir(repo, change_id)
     if not moved:
         raise ChangeError(f"`openspec archive {change_id}` reported success but no archived folder was found")
+    if (cfg.get("openspec") or {}).get("tidy_on_archive", True):
+        record.finish(repo, cfg, moved / osm.SP_SUBDIR)
     return moved
 
 
