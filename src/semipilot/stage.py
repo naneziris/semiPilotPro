@@ -43,6 +43,7 @@ from . import forge, guard, ready
 from . import openspec as osm
 from . import review as review_mod
 from . import risk as risk_mod
+from . import size
 from .activity import spent
 from .config import Layout, instructions_file, knowledge_layer_present
 from .harness import UnknownHarnessError, get_harness
@@ -737,7 +738,7 @@ class Pilot:
         listed = backlog(self.repo, but=s.follows)  # what `follows` left is in the request already
         for _ in range(3):
             res = r.run("scoper", self.prompt(
-                "stage-scope", request=text, context=context, max_changes=limit, errors=errors, answers=self.answers(),
+                "stage-scope", request=text, context=context, max_changes=limit, max_lines=size.limit(self.cfg) or 1000, errors=errors, answers=self.answers(),
                 product=self.product(), max_later=int(self.scfg.get("max_later", 5)),
                 backlog="\n".join(f"- {i['title']}: {i['summary']}" for i in listed) or "(nothing)",
                 escalate=", ".join(f"`{p}`" for t in ("medium", "high") for p in (esc.get(t) or [])) or "(none)"), "scope")
@@ -1141,7 +1142,22 @@ class Pilot:
                              "tasks": [first_line(t.text, 140) for t in osm.find(self.repo, c["id"]).task_items()],
                              "folder": f"{osm.CHANGES_DIR}/{c['id']}/"} for c in todo],
                 "packages": s.packages, "later": [l["title"] for l in s.later], "covers": s.data.get("covers") or [], "missing": missing,
-                "openspec": bool(s.data.get("adopted"))}
+                "too_big": self.too_big(), "openspec": bool(s.data.get("adopted"))}
+
+    def tasks(self, c: dict) -> int:
+        ch = osm.find(self.repo, c["id"])
+        return len(ch.task_items()) if ch else 0
+
+    def too_big(self) -> str:
+        """Before the build, when splitting costs nothing yet."""
+        why = size.too_big(self.repo, self.cfg, sum(self.tasks(c) for c in self.s.todo()))
+        if not why:
+            return ""
+        if self.s.data.get("adopted"):
+            cid = self.s.todo()[0]["id"]
+            return why + (f" To split it: do not approve, and in your agent's chat: /openspec-explore {cid}, \"split this into changes of at "
+                          "most 6 tasks and save each as a change of its own\".")
+        return why + " To make it smaller, answer: only the first useful part, the rest later."
 
     def proposal(self, missing: list[dict] = ()) -> list[str]:
         s, todo = self.s, self.s.todo()
@@ -1176,6 +1192,8 @@ class Pilot:
         notes = [n for c in todo for n in c.get("notes") or []]
         if notes:
             L += ["", "  The reviewer wants you to know:"] + [f"    • {n}" for n in notes]
+        big = self.too_big()
+        L += ["", f"  {big}"] if big else []
         for m in missing:
             L += ["", f"  Before it can build: {m['name']}. {m['fix']}"]
         for c in todo:
@@ -1293,6 +1311,12 @@ class Pilot:
                 self.say(f"{at}: left out, {c['reason']}")
                 s.save()
                 continue
+            full = self.request_is_full(c) if c["status"] != "building" else ""
+            if full:
+                c.update(status="skipped", reason=full)
+                self.say(f"{at}: left out, {full}")
+                s.save()
+                continue
             if self.seconds_left() < 60:
                 return self.out_of_time()
             self.say(at)
@@ -1307,10 +1331,25 @@ class Pilot:
                 self.undo(c, problem)
                 self.say(f"{at}: stuck, undone. {c['reason']}")
             else:
-                c.update(status="done", commit=self.git.head())
-                self.say(f"{at}: done")
+                c.update(status="done", commit=self.git.head(), tasks=self.tasks(c), size=size.measure(self.repo, c["start"], "HEAD", self.cfg))
+                self.say(f"{at}: done, {c['size']['read']:,} lines of code to read")
             s.save()
         return None
+
+    def request_is_full(self, c: dict) -> str:
+        """Why the next change belongs in a request of its own. The first one is always built, and so is a correction."""
+        done, most = [x for x in self.s.this_round() if x["status"] == "done" and x.get("size")], size.limit(self.cfg)
+        if not done or not most or int(self.s.round) > 1:
+            return ""
+        read, tasks = sum(x["size"]["read"] for x in done), sum(x.get("tasks") or 0 for x in done)
+        more = round(read / tasks * self.tasks(c)) if tasks and self.tasks(c) else round(read / len(done))
+        if read + more <= most:
+            return ""
+        return f"the request has {read:,} lines of code to read already, and one should stay below {most:,}. It comes next"
+
+    def request_size(self) -> dict:
+        base = _run_git(self.repo, "merge-base", "HEAD", self.s.base)[1].strip()
+        return size.measure(self.repo, base or self.s.base, "HEAD", self.cfg)
 
     def build_full(self, c: dict) -> tuple[Optional[str], Optional[str]]:
         """The loop on the stage's branch. (why to pause, why it is stuck)."""
@@ -1435,8 +1474,8 @@ class Pilot:
             f = self.sections() / f"{c['id']}.json"
             built.append({"title": c["title"], "risk": c["risk"], "verdict": c.get("verdict") or "", "note": c.get("note") or "",
                           **(json.loads(f.read_text(encoding="utf-8")) if f.exists() else {})})
-        text = self.sections() / "mr-description.md"
-        return {"title": s.title, "request": s.url, "branch": s.branch, "base": s.base, "built": built,
+        text, m = self.sections() / "mr-description.md", self.request_size()
+        return {"title": s.title, "size": size.sentence(m), "size_over": size.over(m, self.cfg), "request": s.url, "branch": s.branch, "base": s.base, "built": built,
                 "not_built": [{"title": c["title"], "why": c.get("reason")} for c in s.left()], "packages": s.installed,
                 "later": [l["title"] for l in s.later] + [x["title"] for x in backlog(self.repo)
                                                           if x["title"].lower() not in {l["title"].lower() for l in s.later}],
@@ -1501,13 +1540,16 @@ class Pilot:
 
     def body(self) -> str:
         s, built, left = self.s, self.s.built(), self.s.left()
-        L = [s.why or s.title, ""]
+        m = self.request_size()
+        L = [s.why or s.title, "", f"**To review:** {size.sentence(m)}", ""]
+        L += [size.over(m, self.cfg), ""] if size.over(m, self.cfg) else []
         read_all = [c["title"] for c in built if c["risk"] == "high"]
         if read_all:
             L += [f"**Read every commit of {', '.join(read_all)}.** A mistake there is expensive, and tests would not show it.", ""]
         if built:
-            L += ["| Change | Risk | Build | Reviewer agent |", "|---|---|---|---|"]
-            L += [f"| {c['title']} | {c['risk']} | {c['build']} | {(c.get('verdict') or '-').replace('_', ' ')} |" for c in built]
+            L += ["| Change | Risk | Code to read | Build | Reviewer agent |", "|---|---|---|---|---|"]
+            L += [f"| {c['title']} | {c['risk']} | {(str(c['size']['read']) + ' lines') if c.get('size') else '-'} | {c['build']} "
+                  f"| {(c.get('verdict') or '-').replace('_', ' ')} |" for c in built]
         if left:
             L += ["", "**Not built** (undone: nothing of it is in this request)", ""]
             L += [f"- {c['title']}: {c.get('reason')}" for c in left]
@@ -1544,7 +1586,7 @@ class Pilot:
         self.commit("request open" if url else "ready")
         if url:
             _run_git(self.repo, "push", "-q", self.remote, s.branch, timeout=120)
-        self.say(f"\n{what}")
+        self.say(f"\n{what}\nTo review: {size.sentence(self.request_size())}")
         for c in s.left():
             self.say(f"  Not built: {c['title']} ({c.get('reason')})")
         if url and not problem:

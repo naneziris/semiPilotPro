@@ -85,10 +85,10 @@ def check_project(project: Path) -> None:
     branch = git(project, "branch", "--show-current").strip()
     if branch.startswith(("stage/", "semipilot/")):
         raise Stop(f"{project.name} is on {branch}, a branch semiPilot builds on. Switch to your main branch, then run this again.")
-    mine = [".claude/skills/semipilot*", ".agents/skills/semipilot*", "openspec/schemas/semipilot", ".claude/hooks"]
+    mine = [".claude/skills/semipilot*", ".agents/skills/semipilot*", "openspec/schemas/semipilot", ".claude/hooks", ".gitattributes"]
     dirty = git(project, "status", "--porcelain", "--", *mine)
     if dirty.strip():
-        raise Stop("These files are semiPilot's and will be replaced, but they have changes that are not committed:\n" + dirty.rstrip()
+        raise Stop("semiPilot changes these files, and they have changes of yours that are not committed:\n" + dirty.rstrip()
                    + "\nCommit or undo them, then run this again.")
 
 

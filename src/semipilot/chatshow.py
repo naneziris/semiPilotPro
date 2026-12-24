@@ -51,6 +51,8 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
     notes = [n for c in ch for n in c.get("reviewer_notes") or []]
     if notes:
         L += ["**The reviewer wants you to know:**"] + _bullets(notes) + [""]
+    if o.get("too_big"):
+        L += [f"**Too big?** {o['too_big']}", ""]
     missing = o.get("missing") or []
     L.append("**What you need to do now:** " + ("; ".join(f"{m['name']}: {m['fix']}" for m in missing) if missing
                                                  else "nothing, it starts it itself or it is all there."))
@@ -70,12 +72,15 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
     if o.get("openspec"):
         L.append("**Written with OpenSpec** (`/openspec-propose`); semiPilot checked it and builds it.")
     blocked = any(c.get("objection") for c in ch)
-    return L, ([] if blocked else ["Build it"]) + ["Change something"]
+    smaller = ["Make it smaller"] if o.get("too_big") and not o.get("openspec") else []
+    return L, ([] if blocked else ["Build it"]) + smaller + ["Change something"]
 
 
 def review(o: dict) -> tuple[list[str], list[str]]:
     money = _money(o.get("cost_usd_list_price"), o.get("minutes"))
     L = [f"## Built: {o.get('title')}", "", "All checks pass." + (f" It took {money}." if money else "")]
+    if o.get("size"):
+        L += ["", f"**To review:** {o['size']}" + (f" {o['size_over']}" if o.get("size_over") else "")]
     if o.get("not_built"):
         L += ["", "**Not built:**"] + _bullets(f"{x['title']}: {x.get('why') or ''}" for x in o["not_built"])
     first = []
@@ -122,7 +127,9 @@ SIMPLE = {
 }
 
 # What the chat sends back for each button (`answer`, except approve and drop, which only the person's command does).
-REPLIES = {"Build it": "approve", "Done, go on": "y", "Stop for today": "n", "Go on from there": "y", "Plan it again": "new",
+REPLIES = {"Build it": "approve",
+           "Make it smaller": "Make it smaller: only the first useful part, and the rest goes to later.",
+           "Done, go on": "y", "Stop for today": "n", "Go on from there": "y", "Plan it again": "new",
            "Fix that first": "n", "Build anyway": "y", "Start that": "y", "Not now": "n", "Keep it": "y", "Undo it": "n",
            "Yes": "y", "No": "n", "Yes, throw it away": "drop", "It's merged": "go"}
 

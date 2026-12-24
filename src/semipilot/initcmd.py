@@ -32,6 +32,7 @@ from .detect import Detected, detect
 from .harness import ALIASES, HARNESSES
 from .skills_pack import SKILL_DIRS, install_skills, template
 from . import openspec as osm
+from . import size
 
 LEGACY_FILES = {
     ".github/agents/pilotinloop-planner.agent.md": "PilotInLoop roles are inlined into every call since v0.2",
@@ -276,6 +277,8 @@ def init(repo: Path, force: bool = False, harness: Optional[str] = None,
         report[-1] = ("update", lay.config)
     _write(lay.root / ".gitignore", "runs/\nlast-run\n", report)
     cfg_now = yaml.safe_load(lay.config.read_text(encoding="utf-8")) or {}
+    if not cfg_now.get("private") and (cfg_now.get("size") or {}).get("collapse", True):
+        report.append((size.write_gitattributes(repo), repo / ".gitattributes"))
     if not osm.project_has_openspec(repo) and not cfg_now.get("private") and init_openspec(repo):
         report.append(("write", repo / osm.OPENSPEC_DIR))
     if osm.project_has_openspec(repo):

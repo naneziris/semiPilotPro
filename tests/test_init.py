@@ -51,7 +51,7 @@ def test_init_writes_only_what_is_needed_and_never_overwrites(tmp_path):
     repo = mkrepo(tmp_path, {"pyproject.toml": "[project]\nname='x'\n", ".github/copilot-instructions.md": "# mine\n"})
     d, report, info = init(repo, harness="copilot", knowledge=False)
     written = sorted(str(p.relative_to(repo)) for a, p in report if a == "write")
-    assert written == sorted([".semipilot/config.yaml", ".semipilot/.gitignore"] + [f".agents/skills/{n}" for n in SKILL_NAMES])
+    assert written == sorted([".semipilot/config.yaml", ".semipilot/.gitignore", ".gitattributes"] + [f".agents/skills/{n}" for n in SKILL_NAMES])
     assert info["harness"] == "copilot" and info["instructions"] == ".github/copilot-instructions.md"
     assert (repo / ".github/copilot-instructions.md").read_text() == "# mine\n"  # yours, untouched
     assert not (repo / "AGENTS.md").exists()  # an instructions file already exists

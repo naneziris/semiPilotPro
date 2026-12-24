@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from . import size
 from .runner import HaltRun, Runner
 
 VERDICTS = ("ship", "ship_with_notes", "needs_changes")
@@ -364,6 +365,9 @@ def mr_body(loop, issue: Optional[str] = None) -> str:
     if risk.get("effective"):
         L.append(f"- Risk tier: {risk['effective']}"
                  + (" — the plan was approved by a person before anything was built" if (p.plan_approval or {}).get("at") else ""))
+    if p.base_commit and not loop.stage:
+        m = size.measure(loop.repo, p.base_commit, "HEAD", loop.cfg)
+        L.append(f"- To review: {size.sentence(m)} {size.over(m, loop.cfg)}".rstrip())
     if rv.get("verdict") in VERDICTS:
         L.append(f"- Automated review: {VERDICT_WORDS[rv['verdict']]}" + (f" — {rv['summary']}" if rv.get("summary") else ""))
     n_dec = len(re.findall(r"^## D-", loop.decisions_text(), re.MULTILINE))

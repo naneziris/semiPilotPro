@@ -61,6 +61,7 @@ Draft Changes
   ○ add-session-logging
 ```
 
+- **Keep each piece reviewable**: at most 6 tasks and about 500 lines of code. You have to read it ([why](#how-big)).
 - **Keep drafts short, and do not run propose on all of them now.** Building the first part changes what you want from the third.
 - **The order is yours.** OpenSpec lists drafts by name. `Depends on:` is a note for you and the agents; nothing enforces it.
 
@@ -113,6 +114,23 @@ You: /semipilot
 
 It notices the merge and goes back to `main`. The specs are merged and the change is archived already; both came with the request.
 Then `openspec view`, and the next piece.
+
+### How big
+
+Nobody reviews 5,000 lines. semiPilot counts the lines of **code** for you; tests, specs and lockfiles are counted apart.
+
+| When | What it does |
+|---|---|
+| `/openspec-propose` | aims at 6 tasks and 500 lines at most, and makes the rest a change of its own |
+| before you approve | warns above 8 tasks, or when what was built here before says it will pass 1,000 lines: the moment to split |
+| during the build | leaves the next change of a stage for the next request when this one would pass 1,000 lines |
+| the request | starts with "To review: 640 lines of code to read, in 11 files. Not line by line: 900 of tests, …" |
+
+A single change is always built whole, also when it turns out larger: half a change is no use. The request then says so and names the
+largest files. Your own limits: `size` in `.semipilot/config.yaml` ([configuration](configuration.md#size)).
+
+Reading a larger one: the parts named under *Read first*, then migrations, permissions and login line by line, then commit by commit
+(one per task).
 
 ## Coming back tomorrow
 
