@@ -4,6 +4,20 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.9.8] — 2026-12-24
+
+### Added
+- **A request says how much there is to read**: "640 lines of code to read, in 11 files. Not line by line: 900 of tests, 300 of specs and
+  notes, 7,000 of generated files." Per change too, in the request, the chat and the terminal.
+- **A warning before you approve** when a change has more than 8 tasks, or when what was built in this project before says it will pass
+  1,000 lines, and how to split it. The chat offers *Make it smaller*.
+- **One limit for the whole request** (`size.max_lines`, 1,000 lines of code): a stage leaves its next changes for the next request
+  instead of passing it. Until now four changes of 3,000 lines each were allowed. A single change is still built whole.
+- `semipilot init` marks specs and lockfiles in `.gitattributes`, so GitHub and GitLab show them collapsed (`size.collapse: false` to not).
+
+### Changed
+- `/openspec-propose` and the scoper aim at 6 tasks per change, 500 lines per change and 1,000 per request.
+
 ## [0.9.7] — 2026-12-23
 
 ### Added

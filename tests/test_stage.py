@@ -215,7 +215,7 @@ def test_two_changes_one_approval_one_request_then_merged(sh):
     create = forge_calls(sh.forge_log)
     assert len(create) == 1 and create[0][:2] == ["mr", "create"]
     body = (sh.repo / ".semipilot/runs/stage-calculator-basics-sections/mr-description.md").read_text()
-    assert "| add two numbers | low | full | ship |" in body and "test_mul" in body
+    assert "| add two numbers | low | 2 lines | full | ship |" in body and "test_mul" in body
     assert "semiPilot is done" in sh.notes.read_text()
     assert not sh.git("status", "--porcelain").strip()
 

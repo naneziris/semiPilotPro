@@ -175,3 +175,19 @@ def test_the_files_it_writes_are_new_to_git(up, place):
     t0 = time.time() - 60
     assert up.main(["--yes"]) == 0
     assert (a / ".claude/skills/semipilot/SKILL.md").stat().st_mtime > t0
+
+
+def test_a_project_from_before_0_9_8_gets_the_block_and_keeps_its_own_lines(up, place):
+    _, a = place
+    (a / ".gitattributes").write_text("*.png binary\n")
+    git(a, "commit", "-qam", "as it was")
+    assert up.main(["--yes"]) == 0
+    text = (a / ".gitattributes").read_text()
+    assert text.startswith("*.png binary\n") and "openspec/** linguist-generated" in text
+    assert ".gitattributes" in git(a, "status", "--porcelain")
+
+
+def test_your_uncommitted_gitattributes_stop_it(up, place, capsys):
+    _, a = place
+    (a / ".gitattributes").write_text("mine\n")
+    assert up.main(["--yes"]) == 1 and ".gitattributes" in capsys.readouterr().out

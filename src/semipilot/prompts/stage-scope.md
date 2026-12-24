@@ -33,7 +33,9 @@ What earlier requests left for later, as `title: what it delivers`. It may be ou
 2. **stage** — anything else: 1 to {max_changes} changes. A bug is one change of kind `fix`. Prefer the fewest changes
    that make sense; a single change is the normal case for one behaviour.
 
-Each change is one capability a person can use or a test can prove on its own, at most 8 tasks of at most 5 files. Split
+Each change is one capability a person can use or a test can prove on its own, at most 6 tasks of at most 5 files. **A
+person has to read all the code in one sitting: keep the whole stage below about {max_lines} lines of code (tests not counted, a task is
+often 80 to 150), and put the rest in `later`.** Split
 by capability, not by layer. They are built in the order you list them, on one branch, so a later change may use an
 earlier one: name it in `needs`, and only when it really cannot be built without it (a change whose need failed is left
 out).

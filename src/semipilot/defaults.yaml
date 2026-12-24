@@ -374,6 +374,28 @@ plan_critics:
   medium: [plan-fidelity-critic]
   high: [plan-fidelity-critic]
 
+# How much one request may ask a person to read. Only code counts: tests, specs, notes and generated files do not.
+size:
+  max_lines: 1000                # changed lines of code. Reached: the stage's next changes are left for the next request (0 = no limit)
+  max_tasks: 8                   # more tasks than this: a warning before you approve
+  collapse: true                 # `semipilot init` marks specs and lockfiles in .gitattributes, so a request shows them collapsed
+  generated:                     # also: what your .gitattributes marks linguist-generated or gitlab-generated
+    - "**/*lock.json"
+    - "**/*.lock"
+    - "**/*.lockb"
+    - "**/pnpm-lock.yaml"
+    - "**/npm-shrinkwrap.json"
+    - "**/go.sum"
+    - "**/*.snap"
+    - "**/*.min.*"
+    - "**/*.map"
+    - "**/*.svg"
+    - "**/*.generated.*"
+    - "**/generated/**"
+    - "**/__generated__/**"
+    - "**/__snapshots__/**"
+    - "**/database.types.ts"
+
 guardrails:
   scope_tolerance_extra_files: 2
   max_expected_files_per_task: 5

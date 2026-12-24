@@ -20,6 +20,17 @@ tests:
     - tests/**/*.py
 ```
 
+## `size`
+
+How much one request may ask you to read. Only code counts.
+
+| Key | Default | |
+|---|---|---|
+| `max_lines` | 1000 | changed lines of code. When a stage would pass it, its next changes wait for the next request. `0` = no limit |
+| `max_tasks` | 8 | more tasks: a warning before you approve |
+| `collapse` | true | `semipilot init` keeps a block in `.gitattributes` that shows specs and lockfiles collapsed in GitHub and GitLab |
+| `generated` | lockfiles, snapshots, `**/generated/**`, … | not counted as code. Files your `.gitattributes` marks `linguist-generated` are not either. Setting it replaces the list |
+
 ## Keys
 
 ### `harness`
@@ -249,7 +260,7 @@ anyone measuring the loop. `implementation-progress.json` carries the totals und
 | `max_expected_files_per_task` | 5 | plan validation |
 | `scope_tolerance_extra_files` | 2 | files outside the task tolerated (logged) |
 | `diff_cap_lines_per_task` | 400 | above → task blocked |
-| `diff_cap_lines_per_run` | 3000 | above → run stops |
+| `diff_cap_lines_per_run` | 3000 | above → run stops: a guard against a run gone wrong. What you have to review is limited by `size` |
 | `allow_new_test_files` | true | implementer may add (never modify locked) tests |
 | `stuck_detection` | true | same error signature twice → blocked |
 | `protected_branches` | `[main, master, develop]` | branches that change only through a merge request: the Claude Code hooks block `git push` to them (the loop's agents cannot push at all) |

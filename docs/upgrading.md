@@ -22,7 +22,8 @@
 
 The script says what it will do and asks first. The `semipilot` command then starts from that folder (a copy installed with pipx or pip is
 removed), and the project's skills, hooks and OpenSpec schema get the same version, also when that is an older one. Your config,
-`AGENTS.md` and code stay as they are. It offers to commit its files.
+`AGENTS.md` and code stay as they are. From 0.9.8 on, `.gitattributes` gets a marked block that collapses specs and lockfiles in a
+request. It offers to commit its files.
 
 - **Keep the folder**: `semipilot` starts from there. Moved it? Run `update.py` again.
 - **Several projects**: run it in each. There is one `semipilot` command per computer, so all of them should use the same folder.

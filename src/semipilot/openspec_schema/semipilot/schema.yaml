@@ -242,9 +242,9 @@ artifacts:
       unfinished. A line with no checkbox is not tracked at all.
 
       Guidelines:
-      - semiPilot sizing: at most ~8 tracked tasks, each touching at most ~5 files. If the change needs more,
-        propose a first slice that is useful on its own in this change and leave the rest for a second change
-        (say so in the proposal).
+      - semiPilot sizing: a person reviews the change in one sitting. At most 6 tracked tasks, each touching at most ~5 files,
+        about 500 lines of code together (tests not counted). If the change needs more, propose a first slice that is useful on
+        its own, create the rest as a change of its own with only a proposal.md, and say so to the user.
       - semiPilot: the loop ticks a box only when the planner's task that covers it is verified by the checks and
         committed - write each item so a reviewer can tell which part of the delta it delivers.
       - semiPilot: when the project has module cards (`docs/cards/`), say in a task which card it changes and what, but never
