@@ -18,7 +18,8 @@ Rules:
 - Never weaken, skip or delete a test.
 - When the errors below cannot be fixed inside this task (something is not running or not installed, the cause is in a file you
   may not change, a locked test is wrong), do not try again: stop with the `BLOCKED:` line and name the cause. Another attempt
-  costs money and fails the same way.
+  costs money and fails the same way. For a wrong test name the file, the line and what is wrong: another agent checks it and can
+  correct it.
 - Do not run the full check suite or decide completion; the orchestrator runs the checks. Running the specific
   tests for this task while you work is fine.
 - Do not commit, push, create branches, reset, or clean. The orchestrator owns git.

@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import changes as changes_mod
-from . import forge, guard, ready
+from . import forge, guard, ready, record
 from . import openspec as osm
 from . import review as review_mod
 from . import risk as risk_mod
@@ -172,7 +172,7 @@ class Stage:
     def write(self) -> None:
         self.save()
         self.dir.mkdir(parents=True, exist_ok=True)
-        (self.dir / "stage.json").write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
+        (self.dir / "stage.json").write_text(record.dump(self.data), encoding="utf-8")
 
     def this_round(self) -> list[dict]:
         """The changes of the current round (1 = the stage itself, 2 and up = corrections to its open request)."""
@@ -891,7 +891,8 @@ class Pilot:
         res = r.run("drafter", self.prompt("stage-draft", request=s.request, context=s.data.get("context") or "", errors=errors,
                                            folders=", ".join(f"`{f}`" for f in folders), answers=self.answers(),
                                            ids=", ".join(f"`{c['id']}`" for c in todo), product=self.product(),
-                                           scope=json.dumps(shape, indent=2)), "draft")
+                                           scope=json.dumps(shape, indent=2),
+                                           max_files=self.cfg["guardrails"]["max_expected_files_per_task"]), "draft")
         if self.git.current_branch() != s.branch:
             self.git.checkout(s.branch)
         stray = [f for f in self.git.changed_files(base)
@@ -1058,10 +1059,10 @@ class Pilot:
         while True:
             c = self.retryable()
             if c:
-                self.say(f"\n  Last time {c['title']} got stuck: {c.get('tried') or 'see ' + s.rel + '/stuck/'}\n\n"
+                self.say(f"\n  Last time {c['title']} got stuck: {c.get('tried') or 'see ' + self.stuck_report(c['id'])}\n\n"
                          "  The plan, the tests and the finished tasks are kept.")
                 a = self.ask("\nGo on from there?  y, new (plan it again), or type what to change:  ", "retry", title=c["title"],
-                             why=c.get("tried") or "", report=f"{s.rel}/stuck/{c['id']}.md")
+                             why=c.get("tried") or "", report=self.stuck_report(c["id"]))
                 low = a.lower().rstrip(".!")
                 if low in YES:
                     return self.retry(c)
@@ -1090,6 +1091,10 @@ class Pilot:
                 return self.throw_away()
             if low and low not in YES:
                 self.revise(a)
+
+    def stuck_report(self, cid: str) -> str:
+        """What was tried, on this computer only: the reason is in the request, the rest is for whoever looks into it."""
+        return self.lay.rel(self.lay.runs / f"stage-{self.s.id}-stuck" / f"{cid}.md")
 
     def retryable(self) -> Optional[dict]:
         """The one change that got stuck with a plan and tests, when its approved text is still the same."""
@@ -1183,8 +1188,9 @@ class Pilot:
             if self.has_plan(c["id"]):
                 L += ["", f"  The plan for the risky part ({c['title']}), from tasks.md:"]
                 L += [f"    {first_line(t.text, 140)}" for t in osm.find(self.repo, c["id"]).task_items()]
-                L.append(f"    Read it: {osm.CHANGES_DIR}/{c['id']}/tasks.md (files and interfaces per item: "
-                         f"{self.lay.rel(self.lay.implementation_plan(c['id']))})")
+                extra = self.lay.implementation_plan(c["id"])
+                L.append(f"    Read it: {osm.CHANGES_DIR}/{c['id']}/tasks.md"
+                         + (f" (files and interfaces per item: {self.lay.rel(extra)})" if extra.exists() else ""))
         L += ["", f"  New packages, installed when you approve: {', '.join(s.packages)}"] if s.packages else []
         L += ["", f"  New knowledge areas: {', '.join(s.new_tags)}"] if s.new_tags else []
         L += ["", "  Later: " + "; ".join(l["title"] for l in s.later)] if s.later and int(s.round) == 1 else []
@@ -1332,6 +1338,7 @@ class Pilot:
                 self.say(f"{at}: stuck, undone. {c['reason']}")
             else:
                 c.update(status="done", commit=self.git.head(), tasks=self.tasks(c), size=size.measure(self.repo, c["start"], "HEAD", self.cfg))
+                _run_git(self.repo, "update-ref", "-d", f"refs/semipilot/kept/{c['id']}")  # an earlier try is of no use any more
                 self.say(f"{at}: done, {c['size']['read']:,} lines of code to read")
             s.save()
         return None
@@ -1492,9 +1499,9 @@ class Pilot:
             _run_git(self.repo, "update-ref", f"refs/semipilot/kept/{c['id']}", c["kept"])
         self.git.reset_hard(c["start"])
         self.forget_run(c["id"])
-        d = self.s.dir / "stuck"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / f"{c['id']}.md").write_text(f"# {c['title']}: not built\n\n{problem}\n\n{report}", encoding="utf-8")
+        f = self.repo / self.stuck_report(c["id"])
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"# {c['title']}: not built\n\n{problem}\n\n{report}", encoding="utf-8")
         self.commit(f"undone {c['title']}")
         c.update(status="stuck", reason=telling(problem, 400) if "\n" in problem else problem[:400])
 
@@ -1510,7 +1517,7 @@ class Pilot:
             s.data["status"] = "proposed"
             s.write()
             self.commit("nothing could be built")
-            self.say(f"\nWhat was tried: {s.rel}/stuck/\nRun `semipilot` to change it and try again.")
+            self.say(f"\nWhat was tried: {self.lay.rel(self.lay.runs)}/stage-{s.id}-stuck/\nRun `semipilot` to change it and try again.")
             notify(self.cfg, "semiPilot is stuck", f"{s.title}: nothing could be built.")
             return 2
         self.archive(now)

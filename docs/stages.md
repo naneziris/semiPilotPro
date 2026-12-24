@@ -30,7 +30,7 @@ semiPilot decides and says so in the proposal.
 | | Full build | Light build |
 |---|---|---|
 | For | everything else | one small behaviour in one place, low risk |
-| How | planner → two critics → locked tests that must fail first → a fresh agent per task → your checks after every attempt → reviewer agent | one agent writes tests and code; then scripts prove it |
+| How | the plan from `tasks.md` (or a planner, when the list is incomplete) → locked tests that must fail first → a fresh agent per task → your checks after every attempt → reviewer agent | one agent writes tests and code; then scripts prove it |
 | Proven | tests came first and failed; each task stayed in its files | every scenario has a test, all checks pass, nothing protected was touched |
 
 A light build does not prove that its tests were written before the code. The request says so.
@@ -117,6 +117,10 @@ completely, what was not built and why.
 The specs are already merged into `openspec/specs/` on the branch, so your merge brings code, specs and cards together.
 Nothing is left to do afterwards. Merge commit, squash and rebase all work.
 
+semiPilot's own files stay out of it: while it builds, the checkpoint, plan and report are committed on the branch, so that a build can
+go on after an interruption. The last commit replaces them by one short `record.json` per change (what was built, attempts, cost,
+the reviewer's verdict); the report itself stays on your computer (`semipilot review <change>` prints it).
+
 **Correcting it.** `semipilot "what to change"` while the request is open proposes a correction, builds it on the same
 branch and updates the request. `--drop` during a correction throws away only the correction.
 
@@ -131,8 +135,8 @@ is the slowest part: a second finished stage would only wait behind the first.
 
 ```
 .semipilot/stages/<stage>/stage.json     what was asked, answered, approved, built and left out (committed)
-.semipilot/stages/<stage>/stuck/         what was tried for a change that could not be built
-.semipilot/runs/                         every agent call, and stage-<stage>.log (not committed)
+.semipilot/runs/                         every agent call, the reports, stage-<stage>.log, and in stage-<stage>-stuck/ what was
+                                         tried for a change that could not be built (not committed)
 openspec/changes/<id>/                   each change, until it is archived
 ```
 

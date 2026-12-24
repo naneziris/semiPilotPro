@@ -227,7 +227,7 @@ failure_patterns:
 | `max_iterations` | 30 | implementer calls per run |
 | `wall_clock_seconds` | 21600 | 6 h |
 | `max_critique_rounds` | 2 | rejected plan rounds before `plan_rejected` |
-| `max_contract_fixes_per_task` | 1 | test-fixer passes per task |
+| `max_contract_fixes_per_task` | 1 | test-fixer passes per task: for wrong names, and for a test the implementer says is wrong |
 | `max_cost_usd` | `null` | stop (`budget_exhausted`) once the run's reported cost reaches this; checked before every task |
 | `max_premium_requests` | `null` | the same for Copilot premium requests |
 
@@ -313,6 +313,8 @@ See [openspec.md](openspec.md).
 | `validate` | `true` | preflight and `semipilot spec approve` run `openspec validate <id>`; `false` only where the CLI cannot be installed |
 | `strict` | `false` | `openspec validate --strict` (warnings fail too) |
 | `require_tasks_coverage` | `true` | every open `tasks.md` item must be covered by a plan task's `covers` |
+| `plan_from_tasks` | `true` | `tasks.md` with `Files:` and `Checks:` per item is the plan. `false`: the planner and its critics always run, for example to compare |
+| `tidy_on_archive` | `true` | an archived change keeps `record.json`; checkpoint, plan and report move to `.semipilot/runs/`. `false` keeps them in git |
 | `eval_on_archive` | `true` | every archived change becomes an eval task |
 
 ### `evals`

@@ -105,6 +105,11 @@ class Layout:
     def implementation_plan(self, slug: str) -> Path:
         return self.feature_dir(slug) / "implementation-plan.md"
 
+    def plan_to_read(self, slug: str) -> Path:
+        """The plan for people: `tasks.md`, or the planner's `implementation-plan.md` when one had to be made."""
+        p = self.implementation_plan(slug)
+        return p if p.exists() else self.spec_root(slug) / "tasks.md"
+
     def managed_paths(self, slug: str) -> list[str]:
         """Paths the orchestrator owns; never counted in scope/diff checks, committed as state."""
         return [self.rel(self.feature_dir(slug)) + "/", self.rel(self.runs) + "/"]

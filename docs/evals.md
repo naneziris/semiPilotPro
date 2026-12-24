@@ -106,8 +106,8 @@ records each variant's effective harness and models (`variants`), and every tria
 `cost.premium_request_usd` on Copilot CLI) so the two can stand side by side. Set `cost.premium_request_usd`
 before comparing across harnesses.
 
-**Should the planner go?** OpenSpec's `tasks.md` is now an input to the planner. Whether the planner still earns its
-cost is an eval question: a variant that plans straight from `tasks.md` against `base`, on archived changes.
+**Was it right to drop the planner?** Since 0.9.9 `tasks.md` is the plan when it is complete. In one project the planner and its critic had
+been 23% of the cost. To check it on yours: a variant with `openspec: {plan_from_tasks: false}` against `base`, on archived changes.
 
 ## Reading the result
 

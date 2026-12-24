@@ -342,7 +342,7 @@ def feature_state(lay: Layout, slug: str, cfg: dict) -> tuple[str, str]:
         tier = (p.risk or {}).get("effective")
         if p.stop_reason == "plan_approval":
             return (f"waiting for you: approve the plan ({tier} risk)",
-                    f"read {lay.rel(lay.implementation_plan(slug))}, then `semipilot go {slug}`")
+                    f"read {lay.rel(lay.plan_to_read(slug))}, then `semipilot go {slug}`")
         if p.stop_reason == "task_review":
             waiting = next((t["id"] for t in p.tasks if t.get("review") == "pending"), "a task")
             return (f"waiting for you: review {waiting} ({done}/{len(p.tasks)} tasks done, {tier} risk)",
@@ -444,7 +444,7 @@ NEXT_STEP = {
     "guardrail_violation": ("an agent broke a guardrail and was stopped", "semipilot review {f}, then `semipilot go {f}`"),
     "rolled_back": ("tasks were rolled back", "semipilot go {f}"),
     "plan_approval": ("the plan is ready and waits for your approval (this feature's risk tier asks for it)",
-                      "read implementation-plan.md, then `semipilot go {f}`   (to change it: `semipilot replan {f} -m \"<what to change>\"`)"),
+                      "read the plan (tasks.md, or implementation-plan.md if there is one), then `semipilot go {f}`   (to change it: `semipilot replan {f} -m \"<what to change>\"`)"),
     "task_review": ("a task is done and waits for your review (this feature's risk tier asks for it)",
                     "read the commit named above, then `semipilot go {f}`   (to reject it: `semipilot rollback {f} <task>`)"),
     "replan_requested": ("the plan was sent back with your feedback", "semipilot go {f}"),
@@ -792,7 +792,10 @@ def cmd_review(a) -> int:
         except PreflightError as e:
             say(f"\nCannot run the reviewer: {e}")
             return 1
+    from . import record
     rep = lay.report(slug)
+    if not rep.exists():  # archived: the report is on the computer that built it
+        rep = record.report(repo, lay.feature_dir(slug)) or rep
     if not rep.exists():
         say(f"no report for '{slug}' yet (`semipilot go {slug}` builds it)")
         return 1
@@ -1073,7 +1076,7 @@ def go_change(repo: Path, cfg: dict, cid: str, a) -> int:
             say(f"{cid}: a run was interrupted mid-way — resuming it")
             return cmd_resume(ns)
         if r == "plan_approval":
-            say(f"{cid}: the plan waits for you — {lay.rel(lay.implementation_plan(cid))}")
+            say(f"{cid}: the plan waits for you — {lay.rel(lay.plan_to_read(cid))}")
             if _interactive() and _ask("Approve it and continue? [y/N] ").strip().lower().startswith("y"):
                 return cmd_approve(ns)
             say(f"When you have read it: `semipilot {'go' if _interactive() else 'approve'} {cid}` "

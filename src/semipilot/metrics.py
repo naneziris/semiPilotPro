@@ -3,8 +3,8 @@
     semipilot metrics            the table, newest feature first
     semipilot metrics --write    the same table into .semipilot/metrics.md
 
-The numbers come from each feature's checkpoint (`implementation-progress.json`), which is committed on its run
-branch and arrives on the base branch with the merge. The table is generated, never appended to, so two branches
+The numbers come from each feature's checkpoint (`implementation-progress.json`) while it is built, and from its `record.json`
+once it is archived (record.py). The table is generated, never appended to, so two branches
 never conflict over it; run it on the base branch to see every merged feature.
 
 | Column | From |
@@ -72,26 +72,24 @@ def feature_row(p: dict) -> dict:
     return {"feature": p.get("feature"), "date": when.date().isoformat() if when else "",
             "risk": (p.get("risk") or {}).get("effective") or "", "status": p.get("stop_reason") or "running",
             "tasks": f"{len(done)}/{len(tasks)}", "first_pass": first_pass, "rework": retries + replans,
-            "drift": drift(p.get("warnings")), "plan_to_mr_hours": hours,
+            "drift": p.get("drift") or drift(p.get("warnings")), "plan_to_mr_hours": hours,
             "rejections": {"critics": critic_rejections, "human": replans, "blocked": blocked},
             "review": review or "", "cost_usd": round(float(cost), 2) if cost else None,
             "premium_requests": total.get("premium_requests"), "mr": (p.get("mr") or {}).get("url")}
 
 
 def collect(repo: Path) -> list[dict]:
-    from . import openspec as osm
+    from . import openspec as osm, record
     lay = Layout(repo)
     rows, seen = [], set()
-    paths = [(slug, lay.progress(slug)) for slug in lay.list_features()]
-    paths += [(cid, d / osm.SP_SUBDIR / "implementation-progress.json") for cid, d in osm.list_archived(repo)]
+    paths = [(slug, lay.feature_dir(slug)) for slug in lay.list_features()]
+    paths += [(cid, d / osm.SP_SUBDIR) for cid, d in osm.list_archived(repo)]
     for slug, path in paths:  # keyed by change id: active and archived changes
-        if not path.exists() or str(path) in seen:
+        p = record.read(path) if str(path) not in seen else None
+        if not p:
             continue
         seen.add(str(path))
-        try:
-            row = feature_row(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            continue
+        row = feature_row(p)
         if row.get("status", "").startswith("preflight"):
             continue
         rows.append(row)

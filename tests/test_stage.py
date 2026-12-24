@@ -343,7 +343,7 @@ def test_a_stuck_change_is_undone_what_needs_it_is_skipped_the_rest_is_built(sh)
     files = sh.files()
     assert "calc/sub.py" in files and "calc/add.py" not in files and "tests/test_add.py" not in files
     assert "calc/mul.py" not in files and "it needs add two numbers" in out
-    assert ".semipilot/stages/calculator-basics/stuck/add-add.md" in files
+    assert not any("stuck" in f for f in files)
     body = (sh.repo / ".semipilot/runs/stage-calculator-basics-sections/mr-description.md").read_text()
     assert "Not built" in body and "add two numbers" in body.split("Not built")[1]
     sh.merge()
@@ -868,7 +868,7 @@ def test_the_risky_plan_follows_tasks_md(sh):
     assert code_ == 0, out
     planner = next(c["prompt"] for c in sh.calls() if "Output **only** a JSON object matching" in c["prompt"])
     assert "one task per open item, in the order of `tasks.md`" in planner
-    plan_md = next(sh.repo.glob("openspec/changes/archive/*-add-add/semipilot/implementation-plan.md")).read_text()
+    plan_md = next(sh.repo.glob(".semipilot/runs/add-add-*/implementation-plan.md")).read_text()
     assert "The plan to read is" in plan_md and "> tasks.md 1.1 Add add; verify test_add passes" in plan_md
 
 
@@ -1063,7 +1063,7 @@ def test_an_old_file_two_tasks_have_to_change_waits_for_the_last_one(sh, monkeyp
     assert code_ == 0 and "1 of 1 change built" in out, out
     assert asked(sh, SPLIT) == 1 and asked(sh, "only task T1") == 1
     assert any("its new tests ran only when the last of them was built" in w for w in
-               json.loads(next(sh.repo.glob("openspec/changes/**/implementation-progress.json")).read_text())["warnings"])
+               json.loads(next(sh.repo.glob(".semipilot/runs/add-add-*/implementation-progress.json")).read_text())["warnings"])
 
 
 def test_a_wrong_last_task_still_fails_on_a_file_that_waited(sh, monkeypatch):

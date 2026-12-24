@@ -3,7 +3,7 @@
 Two kinds of evidence:
 
   free     what the logs already say: cost per part (.semipilot/runs/*/calls.jsonl), what the spec critic rejected
-           (git history of critique.md), what the code reviewer found (implementation-progress.json).
+           (git history of critique.md), what the code reviewer found (record.json).
   paid     an experiment: finished features are built again in temporary copies, once as now and once with one part
            changed, and hidden tests decide pass or fail (evals.py). Only parts that change what gets built can be
            measured that way.
@@ -22,6 +22,7 @@ from typing import Callable, Optional
 
 from . import evals
 from . import openspec as osm
+from . import record
 
 MIN_TASKS = 3
 CATEGORY_MIN = 10          # fewer, and only a dramatic difference shows
@@ -128,15 +129,15 @@ def by_category(repo: Path, cfg: dict) -> dict:
     for d in sorted((Path(repo) / osm.CHANGES_DIR).glob("**/semipilot")):
         cid = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", d.parent.name)
         mine = [r for f, rs in calls.items() if f == cid or f.startswith(f"{cid}-") for r in rs]
-        plan, prog, ver = d / "plan.json", d / "implementation-progress.json", d / "verification.json"
-        if plan.exists() and prog.exists():
-            done = {t["id"]: t for t in json.loads(prog.read_text(encoding="utf-8")).get("tasks", [])}
-            for t in json.loads(plan.read_text(encoding="utf-8")).get("tasks", []):
+        plan, built, ver = d / "plan.json", record.read(d), d / "verification.json"
+        if built and (plan.exists() or any(t.get("category") for t in built.get("tasks", []))):
+            done = {t["id"]: t for t in built.get("tasks", [])}
+            for t in (json.loads(plan.read_text(encoding="utf-8")) if plan.exists() else built).get("tasks", []):
                 p = done.get(t["id"]) or {}
                 if p.get("status") != "done":
                     continue
                 own = [r for r in mine if str(r.get("label", "")).startswith(f"{t['id']}-")]
-                rows.append({"category": categories.of(t, cfg), "attempts": int(p.get("attempts") or 1),
+                rows.append({"category": t["category"] if not plan.exists() and t.get("category") else categories.of(t, cfg), "attempts": int(p.get("attempts") or 1),
                              "stronger": any("opus" in str(r.get("model")) and r.get("role") == "implementer" for r in own),
                              "usd": sum(float(r.get("cost_usd") or 0) for r in own), "light": False})
         elif ver.exists():
@@ -168,8 +169,8 @@ def critic_record(repo: Path) -> dict:
 
 def reviewer_record(repo: Path) -> dict:
     found = {"runs": 0, "blocker": 0, "major": 0, "minor": 0}
-    for f in (Path(repo) / osm.CHANGES_DIR).glob("**/semipilot/implementation-progress.json"):
-        rv = (json.loads(f.read_text(encoding="utf-8")).get("review") or {})
+    for d in (Path(repo) / osm.CHANGES_DIR).glob("**/semipilot"):
+        rv = (record.read(d) or {}).get("review") or {}
         if rv:
             found["runs"] += 1
             for x in rv.get("findings", []):
@@ -185,8 +186,8 @@ def features(repo: Path) -> list[dict]:
     out = []
     for d in sorted(root.iterdir()) if root.is_dir() else []:
         cid = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", d.name)
-        prog, ver = d / "semipilot" / "implementation-progress.json", d / "semipilot" / "verification.json"
-        p = json.loads(prog.read_text(encoding="utf-8")) if prog.exists() else {}
+        ver = d / "semipilot" / "verification.json"
+        p = record.read(d / "semipilot") or {}
         v = json.loads(ver.read_text(encoding="utf-8")) if ver.exists() else {}
         if not (p.get("base_commit") or v.get("base_commit")):
             continue

@@ -638,7 +638,7 @@ def from_change(repo: Path, cfg: dict, change_id: str, hidden: bool = True, forc
     ver = c.verification() or {}
     if cp and cp.get("base_commit"):
         base = cp["base_commit"]
-        known_tests = sorted((cp.get("test_lock") or {}).keys())
+        known_tests = sorted(cp.get("tests") or (cp.get("test_lock") or {}).keys())
     elif ver.get("base_commit"):  # built interactively: `semipilot verify` recorded the base and the tests it ran
         base = ver["base_commit"]
         known_tests = sorted({f for fs in (ver.get("check_refs") or {}).values() for f in fs

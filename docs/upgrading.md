@@ -31,6 +31,17 @@ request. It offers to commit its files.
 
 A project that does not use semiPilot yet: `../semiPilotPro-main/bin/semipilot init --harness claude` once, then the script.
 
+## To 0.9.9
+
+With a downloaded zip: the steps above. Finish or merge an open stage first if you can; one that is open goes on.
+
+- **`tasks.md` has two more lines per item**, `Files:` and `Checks:`, and is the plan then. `/openspec-propose` and semiPilot write them. A
+  change without them is planned as before. If you want the planner always: `openspec: {plan_from_tasks: false}`.
+- **An archived change keeps `record.json`** instead of the checkpoint, plan and report, which move to `.semipilot/runs/`. Changes that are
+  archived already stay as they are, and `metrics` and `eval` read both.
+- **A wrong locked test can be corrected** by the test-fixer. The commit is called `correct a wrong locked test`, and the report asks you
+  to read it.
+
 ## To 0.9.6
 
 ```bash
