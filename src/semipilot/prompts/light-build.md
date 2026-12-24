@@ -11,6 +11,7 @@ Read `{rel}/proposal.md`, its `specs/`, `tasks.md` (and `design.md`), and the in
 3. Run the checks: {checks}
 
 Rules:
+- Setup that several test files need goes into a shared test helper; use the ones the project has.
 - Only what the change asks for; match the code around it.
 - Never change anything under `openspec/`: the change is approved as it is, and semiPilot ticks tasks.md.
 - You cannot install packages. Never touch secrets, credentials or deploy configuration.

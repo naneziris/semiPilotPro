@@ -58,3 +58,29 @@ test("shows a build, follows a new one, and opens only its own link", async () =
     assert.equal(view.webview.sent.at(-1).demo, true);
   } finally { office.dispose(); }
 });
+
+test("two requests: the one that needs you comes first, the other one is listed", async () => {
+  const two = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), "office-two-")));
+  const write = (root, d) => {
+    fs.mkdirSync(path.join(root, ".semipilot/runs/chat"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".semipilot/config.yaml"), "");
+    fs.writeFileSync(path.join(root, ".semipilot/runs/chat/state.json"), JSON.stringify({ pid: 5, since: 1, done: null, ...d }));
+  };
+  write(two[0], { asked: { kind: "approve", title: "Goals" } });
+  write(two[1], { doing: "writing the code · implementer · sonnet" });
+  vscode.workspace.workspaceFolders = two.map((d) => ({ uri: { scheme: "file", fsPath: d } }));
+  const office = activate({ extensionUri: { fsPath: path.join(__dirname, "..") }, subscriptions: [] });
+  try {
+    office.alive = async () => true;
+    const view = page();
+    office.resolveWebviewView(view);
+    await office.refresh();
+    const s = view.webview.sent.at(-1);
+    assert.equal(s.mode, "asking");
+    assert.deepStrictEqual(s.others.map((o) => [o.project, o.mode, o.note]), [[path.basename(two[1]), "working", "Writing the code"]]);
+    assert.equal(view.badge.value, 1);
+    write(two[1], { asked: { kind: "question", question: "Which?" } });
+    await office.refresh();
+    assert.equal(view.badge.value, 2);
+  } finally { office.dispose(); }
+});

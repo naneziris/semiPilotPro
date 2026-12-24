@@ -88,6 +88,7 @@
     const bar = byId("bar");
     bar.className = s.mode;
     const heading = s.mode === "asking" ? "semiPilot needs you" : s.title || "semiPilot Office";
+    if (s.others && s.others.length) bar.title = s.project || "";
     const line = el("p", "", s.note || (at ? "" : s.active ? s.active.bubble : ""));
     bar.replaceChildren(el("h1", "", heading), line);
     line.setAttribute("role", "status");
@@ -110,6 +111,14 @@
         const ul = el("ul"), next = c.tasks.findIndex((t) => t.status !== "done");
         c.tasks.forEach((t, i) => ul.append(el("li", t.status === "done" ? "done" : i === next ? "now" : "", t.title)));
         list.append(ul);
+      }
+    }
+    if (s.others && s.others.length) {
+      list.append(el("h2", "beside", "Beside this"));
+      for (const o of s.others) {
+        const p = el("p", o.mode === "asking" ? "needs" : "state", `${o.title || o.project} · ${o.note || "working"}`);
+        p.title = o.project;
+        list.append(p);
       }
     }
     if (s.cost) list.append(el("p", "state", `$${s.cost.toFixed(2)} so far, at list prices`));

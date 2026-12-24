@@ -74,6 +74,10 @@ answer only `BLOCKED: <the question, in plain words>` and write nothing else.
   first one after which it can pass. `Creates`: public names that are new or change, with their full signature. The tests are written
   against them before the code exists, so be exact. Leave it out when there are none. `Needs`: the items it builds on; left out = the
   item before it. An item without a scenario of its own belongs to the item that needs it.
+- **A person reads all of this in one sitting.** Proposal, design and tasks together: at most {max_text} lines, a `fix` or a light build
+  {max_text_small}. Say everything once, in the file where it belongs: what and why in the proposal, a decision and its reason in the
+  design, what to do in the tasks. No design for a change that has nothing to decide; a fix rarely has one. Do not repeat a scenario in other words, and do not
+  describe code that can be read. In the specs, one scenario per behaviour; do not add variants of the same rule.
 - Name capabilities after the area of the product; with a knowledge layer, after its tags where one fits. Reuse an
   existing capability instead of adding a near-duplicate.
 - A later change may rely on an earlier one of the stage: say so in its Impact.
@@ -84,4 +88,4 @@ answer only `BLOCKED: <the question, in plain words>` and write nothing else.
 To fix in the existing drafts (if any). Change only what this asks for:
 {errors}
 
-When the files are written, answer with one line: `DRAFTED`.
+When the files are written, answer with one line: `DRAFTED` (and the `LATER:` lines, when you were asked for them).

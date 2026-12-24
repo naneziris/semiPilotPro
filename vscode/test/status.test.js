@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { read, parseDoing, isWorker, workerPid } = require("../status");
+const { copies, read, parseDoing, isWorker, workerPid } = require("../status");
 const demo = require("../demo");
 
 function project(files) {
@@ -77,4 +77,21 @@ test("the demo shows every desk", () => {
   const roles = new Set(demo.SCENES.map(([, s]) => s.active && s.active.role).filter(Boolean));
   assert.equal(roles.size, 9);
   assert.equal(demo.at(0).active.role, "scoper");
+});
+
+test("the second copy semiPilot made is found from both sides, other worktrees are not", () => {
+  const top = fs.realpathSync(project({ "app/.git/HEAD": "ref: refs/heads/main", "app/web/a": "" }));
+  const app = path.join(top, "app");
+  for (const [name, mark] of [["app-2", { n: 2 }], ["own", null]]) {
+    const own = path.join(app, ".git/worktrees", name), dir = path.join(top, name);
+    fs.mkdirSync(own, { recursive: true });
+    fs.mkdirSync(path.join(dir, "web/.semipilot/runs"), { recursive: true });
+    fs.writeFileSync(path.join(own, "gitdir"), path.join(dir, ".git") + "\n");
+    fs.writeFileSync(path.join(own, "commondir"), "../..\n");
+    fs.writeFileSync(path.join(dir, ".git"), `gitdir: ${own}\n`);
+    if (mark) fs.writeFileSync(path.join(dir, "web/.semipilot/runs/copy.json"), JSON.stringify(mark));
+  }
+  assert.deepStrictEqual(copies(path.join(app, "web")), [{ n: 2, dir: path.join(top, "app-2/web") }]);
+  assert.deepStrictEqual(copies(path.join(top, "app-2/web")), [{ n: 1, dir: path.join(app, "web") }]);
+  assert.deepStrictEqual(copies(os.tmpdir()), []);
 });

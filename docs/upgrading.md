@@ -31,6 +31,21 @@ request. It offers to commit its files.
 
 A project that does not use semiPilot yet: `../semiPilotPro-main/bin/semipilot init --harness claude` once, then the script.
 
+## To 0.12.0
+
+With the steps above, or from a clone: `git pull` in semiPilot's folder, then `update.py` in each project. An open stage goes on.
+
+- **A second request at the same time** needs nothing to set up where git and a lockfile are enough. Other things a fresh copy of your project needs go into
+  `copies.setup` ([configuration.md](configuration.md#copies)). Started from a Claude Code session, it asks for nothing new: the same approvals.
+- **Requests get smaller**: 500 lines of code instead of 1,000 (`size.max_lines`), split before anything is written down. So one wish can
+  become several requests. Your own `size:` in the config counts, as before.
+- **Shared test helpers** go to `tests/helpers/`. Your `tests.patterns` need no change. Tests that exist keep their own setup.
+- **A change that was written down but not built** is no longer in the request. It waits in `.semipilot/runs/drafts/` on that computer, and
+  its title stays on the list of what is left.
+- **Own versions of the prompts**: `test-writer.md` has new `{helpers}` and `{helper_home}`, `stage-scope.md` a new `{per_task}`, `stage-draft.md` new
+  `{max_text}` and `{max_text_small}`.
+- **The VS Code office** is 0.2.0 and shows both requests: package and install it again ([vscode/README.md](../vscode/README.md)).
+
 ## To 0.11.0
 
 With the steps above. Nothing to set up.

@@ -66,10 +66,16 @@ def build_of(calls: list[dict]) -> Optional[dict]:
             "work": _span(work, end[0]["at"]) / 60, "end": _span(end) / 60}
 
 
+def _everywhere(runs: Path) -> list[Path]:
+    """These runs, and those of the project's other copies."""
+    from . import copies
+    return list(dict.fromkeys([runs, *copies.runs(runs.parent.parent)])) if runs.name == "runs" else [runs]
+
+
 def history(runs: Path) -> dict:
     """{"builds": [...], "light": [minutes], "roles": {role: [minutes]}}, oldest first."""
     builds, light, roles = [], {}, {}
-    for f in Path(runs).glob("*/calls.jsonl"):
+    for f in (f for d in _everywhere(Path(runs)) for f in d.glob("*/calls.jsonl")):
         calls = read_calls(f)
         b = build_of(calls)
         if b:

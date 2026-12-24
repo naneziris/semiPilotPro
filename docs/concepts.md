@@ -64,7 +64,7 @@ the contract that lets the middle run unattended:
 | gate critic | read | one change, the checklist | APPROVED or REJECTED |
 | planner | read | the change, the code, resolved knowledge | the plan, when `tasks.md` is not enough for one |
 | plan-fidelity critic, plan critic | read | with a planner only: the plan and the change; conventions, sizing, contracts | accept, or issues |
-| test-writer | write | scenarios, interfaces, test conventions | locked tests, one file per task |
+| test-writer | write | scenarios, interfaces, test conventions | locked tests, one file per task, and shared helpers |
 | implementer | write | **one task only**, the names of the locked tests | code and the module's card |
 | test-fixer | write | an import or signature error in a locked test, or the implementer's claim that a test is wrong | a minimal, logged fix; or "the test is right" |
 | builder | write | one small change, an edit, or a change of the look | tests and code of a light build |

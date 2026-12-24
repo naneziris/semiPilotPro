@@ -48,7 +48,8 @@ It opens by itself when a build starts, and leaves the cursor where it is. Setti
 
 - **Builds started in the chat** (`/semipilot`). One started in a terminal does not write what runs now; you see its changes, shown as paused.
 - **Steps, not tools.** An agent that thinks for four minutes types for four minutes. semiPilot hears from it when it is done.
-- One project per window: the one semiPilot touched last, in an opened folder or directly below it.
+- One request at the desks: the one that needs you, else the one that works. Others in this window, and the second copies semiPilot made of a
+  project, are listed under *Beside this*.
 
 ## For contributors
 

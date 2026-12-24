@@ -38,7 +38,7 @@ class Office {
     this.demoFrom = 0;
     this.sent = "";
     this.known = null; // pid of the build that was seen last; null = not looked yet
-    this.checked = { pid: 0, at: 0, ok: false };
+    this.checked = new Map(); // folder -> is its worker alive
     this.stopped = false;
     this.tick();
   }
@@ -69,9 +69,9 @@ class Office {
   }
 
   // -------------------------------------------------------------- reading
-  /** The project folder in this window that semiPilot touched last. */
-  root() {
-    let best = null;
+  /** Every semiPilot project in this window, with the second copies semiPilot made of it: [{ dir, name }]. */
+  projects() {
+    const found = new Map();
     for (const f of vscode.workspace.workspaceFolders || []) {
       if (f.uri.scheme !== "file") continue;
       const dirs = [f.uri.fsPath];
@@ -81,33 +81,48 @@ class Office {
       } catch { /* not readable: skip */ }
       for (const dir of dirs) {
         if (!fs.existsSync(path.join(dir, ".semipilot", "config.yaml"))) continue;
-        let at = 0;
-        try { at = fs.statSync(path.join(dir, ".semipilot", "runs", "chat", "state.json")).mtimeMs; } catch { /* no build yet */ }
-        if (!best || at > best.at) best = { dir, at };
+        for (const d of [dir, ...status.copies(dir).map((c) => c.dir)])
+          if (!found.has(d)) found.set(d, { dir: d, name: path.basename(d) });
       }
     }
-    return best && best.dir;
+    return [...found.values()];
   }
 
   async alive(root) {
-    const pid = status.workerPid(root), c = this.checked;
+    const pid = status.workerPid(root), c = this.checked.get(root);
     if (!pid) return false;
-    if (c.pid !== pid || Date.now() - c.at > 5000) this.checked = { pid, at: Date.now(), ok: await status.isWorker(pid) };
-    return this.checked.ok;
+    if (c && c.pid === pid && Date.now() - c.at <= 5000) return c.ok;
+    const now = { pid, at: Date.now(), ok: await status.isWorker(pid) };
+    this.checked.set(root, now);
+    return now.ok;
+  }
+
+  /** All of them, the one to show first: what needs you, then what works, then what was touched last. */
+  async all() {
+    const out = [];
+    for (const p of this.projects()) {
+      let at = 0;
+      try { at = fs.statSync(path.join(p.dir, ".semipilot", "runs", "chat", "state.json")).mtimeMs; } catch { /* no build yet */ }
+      out.push({ ...p, at, s: status.read(p.dir, await this.alive(p.dir)) });
+    }
+    const first = (x) => (x.s.mode === "asking" ? 0 : x.s.mode === "working" ? 1 : 2);
+    return out.sort((a, b) => first(a) - first(b) || b.at - a.at);
   }
 
   async refresh() {
     let s;
     if (this.demoFrom) s = demo.at(Date.now() - this.demoFrom);
     else {
-      const root = this.root();
-      s = root ? status.read(root, await this.alive(root))
+      const [top, ...rest] = await this.all();
+      s = top ? { ...top.s, project: top.name, others: rest.filter((x) => x.s.mode !== "idle").map((x) => ({ project: x.name, title: x.s.title,
+            mode: x.s.mode, note: x.s.note || (x.s.active ? x.s.active.bubble : "") })) }
         : { mode: "none", title: "", active: null, since: 0, changes: [], cost: 0, url: "", pid: 0,
             note: "No semiPilot project in this window. Open one, or start the demo with the play button above." };
       this.follow(s.pid);
     }
     this.url = s.url;
-    if (this.view) this.view.badge = s.mode === "asking" && !s.demo ? { value: 1, tooltip: "semiPilot needs you" } : undefined;
+    const need = s.demo ? 0 : [s, ...(s.others || [])].filter((x) => x.mode === "asking").length;
+    if (this.view) this.view.badge = need ? { value: need, tooltip: "semiPilot needs you" } : undefined;
     const { since, ...rest } = s;
     const text = JSON.stringify([rest, this.demoFrom ? Math.round(since / 1000) : since]);
     if (text === this.sent) return;

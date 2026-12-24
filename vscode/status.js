@@ -149,4 +149,31 @@ function workerPid(root) {
   return st && !st.done ? Number(st.pid) : 0;
 }
 
-module.exports = { read, parseDoing, isWorker, workerPid };
+/** The project's other copies that semiPilot made (src/semipilot/copies.py): [{ n, dir }], without this one. */
+function copies(root) {
+  for (let top = root; ; top = path.dirname(top)) {
+    const git = path.join(top, ".git");
+    try {
+      let common = git;
+      if (!fs.statSync(git).isDirectory()) {
+        const own = path.resolve(top, fs.readFileSync(git, "utf8").replace(/^gitdir:\s*/, "").trim());
+        common = path.resolve(own, fs.readFileSync(path.join(own, "commondir"), "utf8").trim());
+      }
+      const inside = path.relative(top, root), out = [{ n: 1, dir: path.join(path.dirname(common), inside) }];
+      let names = [];
+      try { names = fs.readdirSync(path.join(common, "worktrees")); } catch { /* only the project itself */ }
+      for (const name of names) {
+        try {
+          const dir = path.join(path.dirname(fs.readFileSync(path.join(common, "worktrees", name, "gitdir"), "utf8").trim()), inside);
+          const mark = readJson(path.join(dir, ".semipilot", "runs", "copy.json"));
+          if (mark && Number(mark.n) > 1) out.push({ n: Number(mark.n), dir });
+        } catch { /* a worktree that is gone */ }
+      }
+      const real = (d) => { try { return fs.realpathSync(d); } catch { return d; } };
+      return out.filter((c) => real(c.dir) !== real(root)).sort((a, b) => a.n - b.n);
+    } catch { /* not here: one up */ }
+    if (path.dirname(top) === top) return [];
+  }
+}
+
+module.exports = { copies, read, parseDoing, isWorker, workerPid };

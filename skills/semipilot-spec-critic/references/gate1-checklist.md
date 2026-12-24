@@ -45,7 +45,7 @@ fixes them in one round.
 - Decisions that touch a public interface are made, not open.
 
 ## 7. Size
-- tasks.md has roughly ≤ 8 tasks, each plausibly ≤ 5 files.
+- tasks.md has roughly ≤ 6 tasks, each plausibly ≤ 5 files.
 - **Reject when larger**, with a proposed first slice ("Slice 1: Addition and Multiplication; move Division to a
   second change").
 - With `Files:` / `Checks:` lines below the items (`Delivery: interactive` needs none), no planner comes after you. Look at the

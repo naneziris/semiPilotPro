@@ -4,6 +4,30 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and later, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.12.0] — 2027-01-01
+
+Two requests at once, and smaller ones. The typical request of one project had 428 lines of code and 1,941 of tests; 60% of its test lines came before the first
+test, because every file brought its own setup.
+
+### Added
+- **A second request beside the one that is open**: `semipilot new "…"`, or just say it in the chat. It gets a second copy of the project (`<project>-2`, a
+  git worktree, with your `.env` files and installed packages), so you can work it out and approve it while the first one is built. Builds take turns, because they
+  share the test database. A request that changes the same files as one that is not merged waits for that merge; then the new code is brought in
+  and its specs are read once more. `semipilot status`, the chat and the VS Code office show both. `semipilot copies` lists and removes them; `copies` in the config.
+- **Shared test helpers.** The test-writer could only create files that are named like tests. It now creates and reuses helpers (`tests.helpers`), and is told which there are.
+- **The expected size of the whole request, before you approve**: code, tests, and specs, going by what was built in the project before.
+
+### Changed
+- **500 lines of code per request** instead of 1,000. A split that is larger goes back before anything is written down; a change that has too
+  many tasks once it is written down is cut to its first useful part, and the rest goes under *Later*. Your answer counts more than the limit.
+- **Shorter text**: proposal, design and tasks have a limit (`size.max_text`), a fix a lower one.
+- **Small corrections are light builds** more often.
+- Lines per task are compared with changes of the same kind: a task of a fix is a fraction of one of a feature.
+
+### Fixed
+- **A request has only what was built.** The specs of a change that was left out or got stuck are not in it any more; they wait on your
+  computer and are used when the change comes up again.
+
 ## [0.11.0] — 2027-01-01
 
 One small correction of a screen took 78 minutes and $18 for 14 lines of code: specs, a critic, locked tests and a reviewer, for something

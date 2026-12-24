@@ -53,6 +53,10 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
     notes = [n for c in ch for n in c.get("reviewer_notes") or []]
     if notes:
         L += ["**The reviewer wants you to know:**"] + _bullets(notes) + [""]
+    if o.get("expected"):
+        L += [f"**Size:** {o['expected']}", ""]
+    if o.get("overlap"):
+        L += [f"**Same files:** {o['overlap']}", ""]
     if o.get("too_big"):
         L += [f"**Too big?** {o['too_big']}", ""]
     missing = o.get("missing") or []
@@ -175,6 +179,16 @@ REPLIES = {"Build it": "approve", "Do it the short way": "y", "Write specs first
            "Done, go on": "y", "Stop for today": "n", "Go on from there": "y", "Plan it again": "new",
            "Fix that first": "n", "Build anyway": "y", "Start that": "y", "Not now": "n", "Keep it": "y", "Undo it": "n",
            "Yes": "y", "No": "n", "Yes, throw it away": "drop", "It's merged": "go"}
+
+
+def beside(o: dict, others: list[dict]) -> dict:
+    """What goes on in the project's other copies, below everything else."""
+    if not others:
+        return o
+    text = "\n".join(["**Beside this:**", *_bullets(f"{x['title']} (copy {x['copy']}): {x['state']}" for x in others)])
+    o = {**o, "others": others, "show": (o["show"] + "\n\n" + text) if o.get("show") else text}
+    o.setdefault("tell_the_person", "Show `show` to the person now, as it is.")
+    return o
 
 
 def warn(o: dict, sentence: str) -> dict:

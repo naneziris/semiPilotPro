@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[change-id] | approve"
 metadata:
   author: Nikos Aneziris
-  version: "0.11.0"
+  version: "0.12.0"
   suite: semipilot
 ---
 
@@ -54,7 +54,7 @@ failing one, not just the first:
 4. The Impact section is real — named modules own the behaviour; contracts at risk and invariants are listed.
 5. Edge cases the idea implies are scenarios or explicitly out of scope.
 6. design.md has no open question that would change the specs, the approach or the tasks.
-7. Size and plan — roughly ≤ 8 tasks of ≤ 5 files; larger → propose a first slice and a second change. When the items have
+7. Size and plan — roughly ≤ 6 tasks of ≤ 5 files; larger → propose a first slice and a second change. When the items have
    `Files:` and `Checks:` lines, `tasks.md` is what the agents build from and nobody plans after you: check those lines too.
 8. Risk tier — `## Risk` is present, its tier is not lower than the change demands, and its sentence names what the
    tests would not catch.
