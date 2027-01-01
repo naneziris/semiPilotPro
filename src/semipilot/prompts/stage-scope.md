@@ -75,7 +75,7 @@ Output **only** this JSON object (no prose, no Markdown fences):
 {{
   "kind": "stage | look | edit",
   "title": "<the stage in a few words>",
-  "why": "<one sentence: why this size and this split>",
+  "why": "<one sentence: why this size and this split; for `look`: what will look different, in plain words for the person>",
   "questions": [{{"question": "<short, plain>", "default": "<short>", "split": false,
                  "options": [{{"label": "<the default>", "why": "<what it means>"}}, {{"label": "…", "why": "…"}}]}}],
   "changes": [

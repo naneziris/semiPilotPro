@@ -54,15 +54,16 @@ Spacing, sizes, colours, letters, the order of parts that are there already: no 
 more than the change. So it takes a short way:
 
 ```
-/semipilot look: more space between the cards on Today
+/semipilot more space between the cards on Today
 ```
 
-In a terminal: `semipilot "look: …"`. Without `look:` the scoper sees it by itself; with it, nobody has to read the project first.
+1. The scoper sees that it is only the look, and semiPilot proposes the short way. You can have specs written instead.
+2. One agent opens the picture of the screen, if there is one (`docs/product/look`), and changes it.
+3. Scripts look at what it did, and your existing checks run.
+4. You look at it. It is in your project folder already, so a running app shows it. *Keep it*, *Undo it*, or say what to change.
+5. It becomes a request like any other, or a part of the one that is open.
 
-1. One agent opens the picture of the screen, if there is one (`docs/product/look`), and changes it.
-2. Scripts look at what it did, and your existing checks run.
-3. You look at it. It is in your project folder already, so a running app shows it. *Keep it*, *Undo it*, or say what to change.
-4. It becomes a request like any other, or a part of the one that is open.
+`look:` in front of your words skips the first step and its question. You never need it.
 
 | Short way | Normal way |
 |---|---|

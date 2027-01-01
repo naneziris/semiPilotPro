@@ -150,6 +150,10 @@ def look(o: dict) -> tuple[list[str], list[str]]:
 
 
 SIMPLE = {
+    "short": lambda o: ([f"## {o.get('title')}", "", "**This changes only how it looks.** " + str(o.get("why") or ""), "",
+                         "I propose the short way: no specs, one agent changes it, your checks run, and you look at it in your app before it is kept. "
+                         "If it turns out to be more than the look, it goes the normal way and you approve it first."],
+                        ["Do it the short way", "Write specs first", "Change something"]),
     "look": look,
     "ready": lambda o: ([f"**Not yet: {o.get('name')}.** {o.get('fix')}"], ["Done, go on", "Stop for today"]),
     "blocked": lambda o: ([f"**{o.get('title')} needs one answer:** {o.get('question')}", "Or say skip to leave that part out."], []),
@@ -166,7 +170,7 @@ SIMPLE = {
 }
 
 # What the chat sends back for each button (`answer`, except approve and drop, which only the person's command does).
-REPLIES = {"Build it": "approve",
+REPLIES = {"Build it": "approve", "Do it the short way": "y", "Write specs first": "n",
            "Make it smaller": "Make it smaller: only the first useful part, and the rest goes to later.",
            "Done, go on": "y", "Stop for today": "n", "Go on from there": "y", "Plan it again": "new",
            "Fix that first": "n", "Build anyway": "y", "Start that": "y", "Not now": "n", "Keep it": "y", "Undo it": "n",

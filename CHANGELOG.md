@@ -10,9 +10,10 @@ One small correction of a screen took 78 minutes and $18 for 14 lines of code: s
 only a person can judge.
 
 ### Added
-- **A path for changes of the look only.** Spacing, sizes, colours, the order of what is there: say `/semipilot look: more space between the cards`,
-  or just say it, and the scoper sees that it is nothing else. One agent changes it, your existing checks run, and you look at it in your app:
-  *Keep it*, *Change something* or *Undo it*. No specs, no critic, no reviewer.
+- **A path for changes of the look only.** Spacing, sizes, colours, the order of what is there: say what you want as always. semiPilot sees that it is
+  nothing else and proposes the short way; *Write specs first* is one click away. One agent changes it, your existing checks run, and you
+  look at it in your app: *Keep it*, *Change something* or *Undo it*. No specs, no critic, no reviewer. (`look: …` in front skips the
+  proposal.)
 - **Scripts see when it is more than that**: other files than screens and styles, more than 150 lines, a path your project calls risky, or a change
   in handlers, state, links, conditions or shown values. The agent may try to do less; otherwise it is built the normal way, with your
   approval. Settings: `look` in the config, `look.max_lines: 0` = off.

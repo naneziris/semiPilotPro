@@ -775,7 +775,7 @@ class Pilot:
         if scope["kind"] == "edit":
             return self.edit(text, scope, fix)
         if scope["kind"] == "look":
-            return self.look(text, scope["title"], fix)
+            return self.propose_look(text, scope, fix)
         if not fix:
             self.name(scope["title"])
         self.take(scope)
@@ -797,7 +797,7 @@ class Pilot:
         limit = int(self.scfg.get("max_changes", 4))
         context = s.data.get("context") or ""
         if self.not_look:
-            context += f"\n\nIt was tried as a change of the look only, and it is more than that: {self.not_look}. So `kind` is `stage`."
+            context += f"\n\n{self.not_look} So `kind` is `stage`."
         if feedback:
             context += ("\n\nYour proposal was:\n" + json.dumps(s.data.get("scope"), indent=2) + "\n\nThe person answered, and this "
                         f"outranks everything else:\n<answer>{feedback}</answer>\nChange the split only if their answer asks for it; keep "
@@ -1801,6 +1801,23 @@ class Pilot:
         return self.open_request()
 
     # ------------------------------------------------------------------ only the look: no specs, the person's eyes decide
+    def propose_look(self, text: str, scope: dict, fix: bool) -> int:
+        """The scoper sees that it is only the look: semiPilot proposes the short way, the person decides."""
+        why = first_line(str(scope.get("why") or ""), 300)
+        self.say(f"\n{scope['title']}\n  This changes only how it looks{': ' + why if why else '.'}\n"
+                 "  I propose the short way: no specs, one agent changes it, your checks run, and you look at it before it is kept.")
+        a = self.ask("\nDo it the short way?  y, n (write specs first), or type what to change:  ", "short", title=scope["title"], why=why)
+        low = a.lower().rstrip(".!")
+        if low in YES or not low:
+            return self.look(text, scope["title"], fix)
+        if low in ("q", "quit", "exit", "later", "not now"):
+            self.say("Nothing started.")
+            return 3
+        if low in ("n", "no", "specs", "write specs first"):
+            self.not_look = "The person wants specs for this, although it changes only the look."
+            return self.shape(text, fix)
+        return self.shape(f"{text}\n\nAnd: {a}", fix)  # with that it may be more than the look
+
     def look(self, text: str, title: str, fix: bool) -> int:
         s, start = self.s, self.git.head()
         (self.lay.runs / "asked.json").unlink(missing_ok=True)
@@ -1819,7 +1836,7 @@ class Pilot:
             got = self.make_look(text, said, start)
             if isinstance(got, str):  # more than the look: the normal way, and its approval comes before anything expensive
                 self.git.reset_hard(start)
-                self.not_look = got
+                self.not_look = f"It was tried as a change of the look only, and it is more than that: {got}."
                 self.say(f"It is more than the look: {got}.\nSo it is done the normal way, with specs you approve.")
                 return self.shape(text, fix)
             if not got["files"]:

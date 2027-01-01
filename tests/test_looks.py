@@ -71,8 +71,8 @@ def test_one_agent_and_a_look_is_all_it_takes(sh):
 
 def test_the_scoper_can_see_that_it_is_only_the_look(sh):
     agents(sh, made(CARD, CARD_TEST), scopes=[step(stdout=json.dumps({"kind": "look", "title": "Cards further apart"}))])
-    code, out = sh.say("the cards on Today are too close", "y")
-    assert code == 0 and len(sh.calls()) == 2 and sh.current().title == "Cards further apart", out
+    code, out = sh.say("the cards on Today are too close", "y", "y")
+    assert code == 0 and "I propose the short way" in out and len(sh.calls()) == 2 and sh.current().title == "Cards further apart", out
     assert "about\n   150 lines of code" in prompts(sh, "SEMIPILOT SCOPE")[0]
 
 
@@ -211,6 +211,28 @@ def test_a_correction_of_an_open_request(sh):
     assert code == 0 and len(forge_calls(sh.forge_log)) == 2 and len(sh.current().looks) == 2, out
 
 
+ONLY = step(stdout=json.dumps({"kind": "look", "title": "Cards further apart", "why": "More space between the cards."}))
+
+
+def test_the_person_can_have_specs_instead(sh):
+    a = change("add")
+    sh.agents([ONLY, scope(a)], [draft(a)], ["add"])
+    with pytest.raises(st.NeedsPerson, match="Approve"):
+        sh.say("more space", "n")
+    assert not prompts(sh) and "The person wants specs for this" in prompts(sh, "SEMIPILOT SCOPE")[1]
+
+
+def test_an_answer_to_the_proposal_is_read_with_the_wish(sh):
+    agents(sh, made(CARD, CARD_TEST), scopes=[ONLY, ONLY])
+    code, out = sh.say("more space", "only on Today", "y", "y")
+    assert code == 0 and "And: only on Today" in prompts(sh, "SEMIPILOT SCOPE")[1] and "And: only on Today" in prompts(sh)[0], out
+
+
+def test_later_starts_nothing(sh):
+    agents(sh, scopes=[ONLY])
+    assert sh.say("more space", "later")[0] == 3 and clean(sh) and not prompts(sh)
+
+
 def test_it_can_be_switched_off(sh):
     sh.cfg["look"] = {"max_lines": 0}
     sh.save_cfg()
@@ -224,8 +246,11 @@ def test_it_can_be_switched_off(sh):
 
 def test_in_the_chat(chat_sh):  # noqa: F811
     sh = setup(chat_sh)
-    agents(sh, made(CARD, CARD_TEST))
-    out = go(sh, "start", "look: more space between the cards")
+    agents(sh, made(CARD, CARD_TEST), scopes=[ONLY])
+    out = go(sh, "start", "more space between the cards")
+    assert out["kind"] == "short" and "only how it looks" in out["show"] and "More space between the cards." in out["show"]
+    assert out["choices"] == ["Do it the short way", "Write specs first", "Change something"] and out["replies"]["Do it the short way"] == "y"
+    out = go(sh, "answer", "y")
     assert out["kind"] == "look" and out["choices"] == ["Keep it", "Change something", "Undo it"] and out["replies"] == {"Keep it": "y", "Undo it": "n"}
     assert SAID in out["show"] and "+  gap: 16px;" in out["show"] and "Is that what you want?" in out["show"]
     done = go(sh, "answer", "y")

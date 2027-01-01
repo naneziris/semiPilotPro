@@ -73,8 +73,8 @@ its checks pass. Someone who uses OpenSpec without semiPilot reviews the change 
 
 ## Only the look
 
-For spacing, sizes, colours or the order of what is on a screen: `/semipilot look: more space between the cards`. No proposal and no specs. After a few
-minutes the chat asks you to look at it in your app: *Keep it*, *Change something* or *Undo it*. More: [stages.md](stages.md#only-the-look).
+For spacing, sizes, colours or the order of what is on a screen, say what you want as always. semiPilot sees that it is only the look and proposes
+the short way, without specs: *Do it the short way* or *Write specs first*. When the change is there, the chat asks you to look at it in your app: *Keep it*, *Change something* or *Undo it*. More: [stages.md](stages.md#only-the-look).
 
 ## The findings of the reviewer
 
