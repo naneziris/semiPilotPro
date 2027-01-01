@@ -130,7 +130,8 @@ Verified by the orchestrator after every agent call, or built into the command l
 - **Nothing risky is built without its plan in front of you.** A medium or high risk change is approved together with its
   plan. One that only turns out to be risky is left out, not waited for. A plan touching a sensitive path raises the
   risk by itself.
-- **A stuck change leaves nothing behind.** The branch goes back to where the change started; the request lists it.
+- **A stuck change leaves nothing behind in the request.** The branch goes back to where the change started, the request lists it, and what was
+  built stays on a branch of its own on your computer.
 - **Scope and size.** Files outside the task, files owned by another task, and oversized diffs are reverted or block
   the task.
 - **Done means your checks pass** — lint, typecheck, tests, build, as configured — never the agent's opinion. The

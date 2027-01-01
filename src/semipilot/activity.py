@@ -41,6 +41,7 @@ DOING = {
 _lock = threading.Lock()
 _shown: Optional["Activity"] = None   # one line at a time: calls side by side (evals) show the first
 on_change = None                      # called with what runs now, and with "" when it is over (chat.py)
+outlook = None                        # asked once per call for a few words about when the person is needed (forecast.py)
 _spent = 0.0                          # what this process's calls cost so far, as far as the CLI reports it
 
 
@@ -81,6 +82,7 @@ class Activity:
         self.text, self.stop_after, self.every = text, stop_after, every
         self.out = stream if stream is not None else sys.stdout
         self.t0 = time.monotonic()
+        self.ahead = ""
         self._end = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -89,7 +91,7 @@ class Activity:
         total = spent()
         return (f"  {self.text} · {clock(time.monotonic() - self.t0)}"
                 + (f" (stopped at {limit(self.stop_after)})" if self.stop_after else "")
-                + (f" · ${total:.2f} so far" if total else ""))
+                + (f" · ${total:.2f} so far" if total else "") + (f" · {self.ahead}" if self.ahead else ""))
 
     def done(self, mark: str = "✓", cost: Optional[float] = None, note: str = "") -> None:
         """Stop the live line and leave what happened."""
@@ -109,6 +111,11 @@ class Activity:
             if not tty or _shown is not None:
                 return self
             _shown = self
+        if outlook is not None:
+            try:
+                self.ahead = outlook(self.text) or ""
+            except Exception:  # noqa: BLE001
+                pass
         self._thread = threading.Thread(target=self._run, name="semipilot-activity", daemon=True)
         self._thread.start()
         return self

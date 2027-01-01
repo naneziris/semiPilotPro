@@ -71,6 +71,12 @@ its checks pass. Someone who uses OpenSpec without semiPilot reviews the change 
 - **The chat costs usage too.** Every question is a turn. It does not watch the build: it sleeps until semiPilot has something to say.
   A new chat for every feature keeps that small.
 
+## The findings of the reviewer
+
+When the request is ready, the chat lists what the reviewer agent found, the serious ones first, each with a number. *Fix these first* asks
+which ones and sends them back: a correction of the same request, which you approve like any other. Or merge, and leave them. In a terminal:
+`semipilot "fix 1 3"` or `semipilot "fix all"`.
+
 ## A line that shows what it is doing
 
 Claude Code in a terminal can show the running step at the bottom, at no cost. Put this into `.claude/settings.local.json`:
@@ -80,8 +86,12 @@ Claude Code in a terminal can show the running step at the bottom, at no cost. P
 ```
 
 ```
-semiPilot: 3 of 9 tasks · writing the code · 40s
+semiPilot: 3 of 9 tasks · writing the code · 40s · you 14:05–14:20
 ```
+
+The times at the end are when you are needed: for your review, or for your approval while the specs are written. They come from how long this
+project's last 25 builds took, so a new project has none for its first 8. A question can come earlier. "(longer than usual)" means that the
+present step takes longer than it mostly does; the build goes on by itself. How good the estimates are: `semipilot metrics`.
 
 It replaces a status line of your own. Without it: ask "how is it going?".
 

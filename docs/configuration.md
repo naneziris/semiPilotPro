@@ -28,6 +28,7 @@ How much one request may ask you to read. Only code counts.
 |---|---|---|
 | `max_lines` | 1000 | changed lines of code. When a stage would pass it, its next changes wait for the next request. `0` = no limit |
 | `max_tasks` | 8 | more tasks: a warning before you approve |
+| `max_scenarios` | 12 | new scenarios of a low risk change. With more, the drafter is asked once to shorten them or to give a reason, which you see in the proposal. 0 = no limit |
 | `collapse` | true | `semipilot init` keeps a block in `.gitattributes` that shows specs and lockfiles collapsed in GitHub and GitLab |
 | `generated` | lockfiles, snapshots, `**/generated/**`, … | not counted as code. Files your `.gitattributes` marks `linguist-generated` are not either. Setting it replaces the list |
 
@@ -130,6 +131,34 @@ high.
 Who reads a plan before it is built, per risk tier. Scripts check every plan first. Default: `plan-fidelity-critic` at low and medium,
 both at high. Up to 0.7 both read every plan.
 
+### `screens`
+Tests do not see whether a screen looks right. So you do, before you merge, without starting the app.
+
+| Key | Default | |
+|---|---|---|
+| `command` | `null` | takes the pictures: it writes `<name>.png` into the folder in `SEMIPILOT_SCREENS` |
+| `references` | `docs/product/look` | how the screens should look: pictures or pages with the same names (`today.png`, `today.html`) |
+| `when` | web files and styles | only when the request changes one of these |
+| `timeout_seconds` | 300 | then it is ended |
+
+It runs once when a request is ready. The result is one page, `.semipilot/runs/stage-<stage>-screens/compare.html`, with every screen next to its
+reference. When the command fails you read why, and the request opens all the same. It has to start and stop what it needs (the app, a
+browser, a test user) itself. A small script with Playwright does it:
+
+```js
+// scripts/screens.mjs  →  screens: {command: "node scripts/screens.mjs"}
+import { chromium } from "playwright";
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+for (const name of ["today", "goals"]) {
+  await page.goto(`http://localhost:3000/${name}`);
+  await page.screenshot({ path: `${process.env.SEMIPILOT_SCREENS}/${name}.png`, fullPage: true });
+}
+await browser.close();
+```
+
+Use made-up data, never a real person's: agents and everyone with the folder can read the pictures.
+
 ### `notify`
 | Key | Default | |
 |---|---|---|
@@ -155,7 +184,7 @@ How much a change may do without a person. Explained in [autonomy.md](autonomy.m
 | Key | Default | |
 |---|---|---|
 | `agent` | `true` | one read-only `reviewer` call after the last task; its verdict opens the report. Never blocks a run |
-| `max_findings` | 20 | findings kept from the reviewer's answer |
+| `max_findings` | 20 | findings kept from the reviewer's answer. When it had more, the request says how many |
 
 Override the rubric with `.semipilot/roles/reviewer.md`.
 
@@ -228,6 +257,7 @@ failure_patterns:
 | `wall_clock_seconds` | 21600 | 6 h |
 | `max_critique_rounds` | 2 | rejected plan rounds before `plan_rejected` |
 | `max_contract_fixes_per_task` | 1 | test-fixer passes per task: for wrong names, and for a test the implementer says is wrong |
+| `final_repairs` | 1 | every task is done and the full run at the end fails: one try to repair it before the change is undone. 0 = none |
 | `max_cost_usd` | `null` | stop (`budget_exhausted`) once the run's reported cost reaches this; checked before every task |
 | `max_premium_requests` | `null` | the same for Copilot premium requests |
 

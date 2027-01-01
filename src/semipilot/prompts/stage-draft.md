@@ -52,6 +52,10 @@ answer only `BLOCKED: <the question, in plain words>` and write nothing else.
   `Type: fix`.
 - **Scenario names are what the person reads before approving.** Write each as a plain sentence about what will be true
   (`A new user sees at least three programs`), no jargon, then the tag: `[check: <test name>]`.
+- **At most {max_scenarios} new scenarios in a `low` risk change.** A scenario is a rule a person would notice when it breaks. One scenario per
+  rule, not per value, size, theme or device: put the cases into its steps. Do not repeat what an existing spec says. A layout needs one
+  for what is there and in which order, and the picture for the rest. When a change really needs more, add a line to `## Risk`:
+  `More scenarios: <why>`. It is shown to the person.
 - A `fix` starts with the scenario that reproduces the bug: it must fail on today's code.
 - **`tasks.md` is the plan the person reads.** Agents build it item by item, in that order, and tick each item when its
   checks pass: write each item so a reviewer can tell what it delivers and where (files, functions), and keep the order a

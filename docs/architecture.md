@@ -7,6 +7,8 @@ src/semipilot/
                     one branch, undo, archive, the request; light builds and edits; waiting, notifying, keeping awake
   orchestrator.py   the full build of one change: preflight, plan + critique, the tier's gates, locked tests + red check, per-task
                     implement/verify, reviewer stage, report, rollback
+  forecast.py       when the person is needed: parts of past builds from calls.jsonl, a range of clock times, the backtest
+  screens.py        pictures of the finished screens next to their references (`screens.command`)
   risk.py           risk tiers: declared tier, escalation by the plan's paths, which gates a tier adds
   review.py         the reviewer call, its verdict normalised, the report's review packet, the MR description
   usage.py          what a call cost: parsers for each CLI's usage output, the per-role ledger

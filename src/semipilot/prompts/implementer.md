@@ -5,6 +5,7 @@ Task:
 
 Context you may read: `{spec_path}` (the requirements), `{questions_path}`, `{decisions_path}`, the files listed in `expected_files`,
 and any code you need to understand them. {knowledge}
+{look}
 Do not go looking for a plan or other tasks; they are not your concern.
 
 Rules:

@@ -38,12 +38,13 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import activity
 from . import changes as changes_mod
-from . import forge, guard, ready, record
+from . import forecast, forge, guard, ready, record
 from . import openspec as osm
 from . import review as review_mod
 from . import risk as risk_mod
-from . import size
+from . import screens, size
 from .activity import spent
 from .config import Layout, instructions_file, knowledge_layer_present
 from .harness import UnknownHarnessError, get_harness
@@ -134,6 +135,15 @@ def keep_awake(cfg: dict) -> Optional[subprocess.Popen]:
 
 
 # ------------------------------------------------------------------------------- the stage's state
+FIX = re.compile(r"fix\s+(all|\d+(?:[\s,]+(?:and\s+)?\d+)*)[.!]?$", re.IGNORECASE)
+
+
+def finding_line(x: dict) -> str:
+    """One finding of the reviewer in one line, with its place."""
+    where = f" (`{x['file']}`" + (f" line {x['line']}" if x.get("line") else "") + ")" if x.get("file") else ""
+    return f"{str(x.get('severity') or 'minor').title()}: {x.get('note')}{where}"
+
+
 class Stage:
     def __init__(self, repo: Path, data: dict):
         self.repo = Path(repo)
@@ -302,6 +312,7 @@ class Pilot:
         self.live, self.asking = live, {}
         self.say = say
         self._ask = ask
+        activity.outlook = lambda text: forecast.short(self.repo, text, time.time())
         self.sleep = sleep_fn
         self.git = Git(self.repo)
         self.lay = Layout(self.repo)
@@ -393,6 +404,17 @@ class Pilot:
     def answers(self) -> str:
         return "\n".join(f"- {q['q']} -> {q['a']}" for q in self.s.qa) or "(none)"
 
+    def many_scenarios(self, c: dict) -> tuple[int, str]:
+        """(how many new scenarios, when they are more than a low risk change should have; the reason the proposal gives)."""
+        most = int((self.cfg.get("size") or {}).get("max_scenarios") or 0)
+        ch = osm.find(self.repo, c["id"])
+        if not most or not ch or c["risk"] in RISKY:
+            return 0, ""
+        new = [x for x in ch.scenarios(self.cfg["preflight"]["criterion_tag_regex"]) if x.operation == "ADDED"]
+        f = ch.dir / "proposal.md"
+        why = re.search(r"^[\s*-]*More scenarios\**:\**\s*(\S.*)$", f.read_text(encoding="utf-8"), re.MULTILINE) if f.exists() else None
+        return (len(new), why.group(1).strip() if why else "") if len(new) > most else (0, "")
+
     def product(self) -> str:
         """The block that ties every change to what the product is for: the problem statement and the journey."""
         st = self.scfg
@@ -404,6 +426,7 @@ class Pilot:
                   "Every change must serve a need the problem statement names, and fit the journey: where the user reaches it from "
                   "and where they go next. A request the problem statement does not support, or a screen nobody can reach, is a "
                   "problem to raise, not to build quietly."]
+        L += [x for x in [screens.words(self.repo, self.cfg)] if x]
         return "\n".join(L)
 
     # ------------------------------------------------------------------ finding where things stand
@@ -465,6 +488,9 @@ class Pilot:
         s = self.s = self.active()
         if not s or (s.status == "open" and self.was_merged(s)):
             return self.start(text)
+        picked = FIX.match(text.strip()) if s.status == "open" else None
+        if picked:  # "fix 1 3" / "fix all": what the reviewer found, by the numbers the person was shown
+            return self.fix(picked.group(1))
         if s.status == "open":
             if self.ask(f'Add this to the open request "{s.title}"? [Y/n] ', "confirm").lower().startswith("n"):
                 self.say("Then merge that one first: one stage at a time. Say it again after the merge.")
@@ -481,6 +507,40 @@ class Pilot:
         self.revise(text)
         return self.propose()
 
+    def findings(self) -> list[dict]:
+        """What the reviewer found in what is built, the serious ones first, numbered. Without those already sent back to be fixed."""
+        sent, out = {k for keys in (self.s.data.get("sent_back") or {}).values() for k in keys}, []
+        for c in self.s.built():
+            f = self.sections() / f"{c['id']}.json"
+            for i, x in enumerate(json.loads(f.read_text(encoding="utf-8")).get("findings") or [] if f.exists() else []):
+                if f"{c['id']}:{i}" not in sent:
+                    out.append({**x, "key": f"{c['id']}:{i}", "change": c["title"]})
+        out.sort(key=lambda x: review_mod.SEVERITIES.index(x["severity"]) if x.get("severity") in review_mod.SEVERITIES else 9)
+        return [{"n": n, **x} for n, x in enumerate(out, 1)]
+
+    def fix(self, which: str) -> int:
+        """The findings the person picked become a correction of the open request. Like any correction it is proposed first."""
+        s, all_ = self.s, self.findings()
+        if not all_:
+            raise StageError("the reviewer found nothing that is still open. Say what to change in your own words.")
+        want = {x["n"] for x in all_} if which.lower() == "all" else {int(n) for n in re.findall(r"\d+", which)}
+        wrong = want - {x["n"] for x in all_}
+        if wrong:
+            raise StageError(f"there is no finding {', '.join(map(str, sorted(wrong)))}: they go from 1 to {len(all_)}")
+        picked = [x for x in all_ if x["n"] in want]
+        self.to_branch(s)
+        s.data["round"] = int(s.round) + 1
+        s.data["sent_back"] = {**(s.data.get("sent_back") or {}), str(s.round): [x["key"] for x in picked]}
+        before = self.git.head()
+        try:
+            return self.shape("Fix these findings of the review, and nothing else:\n" + "\n".join(
+                f"- {x['change']}: {finding_line(x)}" + (f" Suggested: {x['suggestion']}" if x.get("suggestion") else "")
+                for x in picked), fix=True)
+        finally:
+            if s.status == "open" and self.git.head() == before:  # nothing came of it: they are open again
+                s.data["sent_back"].pop(str(s.round), None)
+                s.save()
+
     def go_on(self) -> int:
         """`semipilot` alone: the next step of the stage that is open, else the next stage."""
         s = self.s = self.active()
@@ -490,6 +550,7 @@ class Pilot:
             self.say(f"{s.title}: waits for your review.\n  {s.url or 'branch ' + s.branch}\n")
             self.say("Merge it, then run `semipilot` again.")
             self.say('Something wrong in it?  semipilot "what to change"')
+            self.say_findings()
             return 0
         self.check_setup()
         if s.status in ("approved", "building", "paused"):
@@ -541,6 +602,7 @@ class Pilot:
                 shutil.rmtree(self.repo / osm.CHANGES_DIR / c["id"], ignore_errors=True)
             s.data["changes"] = [c for c in s.data["changes"] if c not in s.todo()]
             s.data["status"] = "open"
+            (s.data.get("sent_back") or {}).pop(str(s.round), None)
             self.add_tags()
             s.write()
             self.commit("correction dropped")
@@ -859,7 +921,7 @@ class Pilot:
         for c in todo:
             osm.new_change(self.cfg, self.repo, c["id"])
         names = ", ".join(c["title"] for c in todo)
-        kept = resume and bool(todo) and s.data.get("written") == self.hashes(todo)
+        kept, cut = resume and bool(todo) and s.data.get("written") == self.hashes(todo), False
         if resume:
             errors = s.data.get("draft_errors") or errors
         self.say(f"Already written down: {names}" if kept else f"Writing it down: {names}…")
@@ -869,6 +931,16 @@ class Pilot:
                 s.data.update(written={}, draft_errors=errors)
                 s.save()
                 self.write_drafts(r, todo, errors)
+                many = {c["id"]: self.many_scenarios(c) for c in todo} if not cut else {}
+                many = {cid: n for cid, (n, why) in many.items() if n and not why}
+                if many:  # once, and not one of the critic's rounds: reading and building every one of them costs more than this call
+                    cut, most = True, self.cfg["size"]["max_scenarios"]
+                    self.say("The specs are long for a small change. Shortening them…")
+                    self.write_drafts(r, todo, "\n\n".join(
+                        f"### {cid}\n- {n} new scenarios; a low risk change has at most {most}. Join those that prove the same rule with other values, "
+                        "drop what an existing spec or an existing test says already, and keep what a person would notice. Keep tasks.md in step. "
+                        "When it really needs more, leave them and add one line to `## Risk` in proposal.md: `More scenarios: <why>`"
+                        for cid, n in many.items()))
                 s.data["written"] = self.hashes(todo)
                 s.save()
             kept = False
@@ -892,6 +964,7 @@ class Pilot:
                                            folders=", ".join(f"`{f}`" for f in folders), answers=self.answers(),
                                            ids=", ".join(f"`{c['id']}`" for c in todo), product=self.product(),
                                            scope=json.dumps(shape, indent=2),
+                                           max_scenarios=(self.cfg.get("size") or {}).get("max_scenarios") or "as many as it needs",
                                            max_files=self.cfg["guardrails"]["max_expected_files_per_task"]), "draft")
         if self.git.current_branch() != s.branch:
             self.git.checkout(s.branch)
@@ -1143,11 +1216,15 @@ class Pilot:
                 "changes": [{"title": c["title"], "what": c.get("summary") or "", "risk": c["risk"], "risk_note": c["risk_note"],
                              "build": c["build"], "objection": c.get("objection") or "",
                              "true_when_done": [x.name for x in osm.find(self.repo, c["id"]).scenarios(regex)],
-                             "reviewer_notes": c.get("notes") or [],
+                             "reviewer_notes": c.get("notes") or [], "many_scenarios": self.say_many(c),
                              "tasks": [first_line(t.text, 140) for t in osm.find(self.repo, c["id"]).task_items()],
                              "folder": f"{osm.CHANGES_DIR}/{c['id']}/"} for c in todo],
                 "packages": s.packages, "later": [l["title"] for l in s.later], "covers": s.data.get("covers") or [], "missing": missing,
                 "too_big": self.too_big(), "openspec": bool(s.data.get("adopted"))}
+
+    def say_many(self, c: dict) -> str:
+        n, why = self.many_scenarios(c)
+        return f"{n} new scenarios, which is a lot for a low risk change: " + (why or "it gives no reason") if n else ""
 
     def tasks(self, c: dict) -> int:
         ch = osm.find(self.repo, c["id"])
@@ -1198,6 +1275,8 @@ class Pilot:
         notes = [n for c in todo for n in c.get("notes") or []]
         if notes:
             L += ["", "  The reviewer wants you to know:"] + [f"    • {n}" for n in notes]
+        for c in todo:
+            L += ["", f"  {c['title']}: {self.say_many(c)}"] if self.say_many(c) else []
         big = self.too_big()
         L += ["", f"  {big}"] if big else []
         for m in missing:
@@ -1307,6 +1386,12 @@ class Pilot:
     def build_all(self) -> Optional[str]:
         """Every change of this round, in order. Returns why the stage has to pause, or None."""
         s, total = self.s, len(self.s.this_round())
+        for c in s.this_round():
+            c["n"] = self.tasks(c) or c.get("n") or 1  # for the estimate
+        s.save()
+        ahead = forecast.lines(self.repo, fresh=True)
+        if ahead:
+            self.say("\n" + "\n".join(f"  {l}" for l in ahead) + "\n")
         for n, c in enumerate(s.this_round(), 1):
             at = f"[{n}/{total}] {c['title']}"
             if c["status"] in ("done", "stuck", "skipped"):
@@ -1335,10 +1420,12 @@ class Pilot:
                 return pause
             if problem:
                 self.undo(c, problem)
-                self.say(f"{at}: stuck, undone. {c['reason']}")
+                self.say(f"{at}: stuck, undone. {c['reason']}" + (f"\n      What was built is on the branch {c['kept_branch']}." if c.get("kept_branch") else ""))
             else:
                 c.update(status="done", commit=self.git.head(), tasks=self.tasks(c), size=size.measure(self.repo, c["start"], "HEAD", self.cfg))
                 _run_git(self.repo, "update-ref", "-d", f"refs/semipilot/kept/{c['id']}")  # an earlier try is of no use any more
+                _run_git(self.repo, "branch", "-q", "-D", f"kept/{c['id']}")
+                c.pop("kept_branch", None)
                 self.say(f"{at}: done, {c['size']['read']:,} lines of code to read")
             s.save()
         return None
@@ -1387,7 +1474,9 @@ class Pilot:
             self.section(c, review_mod.mr_body(loop), review_mod.to_look_at(loop))
             return None, None
         if reason == "completed":
-            return None, "it breaks an existing check: " + ", ".join(r["name"] for r in p.check_results if not r["passed"])
+            tried = (p.final_repair or {}).get("failed")
+            return None, ("it breaks an existing check: " + ", ".join(r["name"] for r in p.check_results if not r["passed"])
+                          + (f". A repair did not work: {tried}" if tried else ""))
         if reason == "plan_approval":
             why = ", ".join((p.risk or {}).get("escalated_by") or []) or (p.risk or {}).get("effective", "")
             return None, f"it turned out to be risky ({why}), so its plan needs your approval"
@@ -1414,6 +1503,7 @@ class Pilot:
             k = loop.kl_context()
             prompt = render_prompt("light-build", self.lay.custom_prompts, change=c["id"], rel=ch.rel(), errors=errors,
                                    instructions=loop.instructions()[1], knowledge=k["knowledge"], card_rule=k["card_rule"],
+                                   look=screens.words(self.repo, self.cfg),
                                    checks="; ".join(f"`{str(x['cmd']).replace('{task_tests}', '').strip()}`" for x in self.cfg["checks"]))
             res = r.run("builder", prompt, f"{c['id']}-{n}")
             if self.git.current_branch() != s.branch:
@@ -1476,18 +1566,56 @@ class Pilot:
     def review_data(self) -> dict:
         """The finished stage for a chat: what was built, what to look at first, what was left out."""
         s = self.s
-        built = []
+        built, found = [], self.findings()
         for c in s.built():
             f = self.sections() / f"{c['id']}.json"
             built.append({"title": c["title"], "risk": c["risk"], "verdict": c.get("verdict") or "", "note": c.get("note") or "",
                           **(json.loads(f.read_text(encoding="utf-8")) if f.exists() else {})})
         text, m = self.sections() / "mr-description.md", self.request_size()
         return {"title": s.title, "size": size.sentence(m), "size_over": size.over(m, self.cfg), "request": s.url, "branch": s.branch, "base": s.base, "built": built,
-                "not_built": [{"title": c["title"], "why": c.get("reason")} for c in s.left()], "packages": s.installed,
+                "not_built": [{"title": c["title"], "why": c.get("reason"), **({"branch": c["kept_branch"]} if c.get("kept_branch") else {})}
+                              for c in s.left()], "packages": s.installed,
                 "later": [l["title"] for l in s.later] + [x["title"] for x in backlog(self.repo)
                                                           if x["title"].lower() not in {l["title"].lower() for l in s.later}],
+                "findings": [{k: v for k, v in x.items() if k != "key"} for x in found],
+                "findings_left_out": sum(c.get("findings_left_out") or 0 for c in built), "sent_back": sum(map(len, (s.data.get("sent_back") or {}).values())),
+                "screens": s.data.get("screens") or {},
                 "minutes": s.minutes, "cost_usd_list_price": s.data.get("cost") or 0,
                 "details": str(text.relative_to(self.repo)) if text.exists() else ""}
+
+    def take_pictures(self) -> None:
+        """Before the request opens: the finished screens, for the person to compare. Whatever goes wrong here is said and stops nothing."""
+        s, head = self.s, self.git.head()
+        try:
+            base = _run_git(self.repo, "merge-base", head, s.base)[1].strip() or s.base
+            changed = self.git.run("diff", "--name-only", "--relative", base, head, check=False).splitlines()
+            if not screens.wanted(self.cfg, changed):
+                return
+            self.say("Taking pictures of the screens…")
+            out = self.lay.runs / f"stage-{s.id}-screens"
+            shots, problem = screens.take(self.repo, self.cfg, out)
+            left = self.git.changed_files(head)
+            if left:  # the command wrote into the project
+                self.git.restore_paths(head, left)
+            s.data["screens"] = {"shots": shots, "problem": problem, **({"page": screens.page(self.repo, out, s.title, shots)} if shots else {})}
+        except Exception as e:  # noqa: BLE001
+            s.data["screens"] = {"shots": [], "problem": f"{type(e).__name__}: {e}"}
+        s.save()
+
+    def say_screens(self) -> None:
+        x = self.s.data.get("screens") or {}
+        if x.get("page"):
+            self.say(f"\nLook at the {len(x['shots'])} screen(s) before you merge, next to how they should look:\n  {self.repo / x['page']}")
+        if x.get("problem"):
+            self.say(f"\nPictures of the screens: {x['problem']}. Look at the app yourself before you merge.")
+
+    def say_findings(self) -> None:
+        found = self.findings()
+        if found:
+            self.say(f"\nThe reviewer found {len(found)}. Nothing is fixed unless you say so:")
+            for x in found:
+                self.say(f"  {x['n']}. {finding_line(x)}")
+            self.say('To fix some of them before you merge:  semipilot "fix 1 2"  (or "fix all")')
 
     def undo(self, c: dict, problem: str) -> None:
         """The branch goes back to where the change started. Its report is kept: it says what was tried."""
@@ -1497,6 +1625,8 @@ class Pilot:
         if c["build"] == "full" and p and p.tests_commit:  # the plan and the tests were paid for: `retry` goes on from them
             c["kept"] = self.git.head()
             _run_git(self.repo, "update-ref", f"refs/semipilot/kept/{c['id']}", c["kept"])
+            if _run_git(self.repo, "branch", "-q", "-f", f"kept/{c['id']}", c["kept"])[0] == 0:  # the same, where a person finds it
+                c["kept_branch"] = f"kept/{c['id']}"
         self.git.reset_hard(c["start"])
         self.forget_run(c["id"])
         f = self.repo / self.stuck_report(c["id"])
@@ -1580,6 +1710,7 @@ class Pilot:
         if s.data.get("cost"):
             what += f" Worked {float(s.minutes):.0f} min, ${s.data['cost']:.2f} at list prices."
         url, problem = s.url, ""
+        self.take_pictures()
         try:
             if url:
                 forge.update_request(self.cfg, self.repo, s.branch, url, self.body(), self.sections())
@@ -1596,6 +1727,8 @@ class Pilot:
         self.say(f"\n{what}\nTo review: {size.sentence(self.request_size())}")
         for c in s.left():
             self.say(f"  Not built: {c['title']} ({c.get('reason')})")
+        self.say_screens()
+        self.say_findings()
         if url and not problem:
             self.say(f"\nReview it, merge it, then run `semipilot`:\n  {url}")
         elif url:
@@ -1671,6 +1804,8 @@ def status_lines(repo: Path, cfg: dict) -> list[str]:
         L.append(f"  {marks.get(c['status'], '·')} {c['title']}" + (f"  ({c['reason']})" if c.get("reason") and c["status"] != "done" else ""))
     if s.status == "paused" and s.data.get("paused"):
         L.append(f"  {first_line(s.data['paused'])}")
+    if running and s.status == "building":
+        L += [f"  {l}" for l in forecast.lines(repo)[-1:]]
     if s.url:
         L.append(f"  {s.url}")
     if not running:

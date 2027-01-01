@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.9.9"
+  version: "0.10.0"
   suite: semipilot
 ---
 
@@ -35,7 +35,8 @@ Every command prints one JSON object with a `state`. Run `semipilot` exactly lik
 3. When `wait` ends, read its result right away and show it to the person (below). Get the answer, pass it on, back to 2.
    Never end your turn after a `wait` without showing its `show`.
 
-If they ask something meanwhile, answer it. For "how is it going?" run `look`: name the task it is at and how many are done.
+If they ask something meanwhile, answer it. For "how is it going?" run `look`: name the task it is at, how many are done, and when they are needed
+(the last line of `ahead`). Never make up a time when there is none.
 
 ## New features start in OpenSpec
 
@@ -76,9 +77,16 @@ Every result has `show`, `choices` and `tell_the_person`. Do what `tell_the_pers
    - **Build it** → the command in `answer_with` (`semipilot chat approve "<title>"`). Claude Code then asks them to allow it: that is the
      real approval, so tell them to pick Yes. If they refuse it, nothing was approved: ask what to change.
    - **Change something**, an answer of their own, a question's option → `semipilot chat answer "<their words>"`.
+   - **Fix these first** → ask which ones (AskUserQuestion, several answers allowed, or all of them), then
+     `semipilot chat start "fix 1 3"` with the numbers from the list, or `"fix all"`. Only what they picked. It comes back as a
+     proposal for the same request.
    - **It's merged** / **Go on** → `semipilot chat go`.
    - **Yes, throw it away** → `semipilot chat drop "<title>"`, only when they just chose it.
 3. `state` `refused`: you ran the wrong command, `why` says the right one. Do not bother the person with it.
+
+When a result has `screens` with pictures: open each picture and its reference (Read), and say in one line per screen what differs: what is
+missing, in another order, or clearly another size or colour. Say it also when it is good. The person decides; offer to fix it
+(*Change something*).
 
 When they want more than `show` has: the files it names, `details` (the request's whole text),
 [references/reading-the-report.md](references/reading-the-report.md) and [references/stop-reasons.md](references/stop-reasons.md).

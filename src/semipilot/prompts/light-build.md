@@ -3,6 +3,7 @@ SEMIPILOT LIGHT BUILD — you are invoked by semiPilot, not by a human. Nobody w
 Build the approved OpenSpec change `{change}` in `{rel}/`: one small change, start to finish, in this call.
 
 Read `{rel}/proposal.md`, its `specs/`, `tasks.md` (and `design.md`), and the instructions ({instructions}). {knowledge}
+{look}
 
 1. For every scenario, write the automated test named after its check ref (`[check: <ref>]`) first, and run it: it must
    fail.

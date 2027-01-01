@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import activity
+from . import activity, forecast
 from .config import Layout, load_config
 from .stage import YES, Pilot, StageError, _alive, backlog, dismiss, first_line, notify, unfinished
 
@@ -229,7 +229,8 @@ def _look(repo: Path) -> dict:
         except Exception:  # noqa: BLE001 — the worker is writing at this very moment
             p.s = None
         return {"state": "working", "doing": st.get("doing") or "", "for_seconds": int(time.time() - float(st.get("since") or time.time())),
-                "said": st.get("said", [])[-3:], **progress(repo, p)}
+                "said": st.get("said", [])[-3:], **progress(repo, p),
+                "ahead": forecast.lines(repo, st.get("doing") or "", st.get("since"))}
     done = st.get("done") or {}
     out = {}
     if done.get("why"):
@@ -292,7 +293,14 @@ def line(repo: Path) -> str:
         tasks = _read(Layout(repo).progress(c["id"])).get("tasks", []) if c else []
         if tasks:
             at = f"{sum(t['status'] == 'done' for t in tasks)} of {len(tasks)} tasks · "
-    return f"semiPilot: {at}{(st.get('doing') or 'working').split(' · ')[0]} · {activity.clock(time.time() - float(st.get('since') or time.time()))}"
+    since, doing = float(st.get("since") or time.time()), (st.get("doing") or "working").split(" · ")[0]
+    when = forecast.short(repo, st.get("doing") or "", since)
+    full = [f"semiPilot: {at}{doing}", activity.clock(time.time() - since), when]
+    for parts in (full, [full[0], when], [f"semiPilot: {at.rstrip(' ·')}" if at else "semiPilot", when]):  # when is what stays, if there is one
+        out = " · ".join(x for x in parts if x)
+        if len(out) <= 100:
+            break
+    return out[:100]
 
 
 class Refused(Exception):

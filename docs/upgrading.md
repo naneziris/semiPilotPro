@@ -31,6 +31,18 @@ request. It offers to commit its files.
 
 A project that does not use semiPilot yet: `../semiPilotPro-main/bin/semipilot init --harness claude` once, then the script.
 
+## To 0.10.0
+
+With the steps above, or from a clone: `git pull` in semiPilot's folder, then `update.py` in each project. An open stage goes on.
+
+- **Nothing to set up** for the findings, the repair, the shorter specs, the time estimates and the costs.
+- **Pictures of the screens** need a command of yours ([configuration.md](configuration.md#screens)). Without one everything is as before,
+  except that agents open what is in `docs/product/look`, if that folder exists.
+- **Own versions of the prompts** (`.semipilot/prompts/`): `test-writer.md` has a new `{scratch}`, `implementer.md` and `light-build.md` a new
+  `{look}`, `stage-draft.md` a new `{max_scenarios}`, and `final-repair.md` is new. An old version keeps working without them.
+- **Branches `kept/<change>`** are on your computer only. Delete one when you do not need it: `git branch -D kept/<change>`.
+- **To turn things off**: `budget: {final_repairs: 0}`, `size: {max_scenarios: 0}`, `screens: {references: null}`.
+
 ## To 0.9.9
 
 With a downloaded zip: the steps above. Finish or merge an open stage first if you can; one that is open goes on.

@@ -2,7 +2,34 @@
 
 All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
-[docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and 0.9.x, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+[docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and later, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
+
+## [0.10.0] — 2027-01-01
+
+From the lessons of a whole project, 143 changes. Smaller findings of the reviewer were never shown, finished work was thrown away
+over a leftover file, screens passed every test and did not look like the design, and nobody knew when to come back.
+
+### Added
+- **Every finding of the reviewer is shown**, numbered, with its file and line. *Fix these first* (or `semipilot "fix 1 3"`, `"fix all"`) sends the
+  ones you pick back as a correction of the same request. Nothing is fixed without your choice, and it is proposed first as always.
+- **One repair before a finished build is undone.** All tasks are done and only the full run at the end fails: one agent call may put it
+  right, in the code of this change or in a test written for it, never in an older test. It is a commit of its own and the report says so
+  (`budget.final_repairs`, 0 = off).
+- **What was built stays on a branch**, `kept/<change>`, when a change is undone after all. The message and the request name it.
+- **Pictures of the screens before you merge** (`screens.command`): your project's command takes them, semiPilot puts each next to the picture of
+  how it should look (`screens.references`, `docs/product/look`). It never stops a request.
+- **The agents that write specs and code are told to open those pictures**, also without a command.
+- **When you are needed**, as a range of clock times: in the status line, the live line, `semipilot status`, "how is it going?", at the start of a
+  build and after every task, with the steps that are still to come. Worked out from this project's own past builds, without a model;
+  from 8 finished builds on. It says so when a step takes longer than usual.
+- **`semipilot metrics` shows what everything cost**: also specs, their reviews, light builds and what was undone. Before, only finished full
+  builds were counted. It also says how often its time estimates would have been right.
+
+### Changed
+- **A low risk change has at most 12 new scenarios** (`size.max_scenarios`). With more, the drafter is asked once to shorten them or to say why; the
+  reason is in the proposal.
+- The test-writer has a folder to try things out, outside the project's tests. New test files that prove no scenario are removed before the
+  tests are locked, and the report lists them.
 
 ## [0.9.9] — 2026-12-24
 
