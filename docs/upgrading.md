@@ -31,6 +31,14 @@ request. It offers to commit its files.
 
 A project that does not use semiPilot yet: `../semiPilotPro-main/bin/semipilot init --harness claude` once, then the script.
 
+## To 0.11.0
+
+With the steps above. Nothing to set up.
+
+- **Changes of the look only** take the short way by themselves ([stages.md](stages.md#only-the-look)). Your project keeps shared styles in a file that
+  is not called `look.ts`, `styles.ts` or `theme.ts`? Add it to `look.files` ([configuration.md](configuration.md#look)); a list replaces the default.
+- **An own version of the prompt `stage-scope.md`** does not know `look` yet: take it over from the new one, or start with `look:`.
+
 ## To 0.10.0
 
 With the steps above, or from a clone: `git pull` in semiPilot's folder, then `update.py` in each project. An open stage goes on.

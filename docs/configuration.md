@@ -131,6 +131,18 @@ high.
 Who reads a plan before it is built, per risk tier. Scripts check every plan first. Default: `plan-fidelity-critic` at low and medium,
 both at high. Up to 0.7 both read every plan.
 
+### `look`
+Changes of the look only ([stages.md](stages.md#only-the-look)).
+
+| Key | Default | |
+|---|---|---|
+| `max_lines` | 150 | changed lines of screens and styles; tests and specs are not counted. 0 = no short way |
+| `attempts` | 3 | versions the agent may make before it is undone, or built the normal way |
+| `files` | screens and styles | what such a change may touch, besides tests and specs. A list replaces the default |
+| `behaviour` | for React, Vue, Svelte and HTML | regular expressions for what makes a screen do something. Each must match as often, and the same, before and after |
+
+Paths under `autonomy.escalate` are never changed this way.
+
 ### `screens`
 Tests do not see whether a screen looks right. So you do, before you merge, without starting the app.
 
@@ -406,7 +418,7 @@ pointed at it. On Claude Code the adapter also denies `Read`/`Edit` on this fold
 
 - `.semipilot/roles/<role>.md` replaces a role definition (`planner`, `plan-fidelity-critic`, `plan-critic`).
 - `.semipilot/prompts/<name>.md` replaces a task prompt (`planner-questions`, `planner-plan`,
-  `plan-fidelity-critic`, `plan-critic`, `test-writer`, `implementer`, `test-fixer`, `reviewer`, `chore`; for a stage `stage-scope`, `stage-draft`, `light-build`, `direct-edit`).
+  `plan-fidelity-critic`, `plan-critic`, `test-writer`, `implementer`, `test-fixer`, `reviewer`, `chore`; for a stage `stage-scope`, `stage-draft`, `light-build`, `direct-edit`, `look-edit`).
 
 Start from the packaged files in `src/semipilot/roles/` and `src/semipilot/prompts/`; keep their `{placeholders}`
 and their output formats — the orchestrator parses them. These files are Python format strings: write a literal brace

@@ -27,7 +27,7 @@ the specs once they are. Everything it adds is checked mechanically ([openspec.m
 | 1. Explore | **you** and Claude: `/openspec-explore` | the story, where it fits, decisions; for a big feature the split, saved as draft changes when you ask for it |
 | 2. Propose | **you** and Claude: `/openspec-propose <name>` | the OpenSpec change: proposal with `## Risk`, spec deltas whose every scenario is tagged `[check: <test>]`, design, `tasks.md` |
 | 3. Hand over | **you**: `/semipilot <name>` | a stage of that one change |
-| 1–3 instead, for small clear things | **you**: `/semipilot …`; then the scoper (an edit, or 1–4 changes), at most three questions, and the drafter (OpenSpec's propose workflow) | the same files |
+| 1–3 instead, for small clear things | **you**: `/semipilot …`; then the scoper (an edit, only the look, or 1–4 changes), at most three questions, and the drafter (OpenSpec's propose workflow) | the same files |
 | 5. Critique | gate critic, a fresh process | APPROVED, or what has to change |
 | 6. Plan | a script | `tasks.md` is the plan: every item says its files, interfaces and checks. Only when that is incomplete a planner and a critic do it |
 | 7. Approve | **you**: `y` | one approval per change, pinned to a hash of its files |
@@ -59,7 +59,7 @@ the contract that lets the middle run unattended:
 
 | Role | May | Sees | Produces |
 |---|---|---|---|
-| scoper | read | your words, the project | an edit, or the stage: changes, risk, questions, packages, later |
+| scoper | read | your words, the project | an edit, only the look, or the stage: changes, risk, questions, packages, later |
 | drafter | write, kept only in the change folders | the scope, your answers, objections | the OpenSpec changes |
 | gate critic | read | one change, the checklist | APPROVED or REJECTED |
 | planner | read | the change, the code, resolved knowledge | the plan, when `tasks.md` is not enough for one |
@@ -67,7 +67,7 @@ the contract that lets the middle run unattended:
 | test-writer | write | scenarios, interfaces, test conventions | locked tests, one file per task |
 | implementer | write | **one task only**, the names of the locked tests | code and the module's card |
 | test-fixer | write | an import or signature error in a locked test, or the implementer's claim that a test is wrong | a minimal, logged fix; or "the test is right" |
-| builder | write | one small change, or an edit | tests and code of a light build |
+| builder | write | one small change, an edit, or a change of the look | tests and code of a light build |
 | reviewer | read | the whole diff of a change | advice: a rubric, findings, what to read first |
 | chore | write | one finding (`semipilot chore` only) | one small fix |
 

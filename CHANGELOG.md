@@ -4,6 +4,24 @@ All notable changes to semiPilot. Format: [Keep a Changelog](https://keepachange
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour, and say how in
 [docs/upgrading.md](docs/upgrading.md)). Branches: `main` = 0.8.x and later, `v9` = 0.6.x and 0.7.x, `v8` = 0.5.x, `v7` = 0.4.x, `v6` = 0.3.x, `v5` = 0.2.x, `v4` = 0.1.x, `v3` = the manual pipeline.
 
+## [0.11.0] — 2027-01-01
+
+One small correction of a screen took 78 minutes and $18 for 14 lines of code: specs, a critic, locked tests and a reviewer, for something
+only a person can judge.
+
+### Added
+- **A path for changes of the look only.** Spacing, sizes, colours, the order of what is there: say `/semipilot look: more space between the cards`,
+  or just say it, and the scoper sees that it is nothing else. One agent changes it, your existing checks run, and you look at it in your app:
+  *Keep it*, *Change something* or *Undo it*. No specs, no critic, no reviewer.
+- **Scripts see when it is more than that**: other files than screens and styles, more than 150 lines, a path your project calls risky, or a change
+  in handlers, state, links, conditions or shown values. The agent may try to do less; otherwise it is built the normal way, with your
+  approval. Settings: `look` in the config, `look.max_lines: 0` = off.
+- **Tests and specs that say the old look may follow it**, and you see each of those changes before you keep it. A test may only change when its
+  old version fails with the new look. None may be removed, renamed, skipped or check less, and a spec keeps its scenarios.
+
+### Fixed
+- A small edit starts what your checks need (`ready:`), like a build does.
+
 ## [0.10.0] — 2027-01-01
 
 From the lessons of a whole project, 143 changes. Smaller findings of the reviewer were never shown, finished work was thrown away

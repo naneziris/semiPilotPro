@@ -9,7 +9,7 @@ shows the conversation, [pipeline.md](pipeline.md) all steps before and after it
    │
  /semipilot <name>     takes that change over (critic, risky plan, approval, build) — or, for small clear things:
  semipilot "what I want"
-   │  scope        one agent reads the project: an edit, or 1–4 changes (the rest goes on the "later" list)
+   │  scope        one agent reads the project: an edit, only the look, or 1–4 changes (the rest goes on the "later" list)
    │  questions    at most three, each with a suggestion; usually none after exploring
    │  drafts       one agent writes the OpenSpec changes the way /openspec-propose does; scripts check them
    │  critic       a fresh, read-only agent grades every change; what it rejects is fixed or shown to you
@@ -47,6 +47,37 @@ Paths under `autonomy.escalate` (migrations, `*.sql`, auth, CI files) make a cha
   stage with its plan. A project whose every change needs a migration therefore gets short stages. If you trust that
   path, take it out of `autonomy.escalate.medium`.
 - For a **high** risk change the request starts with *Read every commit of …*. Please do.
+
+## Only the look
+
+Spacing, sizes, colours, letters, the order of parts that are there already: no test can say whether that looks right, and specs about it cost
+more than the change. So it takes a short way:
+
+```
+/semipilot look: more space between the cards on Today
+```
+
+In a terminal: `semipilot "look: …"`. Without `look:` the scoper sees it by itself; with it, nobody has to read the project first.
+
+1. One agent opens the picture of the screen, if there is one (`docs/product/look`), and changes it.
+2. Scripts look at what it did, and your existing checks run.
+3. You look at it. It is in your project folder already, so a running app shows it. *Keep it*, *Undo it*, or say what to change.
+4. It becomes a request like any other, or a part of the one that is open.
+
+| Short way | Normal way |
+|---|---|
+| spacing, sizes, colours, letters | a button, link or field that does something new |
+| another order of what is there | other data or numbers on the screen |
+| closer to a picture | something that shows only in some cases |
+
+When a script or the agent sees that it is more than the look, it says so and goes the normal way, where you approve first.
+
+**Tests and specs that say the old look** may be changed with it, and you see every one of those lines before you keep it. A script makes sure
+that a test only changes when its old version fails with the new look, and that none is removed, renamed, skipped or checks less.
+
+**Your eyes are the check here.** There is no critic and no reviewer. The scripts catch a new button or another condition, not a text that is hard to
+read or a part that slips behind another. So do look, also on a phone, before you press *Keep it*. Leave the folder alone meanwhile, apart
+from running the app.
 
 ## While it builds
 

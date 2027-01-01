@@ -30,7 +30,11 @@ What earlier requests left for later, as `title: what it delivers`. It may be ou
 
 1. **edit** — nothing anyone could observe in behaviour changes: a typo, copy text, a comment, a value the person
    dictated. No changes, no specs.
-2. **stage** — anything else: 1 to {max_changes} changes. A bug is one change of kind `fix`. Prefer the fewest changes
+2. **look** — only how existing screens look changes: spacing, sizes, colours, letters, borders, the order of parts that are there
+   already, bringing a screen closer to its picture. Nothing new to tap, read or fill in, nothing that shows only in some cases, and about
+   {look_lines} lines of code or less. No changes, no specs: one agent does it and the person looks at it. Visual wishes of this size
+   are never a `stage`, also when a spec or a test mentions the old look. A new screen, or one built anew, is a `stage`.
+3. **stage** — anything else: 1 to {max_changes} changes. A bug is one change of kind `fix`. Prefer the fewest changes
    that make sense; a single change is the normal case for one behaviour.
 
 Each change is one capability a person can use or a test can prove on its own, at most 6 tasks of at most 5 files. **A
@@ -69,7 +73,7 @@ answers are given above, ask nothing more.
 Output **only** this JSON object (no prose, no Markdown fences):
 
 {{
-  "kind": "stage",
+  "kind": "stage | look | edit",
   "title": "<the stage in a few words>",
   "why": "<one sentence: why this size and this split>",
   "questions": [{{"question": "<short, plain>", "default": "<short>", "split": false,
