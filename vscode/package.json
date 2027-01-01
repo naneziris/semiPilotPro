@@ -2,7 +2,7 @@
   "name": "semipilot-office",
   "displayName": "semiPilot Office",
   "description": "Watch semiPilot's agents work: small characters at their desks, live, without using any tokens.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "naneziris",
   "license": "MIT",
   "private": true,

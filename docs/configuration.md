@@ -22,15 +22,26 @@ tests:
 
 ## `size`
 
-How much one request may ask you to read. Only code counts.
+How much one request may ask you to read. Only code counts for `max_lines`.
 
 | Key | Default | |
 |---|---|---|
-| `max_lines` | 1000 | changed lines of code. When a stage would pass it, its next changes wait for the next request. `0` = no limit |
-| `max_tasks` | 8 | more tasks: a warning before you approve |
+| `max_lines` | 500 | changed lines of code. A stage that would pass it is split before anything is written down, and during the build its next changes wait for the next request. `0` = no limit |
+| `max_tasks` | 6 | more tasks in one change: it is split too |
+| `max_text` | 200 | lines of proposal, design and tasks of one change; 120 for a fix or a light build. A draft far above it is shortened once. `0` = no limit |
 | `max_scenarios` | 12 | new scenarios of a low risk change. With more, the drafter is asked once to shorten them or to give a reason, which you see in the proposal. 0 = no limit |
 | `collapse` | true | `semipilot init` keeps a block in `.gitattributes` that shows specs and lockfiles collapsed in GitHub and GitLab |
 | `generated` | lockfiles, snapshots, `**/generated/**`, … | not counted as code. Files your `.gitattributes` marks `linguist-generated` are not either. Setting it replaces the list |
+
+## `copies`
+
+A second copy of the project, for a request beside the one that is open ([stages.md](stages.md#two-requests-at-the-same-time)).
+
+| Key | Default | |
+|---|---|---|
+| `max` | 2 | copies, with the project itself. `1` = no second copy |
+| `files` | `.env`, `.env.*`, `.claude/settings.local.json` | copied from the project, when git ignores them (`.bak` and `.example` are left out) |
+| `setup` | `null` | the command that makes a fresh copy ready. `null` = the packages of the lockfile. It runs again only when the lockfile changed |
 
 ## Keys
 
@@ -50,6 +61,7 @@ anything matching `protect.diff_patterns` redacted: the request shows it into th
 | Key | Default | |
 |---|---|---|
 | `patterns` | Python, TS/JS, Go globs | files the test-writer may create and that get locked |
+| `helpers` | `tests/helpers/**`, `tests/support/**`, `**/test-helpers/**`, `**/conftest.py`, … | what test files share. The test-writer creates and reuses these; they are locked and count as tests |
 | `contract_error_patterns` | import/name/signature errors (Python, TS, Go) | failures that trigger the one test-fixer pass |
 | `red_check` | `warn` | after the tests are locked, each task's tests must fail before any implementation exists: `warn` flags a task whose tests already pass, `halt` stops the run (`tests_not_red`), `off` skips it. Needs a check using `{task_tests}`. See [autonomy.md](autonomy.md#red-before-green) |
 

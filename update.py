@@ -58,7 +58,8 @@ def find_project(given: Optional[str], cwd: Path, ask) -> Path:
             if (d / ".git").exists():
                 break
         return find_project(str(cwd), cwd, ask)
-    near = sorted((d for d in HERE.parent.iterdir() if d.is_dir() and d != HERE and is_project(d)), key=lambda d: d.name.lower())
+    near = sorted((d for d in HERE.parent.iterdir() if d.is_dir() and d != HERE and is_project(d)
+                   and not (d / ".semipilot" / "runs" / "copy.json").exists()), key=lambda d: d.name.lower())
     if not near:
         raise Stop(f"No project with semiPilot next to this folder (in {HERE.parent}).\nMove this folder next to your project, or name the "
                    "project: update.py <path>")
@@ -75,11 +76,15 @@ def find_project(given: Optional[str], cwd: Path, ask) -> Path:
 
 def check_project(project: Path) -> None:
     """It must be safe to change the project now."""
+    from semipilot import copies
     from semipilot.chat import alive
     from semipilot.stage import _alive
-    lock = project / ".semipilot" / "runs" / "stage.lock"
-    if alive(project) or (lock.exists() and _alive(lock.read_text().strip())):
-        raise Stop("semiPilot is building in this project. Let it finish, or stop it, then run this again.")
+    if copies.is_copy(project):
+        raise Stop(f"{project} is a second copy semiPilot made. Run this in the project itself: {copies.main(project)}")
+    for n, d in copies.all_(project):  # every copy uses the same `semipilot` command
+        lock = d / ".semipilot" / "runs" / "stage.lock"
+        if alive(d) or (lock.exists() and _alive(lock.read_text().strip())):
+            raise Stop("semiPilot is building in this project" + (f" (copy {n}, {d})" if n > 1 else "") + ". Let it finish, or stop it, then run this again.")
     if not git(project, "rev-parse", "--git-dir"):
         raise Stop(f"{project} is not a git repository.")
     branch = git(project, "branch", "--show-current").strip()

@@ -161,13 +161,37 @@ branch and updates the request. `--drop` during a correction throws away only th
 
 ## One at a time
 
-There is one open stage. semiPilot will not start a second one before the first is merged or dropped, because your review
-is the slowest part: a second finished stage would only wait behind the first.
+In one working copy there is one open stage, because your review is the slowest part: a second finished stage would only wait behind the
+first. When something else cannot wait, it gets a copy of its own:
+
+## Two requests at the same time
+
+Something else comes up while a request is open or being built:
+
+```bash
+semipilot new "show the total on the cart page"        # in the chat: just say it
+```
+
+1. semiPilot makes a **second copy** of the project next to it (`shop-2`, a git worktree) with your `.env` files and packages, and starts the request there. The
+   copy stays and is used again; the next time it is ready at once.
+2. You answer its questions and approve it while the first one goes on.
+3. **Builds take turns.** They usually share one test database that every build resets. The second waits and starts by itself.
+4. **Same files?** semiPilot compares the tasks and specs of both. When they change the same file, the proposal says so, and the second one is
+   built after the first is merged. Then it brings that code in and a critic reads its specs once more; when they no longer fit, it asks you.
+
+`semipilot status` shows both. In a terminal, continue the second one in its folder. In the chat you can lead both from one place. Two is the
+default limit (`copies.max`); more rarely helps, because each of them needs your review.
+
+`semipilot copies` lists the copies, `semipilot copies --remove 2` takes one away when it is free. What its builds took and cost is kept.
+
+Not possible in private mode. Do not check out a stage's branch in the other copy: git allows each branch in one place only. And when you try the app
+out on the shared local database, a build that runs at that moment resets it.
 
 ## Where it is written down
 
 ```
 .semipilot/stages/<stage>/stage.json     what was asked, answered, approved, built and left out (committed)
+.semipilot/runs/drafts/<change>/         written down but not built: used again when the change comes up (not committed)
 .semipilot/runs/                         every agent call, the reports, stage-<stage>.log, and in stage-<stage>-stuck/ what was
                                          tried for a change that could not be built (not committed)
 openspec/changes/<id>/                   each change, until it is archived

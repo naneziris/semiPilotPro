@@ -24,7 +24,15 @@ Rules:
 - **Trying something out** (how a library behaves, whether a mock works)? Only in `{scratch}`, which semiPilot empties afterwards. Never
   leave a trial in the project's test folders: a script removes new test files without a `ref`. Changes outside the tests are taken back
   for you, so you never have to ask about undoing or deleting something.
-- Use existing fixtures and helpers. Follow the repository's test layout.
+- **Setup that more than one test file needs goes into a helper**, not into every file: signing in, a client or a page without a
+  browser, fake storage, building test data. A new helper goes to `{helper_home}`. Look at the ones there first and use them; add to one
+  instead of writing a second of its kind, and do not change what it does for others. A helper holds no tests and no acceptance ref.
+  The helpers there are:
+{helpers}
+- When an existing test file has the setup you need, put it into a helper for your files and leave that file as it is.
+- Keep tests short: a person reads them too. Cases that differ only in their data are one table (`test.each`, `parametrize`), one
+  behaviour is asserted once, and there is no test for something the types or another test prove already.
+- Follow the repository's test layout.
 - Stop when the tests are written. Do not implement anything.
 
 ## Assumptions protocol (mandatory)

@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "<merge request URL>"
 metadata:
   author: Nikos Aneziris
-  version: "0.11.0"
+  version: "0.12.0"
   suite: semipilot
 ---
 

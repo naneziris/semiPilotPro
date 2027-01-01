@@ -1217,7 +1217,13 @@ def cmd_chat(a) -> int:
     from . import chat
     from .stage import StageError
 
-    repo, text = find_repo(a.repo), " ".join(a.text)
+    from . import copies
+    home, text = find_repo(a.repo), " ".join(a.text)
+    try:
+        repo = copies.pick(home, a.copy)
+    except copies.CopyError as e:
+        say(json.dumps({"state": "refused", "why": str(e)}, ensure_ascii=False))
+        return 1
     if a.chat_cmd == "work":
         return chat.work(repo, a.text[0] if a.text else "go")
     if a.chat_cmd == "line":
@@ -1226,11 +1232,49 @@ def cmd_chat(a) -> int:
             say(out)
         return 0
     try:
-        out = chat.command(repo, a.chat_cmd, text, say)
-    except (chat.Refused, StageError) as e:
-        say(json.dumps({"state": "refused", "why": str(e)}, ensure_ascii=False))
+        out = chat.command(repo, a.chat_cmd, text, say, home)
+    except (chat.Refused, StageError, copies.CopyError) as e:
+        out = {"state": "refused", "why": str(e)}
+        say(json.dumps(chat.address(out, a.copy) if a.copy else out, ensure_ascii=False))
         return 1
+    if a.copy:
+        out = chat.address(out, a.copy)
     say(json.dumps(out, indent=1, ensure_ascii=False))
+    return 0
+
+
+def cmd_new(a) -> int:
+    """`semipilot new "…"`: a request beside the one that is open, in a second copy of the project."""
+    from . import copies
+    from .chat import new_request
+    try:
+        n, d = new_request(find_repo(a.repo))
+        if n > 1:
+            say(f"This one goes into the second copy of the project: {d}\nTo continue it later: `semipilot` in that folder.\n")
+            copies.prepare(d, load_config(d), say)
+    except copies.CopyError as e:
+        say(str(e)[:1].upper() + str(e)[1:])
+        return 1
+    return pilot(d, lambda p: p.request(" ".join(a.text)))
+
+
+def cmd_copies(a) -> int:
+    from . import copies
+    from .chat import free
+    repo = find_repo(a.repo)
+    try:
+        if a.remove:
+            d = copies.pick(repo, a.remove)
+            if d != copies.main(repo) and not free(d):
+                raise copies.CopyError(f"copy {a.remove} is in use: `semipilot status` shows by what")
+            copies.remove(d)
+            say(f"Copy {a.remove} is gone ({d}).")
+            return 0
+        for n, d in copies.all_(repo):
+            say(f"  {n}  {d}  {'free' if free(d) else 'in use'}")
+    except copies.CopyError as e:
+        say(str(e)[:1].upper() + str(e)[1:])
+        return 1
     return 0
 
 
@@ -1451,9 +1495,18 @@ def main(argv=None) -> int:
                        description="Every command prints one JSON object. start \"what I want\" | go (continue) | answer \"…\" | "
                                    "approve \"<title>\" (only the person) | wait (until it asks or is done) | look | stop | "
                                    "drop \"<title>\" (only the person) | line (one line for a status line)")
-    p.add_argument("chat_cmd", choices=["start", "go", "answer", "approve", "wait", "look", "stop", "drop", "line", "work", "evals", "later"])
+    p.add_argument("chat_cmd", choices=["start", "go", "answer", "approve", "wait", "look", "stop", "drop", "line", "work", "evals", "later", "new"])
     p.add_argument("text", nargs="*")
+    p.add_argument("--copy", type=int, metavar="N", help="the request in copy N of the project (`new` makes one); last on the line")
     p.set_defaults(fn=cmd_chat)
+
+    p = sub.add_parser("new", help="a request beside the one that is open, in a second copy of the project")
+    p.add_argument("text", nargs="+")
+    p.set_defaults(fn=cmd_new)
+
+    p = sub.add_parser("copies", help="the copies of this project, and whether they are in use")
+    p.add_argument("--remove", type=int, metavar="N", help="take copy N away; what its builds cost and took is kept")
+    p.set_defaults(fn=cmd_copies)
 
     p = sub.add_parser("go", help="the next step of one change (without an id: the same as plain `semipilot`)")
     p.add_argument("target", nargs="?", help="a change id")
@@ -1466,6 +1519,8 @@ def main(argv=None) -> int:
     if argv in (["--help-all"], ["help", "all"]):
         ap.print_help()
         return 0
+    if "chat" in argv[:3] and argv[argv.index("chat") + 1:][:1] and argv[argv.index("chat") + 1].startswith("--copy"):
+        ap.error("--copy comes last: semipilot chat look --copy 2")  # the rules that ask a person look at how a command begins
     text = request_text(argv, set(sub.choices))
     if text is not None:
         i = argv.index("--repo") + 1 if "--repo" in argv[:2] else None
@@ -1487,6 +1542,7 @@ In a terminal:
   semipilot "#12"             the same, from a GitHub or GitLab issue
   semipilot                   continue: whatever is next
 
+  semipilot new "what else"   a second request, beside the one that is open
   semipilot status            where things stand
   semipilot --drop            throw away what is open
   semipilot init              set up this project
@@ -1517,6 +1573,7 @@ def request_text(argv: list, commands: set) -> Optional[str]:
 
 def pilot(start: Path, step) -> int:
     """Run one step of the stage flow. Exit codes: 0 done, 3 it waits for you, 2 it stopped, 1 it cannot start."""
+    from .copies import CopyError
     from .stage import NeedsPerson, Pilot, StageError
 
     from .chat import alive
@@ -1536,7 +1593,7 @@ def pilot(start: Path, step) -> int:
     except NeedsPerson as q:
         say(f"\n{q}\nThat needs an answer from you: run `semipilot` in a terminal, or use `/semipilot` in the chat.")
         return 3
-    except StageError as e:
+    except (StageError, CopyError) as e:
         say(f"\n{str(e)[:1].upper() + str(e)[1:]}")
         return 1
     except HaltRun as h:

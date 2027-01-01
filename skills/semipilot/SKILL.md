@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.11.0"
+  version: "0.12.0"
   suite: semipilot
 ---
 
@@ -37,6 +37,21 @@ Every command prints one JSON object with a `state`. Run `semipilot` exactly lik
 
 If they ask something meanwhile, answer it. For "how is it going?" run `look`: name the task it is at, how many are done, and when they are needed
 (the last line of `ahead`). Never make up a time when there is none.
+
+## Two requests at the same time
+
+They want something else while one is open, being built or waiting for a review: `semipilot chat new "their words, unchanged"`. It starts in a
+second copy of the project, a folder of its own, so the first one goes on untouched. Offer it when `start` is refused because something is
+open, and when they say no to adding it to the open request. Two is the most.
+
+- The answer names the `copy`. **From then on every command for that request ends with `--copy 2`**, `wait` too: `semipilot chat approve
+  "<title>" --copy 2`. Always last on the line. Without it you talk to the request in this folder. Commands a result names have it already.
+- Each request has its own `wait` in the background: one without and one with `--copy 2`, never two for the same one.
+- Say which request you mean, by its title, in every message and question, and never mix their answers. Results list the other one under
+  *Beside this*; when it needs them, say so after you are done with this one.
+- Builds take turns, because they share the test database. "Waiting for its turn" and "waiting until … is merged" are normal: nothing to do, or
+  merge the other one. When both change the same files, the second is built after the first is merged, and its specs are read again.
+- Looking at the app of the second one: in the folder of that copy. Building and looking at once can disturb the shared database: say so.
 
 ## New features start in OpenSpec
 

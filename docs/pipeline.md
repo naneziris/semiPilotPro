@@ -122,15 +122,22 @@ Nobody reviews 5,000 lines. semiPilot counts the lines of **code** for you; test
 | When | What it does |
 |---|---|
 | `/openspec-propose` | aims at 6 tasks and 500 lines at most, and makes the rest a change of its own |
-| before you approve | warns above 8 tasks, or when what was built here before says it will pass 1,000 lines: the moment to split |
-| during the build | leaves the next change of a stage for the next request when this one would pass 1,000 lines |
-| the request | starts with "To review: 640 lines of code to read, in 11 files. Not line by line: 900 of tests, …" |
+| before the specs are written | keeps the first part that fits into 500 lines of code and puts the rest under *Later* |
+| before you approve | says what the whole request will come to: "about 1,900 changed lines: 400 of code to read, 1,000 of tests, 500 of specs and notes", going by what was built here before |
+| during the build | leaves the next change of a stage for the next request when this one would pass 500 lines |
+| the request | has only what was built, and starts with "To review: 380 lines of code to read, in 9 files. Not line by line: 700 of tests, …" |
 
-A single change is always built whole, also when it turns out larger: half a change is no use. The request then says so and names the
+Want it larger all the same? Answer the proposal with that: what you say counts more than the limit. A change you wrote yourself with
+`/openspec-propose` is never cut; semiPilot only warns.
+
+Once a build runs, its change is built whole, also when it turns out larger: half a change is no use. The request then says so and names the
 largest files. Your own limits: `size` in `.semipilot/config.yaml` ([configuration](configuration.md#size)).
 
 Reading a larger one: the parts named under *Read first*, then migrations, permissions and login line by line, then commit by commit
 (one per task).
+
+**Tests** are often most of a request. What several of them need (signing in, a page without a browser, test data) goes into
+`tests/helpers/`: the test-writer looks there first and adds to it. A project that has none yet gets them with its next builds.
 
 ## Coming back tomorrow
 

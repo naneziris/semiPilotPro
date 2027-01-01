@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import fnmatch
 import json
-import statistics
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -82,21 +81,72 @@ def over(m: dict, cfg: dict) -> str:
             + ", ".join(f"`{p}`" for p in m["largest"]))
 
 
-def lines_per_task(repo: Path) -> Optional[float]:
-    """What a task of tasks.md came to in this project so far: the median of the changes that were built."""
+def _built(repo: Path, fix: Optional[bool] = None) -> list[dict]:
+    """The changes that were built and measured in this project. `fix`: of that kind only, or all as long as there is none."""
     seen = []
     for f in Path(repo).glob(".semipilot/stages/*/stage.json"):
         try:
             changes = json.loads(f.read_text(encoding="utf-8")).get("changes") or []
         except (OSError, ValueError, AttributeError):
             continue
-        seen += [c["size"]["read"] / c["tasks"] for c in changes if c.get("status") == "done" and c.get("tasks") and c.get("size")]
-    return statistics.median(seen) if seen else None
+        seen += [c for c in changes if c.get("status") == "done" and c.get("tasks") and c.get("size")]
+    return seen if fix is None else [c for c in seen if (c.get("kind") == "fix") == fix] or seen
 
 
-def too_big(repo: Path, cfg: dict, tasks: int) -> str:
+def lines_per_task(repo: Path, fix: bool = False) -> Optional[float]:
+    """What a task of tasks.md came to in this project so far. A task of a fix is a fraction of one of a feature, so each is
+    compared with its own kind, and with everything as long as there is none."""
+    seen = _built(repo, fix)
+    return sum(c["size"]["read"] for c in seen) / sum(c["tasks"] for c in seen) if seen else None
+
+
+def tests_per_line(repo: Path, fix: bool = False) -> float:
+    """Lines of tests per line of code here; 2 as long as nothing is known."""
+    seen = [c["size"] for c in _built(repo, fix) if "tests" in c["size"]]
+    code = sum(m["read"] for m in seen)
+    return sum(m["tests"] for m in seen) / code if code else 2.0
+
+
+def _round(n: float) -> int:
+    return int(round(n, -1 if n < 100 else -2))
+
+
+def expected(repo: Path, tasks: int, lines: int, text: int, specs: int, fix: bool = False) -> str:
+    """What the whole request will come to, said before the approval. `lines`: the scoper's own guess, used until something was
+    built here. `text`, `specs`: what is written already; the specs arrive twice, in the archive and in openspec/specs."""
+    per = lines_per_task(repo, fix)
+    code = per * tasks if per and tasks else lines
+    if not code:
+        return ""
+    code, tests, notes = _round(code), _round(code * tests_per_line(repo, fix)), _round(text + 2 * specs + 100)
+    return (f"The request will be about {code + tests + notes:,} changed lines: {code:,} of code to read, {tests:,} of tests, "
+            f"{notes:,} of specs and notes.")
+
+
+def text_lines(text: str) -> int:
+    """Lines as a person sees them: a line of 600 characters is five."""
+    return sum(-(-len(l) // 120) for l in text.splitlines() if l.strip())
+
+
+def max_text(cfg: dict, small: bool) -> int:
+    most = int((cfg.get("size") or {}).get("max_text") or 0)
+    return round(most * 0.6) if small else most
+
+
+def split_first(repo: Path, cfg: dict, tasks: int, fix: bool = False) -> Optional[tuple[str, int]]:
+    """(Why a change that is written down has to become smaller before it is built, the tasks it may keep), or None when it is
+    fine. Tasks are a rough measure, so it takes clearly too many."""
+    most, per = int((cfg.get("size") or {}).get("max_tasks") or 0), lines_per_task(repo, fix)
+    lines = round(per * tasks) if per else 0
+    if tasks < 2 or not (most and tasks > most or limit(cfg) and lines > 1.5 * limit(cfg)):
+        return None
+    keep = min(tasks - 1, most or tasks, int(limit(cfg) / per) if per and limit(cfg) else tasks)
+    return f"{tasks} tasks" + (f", about {_round(lines):,} lines of code going by what was built here before" if lines else ""), max(1, keep)
+
+
+def too_big(repo: Path, cfg: dict, tasks: int, fix: bool = False) -> str:
     """Before the build: why this will be hard to review, "" when it will not. Lines are unknown then; tasks are not."""
-    most, per = int((cfg.get("size") or {}).get("max_tasks") or 0), lines_per_task(repo)
+    most, per = int((cfg.get("size") or {}).get("max_tasks") or 0), lines_per_task(repo, fix)
     lines = round(per * tasks, -2) if per else 0
     if not ((most and tasks > most) or (limit(cfg) and lines > limit(cfg))):
         return ""

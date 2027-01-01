@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -26,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import activity, forecast
+from . import activity, copies, forecast
 from .config import Layout, load_config
 from .stage import YES, Pilot, StageError, _alive, backlog, dismiss, first_line, notify, unfinished
 
@@ -89,6 +90,7 @@ class Worker:
         self.s = {"pid": os.getpid(), "request": request, "asks": 0, "asked": None, "doing": "", "since": time.time(), "said": [],
                   "done": None}
         self.last = time.time()
+        self.at = f" (copy {copies.number(repo)})" if copies.is_copy(repo) else ""  # two requests: which one is meant
         self.pilot = Pilot(self.repo, self.cfg, say=self.say, ask=self.ask, live=True)
         (self.dir / "answer.json").unlink(missing_ok=True)
         self.save()
@@ -113,7 +115,7 @@ class Worker:
         self.s["asked"] = {**q, "id": self.s["asks"], "prompt": prompt.strip()}
         self.save()
         if time.time() - self.last > QUIET:
-            notify(self.cfg, "semiPilot needs you", {"approve": "The proposal is ready.", "question": "A question before it goes on.",
+            notify(self.cfg, "semiPilot needs you" + self.at, {"approve": "The proposal is ready.", "question": "A question before it goes on.",
                    "ready": f"Not yet: {q.get('name')}."}.get(q["kind"], first_line(prompt, 150)))
         while True:
             a = _read(self.dir / "answer.json")
@@ -132,7 +134,7 @@ class Worker:
         why = ""
         try:
             code = step(self.pilot)
-        except (StageError, PreflightError) as e:
+        except (StageError, PreflightError, copies.CopyError) as e:
             code, why = 1, str(e)
         except HaltRun as h:
             code, why = 2, (h.detail or h.reason).strip()
@@ -149,20 +151,25 @@ class Worker:
         self.s.update(done={"code": code, "why": why, "at": time.time()}, asked=None, doing="")
         self.save()
         if code in (1, 2) and why and why != "stopped by you":
-            notify(self.cfg, "semiPilot stopped", first_line(why, 150))
+            notify(self.cfg, "semiPilot stopped" + self.at, first_line(why, 150))
         return code
 
 
 def work(repo: Path, action: str) -> int:
     """The entry point of the worker process."""
     req = folder(repo) / "request.txt"
-    text = req.read_text(encoding="utf-8") if action == "start" and req.exists() else ""
+    text = req.read_text(encoding="utf-8") if action in ("start", "new") and req.exists() else ""
     def stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     w = Worker(repo, text)
     if action == "start":
         return w.run(lambda p: p.request(text))
+    if action == "new":
+        def begin(p: Pilot) -> int:
+            copies.prepare(repo, p.cfg, p.say)
+            return p.request(text)
+        return w.run(begin)
     if action == "drop":  # the command that started this was the person's yes
         p = w.pilot
         p._ask = lambda prompt: "y"
@@ -212,7 +219,53 @@ def progress(repo: Path, p: Pilot) -> dict:
 def look(repo: Path) -> dict:
     from . import chatshow
     from .skills_pack import outdated
-    return chatshow.warn(chatshow.add(_look(repo)), outdated(repo))
+    return chatshow.warn(chatshow.beside(chatshow.add(_look(repo)), beside(repo)), outdated(repo))
+
+
+def beside(repo: Path) -> list[dict]:
+    """The requests in the project's other copies, in short."""
+    out = []
+    for n, d in copies.others(repo):
+        st, up = state(d), alive(d)
+        try:
+            s = Pilot(d, load_config(d)).active()
+        except Exception:  # noqa: BLE001 — that worker is writing right now
+            s = None
+        if not up and not s:
+            continue
+        asked = up and st.get("asked")
+        words = {"drafting": "was interrupted", "proposed": "waits for your approval", "open": "waits for your review", "paused": "is paused",
+                 "approved": "is approved and not built yet", "building": "was interrupted", "built": "is built, its request is not open yet"}
+        out.append({"copy": n, "title": s.title if s and s.title else first_line(st.get("request") or "a new request", 70),
+                    "state": "needs an answer from you" if asked else (st.get("doing") or "is being worked on") if up else words.get(s.status, s.status),
+                    "needs_person": bool(asked) or not up})
+    return out
+
+
+def free(repo: Path) -> bool:
+    """Can a new request start in this copy?"""
+    p = Pilot(repo, load_config(repo))
+    if alive(repo) or p.git.status_paths():
+        return False
+    s = p.active()
+    return not s or s.status == "open" and any(r and p.is_merged(s, r) for r in (s.base, p.remote_base(s.base)))
+
+
+def new_request(repo: Path) -> tuple[int, Path]:
+    """Where a request goes that should not wait for the one that is open: a copy nobody uses, the project itself first."""
+    for n, d in copies.all_(repo):
+        if free(d):
+            return n, d
+    return copies.make(repo, load_config(repo), free)
+
+
+_COMMAND = re.compile(r'semipilot chat (?!later|evals)\w+(?: "[^"]*")?')
+
+
+def address(out: dict, n: int) -> dict:
+    """Every command this names is for copy `n`."""
+    fix = lambda v: _COMMAND.sub(rf"\g<0> --copy {n}", v) if isinstance(v, str) else v  # noqa: E731
+    return {"copy": n, **{k: fix(v) if k in ("answer_with", "continue_with", "then", "why") else v for k, v in out.items()}}
 
 
 def _look(repo: Path) -> dict:
@@ -283,10 +336,12 @@ def reply(repo: Path, text: str, person: bool = False) -> dict:
 def line(repo: Path) -> str:
     """One short line for Claude Code's status line. '' when there is nothing to say."""
     st = state(repo)
+    wants = [n for n, d in copies.all_(repo) if state(d).get("asked") and alive(d)]
+    if wants:
+        return "semiPilot is waiting for you" + (f" (copy {wants[0]})" if wants[0] != copies.number(repo) else "")
     if not alive(repo):
-        return ""
-    if st.get("asked"):
-        return "semiPilot is waiting for you"
+        other = next((d for _, d in copies.others(repo) if alive(d)), None)
+        return line(other) if other else ""
     at = ""
     for f in sorted(Layout(repo).runs.glob("stage-*.json"), key=lambda f: f.stat().st_mtime)[-1:]:
         c = next((c for c in _read(f).get("changes", []) if c.get("status") == "building"), None)
@@ -307,12 +362,13 @@ class Refused(Exception):
     pass
 
 
-def command(repo: Path, cmd: str, text: str, show: Callable[[str], None]) -> Optional[dict]:
-    """One `semipilot chat` command. Raises Refused with what to do instead."""
+def command(repo: Path, cmd: str, text: str, show: Callable[[str], None], home: Optional[Path] = None) -> Optional[dict]:
+    """One `semipilot chat` command. Raises Refused with what to do instead. `home`: the folder the chat is in, when `repo` is
+    another copy of that project."""
     from . import hooks
     up, asked = alive(repo), state(repo).get("asked") or {}
     text = text.strip()
-    if cmd in ("approve", "drop") and os.environ.get("CLAUDECODE") and not hooks.asks_first(repo):
+    if cmd in ("approve", "drop") and os.environ.get("CLAUDECODE") and not hooks.asks_first(home or repo):
         raise Refused("Claude Code would not ask the person before this. Run `semipilot hooks`, then start Claude Code again.")
     if cmd == "look":
         return look(repo)
@@ -331,10 +387,18 @@ def command(repo: Path, cmd: str, text: str, show: Callable[[str], None]) -> Opt
                 "show": "\n".join(experiments.lines(adv)), **adv}
     if cmd == "wait":
         return wait(repo, show)
+    if cmd == "new":
+        if not text:
+            raise Refused('say what: semipilot chat new "what the person wants"')
+        n, d = new_request(repo)
+        spawn(d, "new", text)
+        out = {"state": "working", "then": "run `semipilot chat wait` in the background", "folder": str(d)}
+        return address(out, n) if d != Path(repo).resolve() else out
     if cmd in ("start", "go"):
         if up:
-            raise Refused("It waits for an answer first: `semipilot chat look` shows the question." if asked else
-                          "It is working already. `semipilot chat look` shows on what.")
+            raise Refused(("It waits for an answer first: `semipilot chat look` shows the question." if asked else
+                           "It is working already. `semipilot chat look` shows on what.")
+                          + (' For another request beside it: semipilot chat new "…"' if cmd == "start" else ""))
         if cmd == "start" and not text:
             raise Refused('say what: semipilot chat start "what the person wants"')
         spawn(repo, cmd, text)

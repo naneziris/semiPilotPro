@@ -33,6 +33,8 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 #changes li::before { content: "○"; display: inline-block; width: 20px; text-indent: 0; color: var(--vscode-descriptionForeground); }
 #changes li.done::before { content: "✓"; color: var(--vscode-testing-iconPassed, #388a34); }
 #changes li.now::before { content: "▸"; color: var(--vscode-foreground); }
+#changes .beside { margin-top: 18px; }
+#changes .needs { font-weight: 600; margin: 2px 0; overflow-wrap: anywhere; }
 #changes .why { color: var(--vscode-errorForeground); margin: 0; }
 #changes .state { font-weight: 400; color: var(--vscode-descriptionForeground); }
 

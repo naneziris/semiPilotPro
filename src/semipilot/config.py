@@ -43,6 +43,8 @@ def load_config(repo: Path, path: Optional[Path] = None) -> dict:
         old = (user.get(section) or {}) if isinstance(user.get(section), dict) else {}
         if "spec-critic" in old and "plan-fidelity-critic" not in old:
             cfg[section]["plan-fidelity-critic"] = old["spec-critic"]
+    tests = cfg["tests"]
+    tests["patterns"] = list(dict.fromkeys([*(tests.get("patterns") or []), *(tests.get("helpers") or [])]))
     cfg["_path"] = str(user_path)
     cfg["_user"] = user
     return cfg

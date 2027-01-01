@@ -38,8 +38,8 @@ What earlier requests left for later, as `title: what it delivers`. It may be ou
    that make sense; a single change is the normal case for one behaviour.
 
 Each change is one capability a person can use or a test can prove on its own, at most 6 tasks of at most 5 files. **A
-person has to read all the code in one sitting: keep the whole stage below about {max_lines} lines of code (tests not counted, a task is
-often 80 to 150), and put the rest in `later`.** Split
+person has to read all the code in one sitting: keep the whole stage below about {max_lines} lines of code (tests not counted;
+{per_task}), and put the rest in `later`.** Count honestly in `lines`: a script adds them up and sends a stage that is too big back. Split
 by capability, not by layer. They are built in the order you list them, on one branch, so a later change may use an
 earlier one: name it in `needs`, and only when it really cannot be built without it (a change whose need failed is left
 out).
@@ -50,7 +50,8 @@ out).
 - **At most one change may be `medium` or `high`, and it comes first**: its plan is approved together with the stage. Put
   all the schema, migration and permission work the stage needs into that first change. If a second risky piece is
   needed, it belongs in `later`. Files matching these patterns make a change risky by themselves: {escalate}
-- `build`: `light` = one small `low`-risk behaviour, at most 3 tasks, one area. `full` = everything else.
+- `build`: `light` = `low` risk, one area, at most 3 tasks and about 100 lines of code. It is the normal case for a correction and for the
+  small points of a review: a full build of 50 lines brings ten times as much text and tests. `full` = everything else.
 - `packages`: new dependencies the stage needs, as package names with an optional version (`zod`, `date-fns@3`), nothing
   else. They are installed when the person approves; the agents that build cannot install anything. Prefer none.
 - `later`: what the request itself still needs after this stage, in order, one line each, at most {max_later} entries. Empty when
@@ -80,7 +81,8 @@ Output **only** this JSON object (no prose, no Markdown fences):
                  "options": [{{"label": "<the default>", "why": "<what it means>"}}, {{"label": "…", "why": "…"}}]}}],
   "changes": [
     {{"id": "kebab-case-verb-first", "title": "<a few plain words>", "kind": "feat", "summary": "<what it delivers>",
-      "risk": "low", "risk_note": "<if medium/high: what is risky, in a few words>", "build": "full", "needs": []}}
+      "risk": "low", "risk_note": "<if medium/high: what is risky, in a few words>", "build": "full", "needs": [],
+      "lines": <changed lines of code you expect, without tests, as a number>}}
   ],
   "packages": [],
   "later": [{{"title": "<a few plain words>", "summary": "<what it delivers>"}}],

@@ -570,14 +570,22 @@ TEST_LINE = re.compile(r"""\b(?:def|fn|func|function|void|it|test|describe|conte
 HAS_TEST = re.compile(r"""^\s*(?:async\s+)?def\s+test|^\s*(?:it|test|describe|context|specify|Deno\.test)\b\s*[.(]|\bfunc\s+Test|@Test\b|#\[test\]""", re.MULTILINE)
 
 
+TEST_NAME = re.compile(r"(^|/)test_[^/]*$|[._](test|spec)\.[a-z]+$")
+
+
 class TestLock:
-    def __init__(self, repo: Path, patterns: list[str]):
+    def __init__(self, repo: Path, patterns: list[str], helpers: list[str] = ()):
         self.repo = repo
         self.patterns = patterns
+        self.helpers = list(helpers or [])
         self.checksums: dict[str, str] = {}
 
     def matches(self, path: str) -> bool:
         return any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch(path, p.replace("**/", "")) for p in self.patterns)
+
+    def is_helper(self, path: str) -> bool:
+        """What test files share. It has no tests of its own, whatever words are in it."""
+        return not TEST_NAME.search(path) and any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch(path, p.replace("**/", "")) for p in self.helpers)
 
     def lock(self, files: Optional[list[str]] = None) -> None:
         files = files if files is not None else [
@@ -765,7 +773,7 @@ class Loop:
         self.runner: Optional[Runner] = None
         self.progress: Optional[Progress] = None
         self.plan: Optional[dict] = None
-        self.lock = TestLock(self.repo, cfg["tests"]["patterns"])
+        self.lock = TestLock(self.repo, cfg["tests"]["patterns"], cfg["tests"].get("helpers"))
         self.t_start = time.monotonic()
         self._denials_base: dict = {}
         self.rules = guard.from_config(cfg)
@@ -1926,7 +1934,8 @@ class Loop:
                              decisions_path=self.decisions_rel, criteria=crit,
                              plan_tasks=[{k: t[k] for k in ("id", "title", "expected_files", "acceptance_checks", "interfaces") if k in t}
                                          for t in self.plan["tasks"]],
-                             test_patterns=self.cfg["tests"]["patterns"], scratch=self.scratch_rel, **self.kl_context()) + self.bring_back_tests()
+                             test_patterns=self.cfg["tests"]["patterns"], scratch=self.scratch_rel, helpers=self.helpers_there(), helper_home=self.helper_home(),
+                             **self.kl_context()) + self.bring_back_tests()
         self.write_tests(prompt, "test-writer")
         shared = self.shared_test_files()
         if shared:
@@ -1985,6 +1994,25 @@ class Loop:
         self.log(f"tests of the earlier try are back: {len(back)} file(s); " + ", ".join(f"{len(v)} {k}" for k, v in lists.items()))
         return EARLIER_TESTS.format(files="\n".join(f"- `{f}`" for f in back), why="\n".join(why) or "- (not recorded)",
                                     **{k: ", ".join(f"`{r}`" for r in v) or "none" for k, v in lists.items()})
+
+    def helper_home(self) -> str:
+        """Where a new test helper goes."""
+        for d in ("tests/helpers", "test/helpers", "tests/support", "test/support"):
+            if (self.repo / d).is_dir():
+                return d + "/"
+        return next((f"{d}/helpers/" for d in ("tests", "test") if (self.repo / d).is_dir()), "a folder `test-helpers/` next to the tests")
+
+    def helpers_there(self) -> str:
+        """The helpers of this project with what they offer, so that nobody has to look for them or writes them again."""
+        out = []
+        for f in self.git.run("ls-files", "--", ".", check=False).splitlines():
+            if not self.lock.is_helper(f) or not (self.repo / f).exists():
+                continue
+            text = (self.repo / f).read_text(encoding="utf-8", errors="ignore")
+            names = re.findall(r"^export (?:default )?(?:async )?(?:function\*?|const|class|type|interface) (\w+)|^(?:async )?(?:def|class|func) (\w+)",
+                               text, re.MULTILINE)
+            out.append(f"- `{f}`: " + (", ".join(a or b for a, b in names[:20]) or "(look inside)"))
+        return "\n".join(out[:40]) or "(none yet)"
 
     def write_tests(self, prompt: str, label: str) -> None:
         """One call of the test-writer. Only its test files stay."""
@@ -2063,6 +2091,8 @@ class Loop:
         return set(named.findall(tests)) or set(named.findall(text))
 
     def refs_of_file(self, f: str) -> set[str]:
+        if self.lock.is_helper(f):
+            return set()
         try:
             return self.refs_in((self.repo / f).read_text(encoding="utf-8", errors="ignore"))
         except OSError:

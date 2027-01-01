@@ -173,7 +173,7 @@ def everything(repo: Path) -> list[str]:
     """Every agent call made on this computer, also those no finished run counts: specs, their reviews, light builds, what was undone."""
     from . import forecast
     runs = Layout(repo).runs
-    calls = [c for f in runs.glob("*/calls.jsonl") for c in forecast.read_calls(f)]
+    calls = [c for d in forecast._everywhere(runs) for f in d.glob("*/calls.jsonl") for c in forecast.read_calls(f)]
     if not calls:
         return []
     cost = sum(c.get("cost_usd") or 0 for c in calls)
