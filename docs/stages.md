@@ -53,7 +53,8 @@ Paths under `autonomy.escalate` (migrations, `*.sql`, auth, CI files) make a cha
 | What happens | What semiPilot does |
 |---|---|
 | An attempt fails | tries again with the errors, at most three times, the last time with a stronger model |
-| A change is stuck | undoes it, skips what needs it, builds the rest |
+| Every task is done, and the full run at the end fails | one try to repair it, never in an older test. The report says what was changed |
+| A change is stuck | undoes it, skips what needs it, builds the rest. What was built stays on the branch `kept/<change>` on your computer |
 | The agent's usage limit is reached | waits for the reset and goes on (`stage.wait_for_quota`) |
 | The service is down | waits and retries; pauses after a long outage |
 | Something your checks need is not running | starts it if it can, else asks (chat) or pauses (terminal). No attempt is used up |

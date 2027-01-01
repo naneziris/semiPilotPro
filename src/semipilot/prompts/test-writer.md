@@ -21,6 +21,9 @@ Rules:
 - Only create or modify test files matching: {test_patterns}. Do not touch implementation files.
 - Tests must fail now for the RIGHT reason: because behaviour is missing, not because of a typo in an import.
 - Prefer few, precise tests over many speculative ones. No tests for behaviour not in the criteria.
+- **Trying something out** (how a library behaves, whether a mock works)? Only in `{scratch}`, which semiPilot empties afterwards. Never
+  leave a trial in the project's test folders: a script removes new test files without a `ref`. Changes outside the tests are taken back
+  for you, so you never have to ask about undoing or deleting something.
 - Use existing fixtures and helpers. Follow the repository's test layout.
 - Stop when the tests are written. Do not implement anything.
 

@@ -49,7 +49,7 @@ claude,github-copilot --scope project`, commit, start the agent again.
 
 ## A change was not built
 
-The request and `semipilot status` give the reason; `.semipilot/runs/stage-<stage>-stuck/<change>.md` says what was tried (on the
+What was built is on the branch `kept/<change>` on your computer (when its tests were written). The request and `semipilot status` give the reason; `.semipilot/runs/stage-<stage>-stuck/<change>.md` says what was tried (on the
 computer that built it). Run `semipilot` again: with nothing changed it goes on from its tests and finished tasks; when you change the
 specs, the tests whose scenarios stayed the same are kept.
 

@@ -987,6 +987,8 @@ def cmd_metrics(a) -> int:
         say(f"wrote {_rel(out, repo)} ({len(rows)} feature(s))")
         return 0
     say(metrics.summary(rows))
+    for l in metrics.everything(repo):
+        say(l)
     say()
     say(metrics.table(rows))
     return 0

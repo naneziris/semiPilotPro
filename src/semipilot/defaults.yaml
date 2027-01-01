@@ -285,6 +285,15 @@ stage:
   problem_statement: docs/problem-statement.md
   journey: docs/product/journey.md
 
+# Pictures of the finished screens, for you to compare before you merge. command: your project's own, it writes <name>.png into the
+# folder in SEMIPILOT_SCREENS (e.g. "node scripts/screens.mjs"). references: how the screens should look, same names; the agents that
+# write specs and code are told to open them, also without a command. It never stops a request.
+screens:
+  command: null
+  references: docs/product/look
+  timeout_seconds: 300
+  when: ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.html", "**/*.css", "**/*.scss"]  # only when one of these changed
+
 # Telling you that a stage is done or needs you. desktop: macOS / Linux notification. command: a shell command of your
 # own, run with SEMIPILOT_TITLE and SEMIPILOT_MESSAGE set, e.g. 'curl -s -d "$SEMIPILOT_MESSAGE" ntfy.sh/<your-topic>'.
 notify:
@@ -307,6 +316,7 @@ budget:
   max_critique_rounds: 2          # plan rounds; after the first, only critics that rejected read again, and only their issues
   max_spec_critique_rounds: 2     # spec rounds per proposal; after that the objection goes to you instead of a third round
   max_contract_fixes_per_task: 1
+  final_repairs: 1                # all tasks done, but the full run at the end fails: one try to repair it before the change is undone (0 = none)
   # Spend caps, checked before every task (null = no cap). They use what the agent CLI reports: dollars on Claude
   # Code; on Copilot CLI premium requests, and dollars once `cost.premium_request_usd` is set.
   max_cost_usd: null
@@ -379,6 +389,7 @@ plan_critics:
 size:
   max_lines: 1000                # changed lines of code. Reached: the stage's next changes are left for the next request (0 = no limit)
   max_tasks: 8                   # more tasks than this: a warning before you approve
+  max_scenarios: 12              # new scenarios of a low risk change; the drafter is asked once to cut or to say why more (0 = no limit)
   collapse: true                 # `semipilot init` marks specs and lockfiles in .gitattributes, so a request shows them collapsed
   generated:                     # also: what your .gitattributes marks linguist-generated or gitlab-generated
     - "**/*lock.json"

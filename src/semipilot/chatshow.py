@@ -44,6 +44,8 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
             L += [c["what"], ""]
         if c.get("objection"):
             L += [f"**The reviewer still objects:** {c['objection']}", ""]
+        if c.get("many_scenarios"):
+            L += [f"**Long specs:** {c['many_scenarios']}", ""]
         if c.get("true_when_done"):
             L += ["**When it is done:**"] + _bullets(c["true_when_done"]) + [""]
         if c.get("tasks"):
@@ -82,23 +84,35 @@ def review(o: dict) -> tuple[list[str], list[str]]:
     if o.get("size"):
         L += ["", f"**To review:** {o['size']}" + (f" {o['size_over']}" if o.get("size_over") else "")]
     if o.get("not_built"):
-        L += ["", "**Not built:**"] + _bullets(f"{x['title']}: {x.get('why') or ''}" for x in o["not_built"])
+        L += ["", "**Not built:**"] + _bullets(
+            f"{x['title']}: {x.get('why') or ''}" + (f" What was built is kept on the branch `{x['branch']}`." if x.get("branch") else "") for x in o["not_built"])
     first = []
     for c in o.get("built") or []:
         if c.get("risk") == "high":
             first.append(f"{c['title']} is high risk: read every commit of it.")
-        for f in c.get("findings") or []:
-            if f.get("severity") in ("blocker", "major"):
-                where = f"`{f['file']}`" + (f" line {f['line']}" if f.get("line") else "") if f.get("file") else ""
-                first.append(f"{f['severity'].title()}: {f.get('note')} {where}".strip())
         for r in (c.get("read_first") or [])[:3]:
             first.append(f"Read `{r['file']}`: {r.get('why') or ''}" if isinstance(r, dict) else f"Read `{r}`")
         for a in c.get("assumptions") or []:
             first.append(f"It assumed: {a['what']}: {a['chosen']}. Agree?")
         if c.get("note"):
             first.append(f"{c['title']}: {c['note']}")
+    pictures = o.get("screens") or {}
+    if pictures.get("page"):
+        L += ["", f"**Look at the screens before you merge:** open `{pictures['page']}` in a browser"
+              + (", every screen is next to how it should look." if any(x.get("reference") for x in pictures["shots"]) else ".")]
+    if pictures.get("problem"):
+        L += ["", f"**No {'complete ' if pictures.get('shots') else ''}pictures of the screens:** {pictures['problem']}. Look at the app yourself before you merge."]
+    found = o.get("findings") or []
+    if found:
+        from .stage import finding_line
+        more = o.get("findings_left_out") or 0
+        L += ["", f"**The reviewer found {len(found)}{' (and ' + str(more) + ' more that are not listed)' if more else ''}.** Nothing is fixed unless you say so:"]
+        L += [f"{x['n']}. {finding_line(x)}" for x in found]
+    if o.get("sent_back"):
+        L += ["", f"{o['sent_back']} earlier finding{'s were' if o['sent_back'] != 1 else ' was'} sent back to be fixed: part of this request."]
     if first:
         L += ["", "**Look at these first:**"] + _bullets(first[:8])
+        L += [f"- and {len(first) - 8} more, in the request"] if len(first) > 8 else []
     if o.get("packages"):
         L += ["", "**New packages:** " + ", ".join(map(str, o["packages"]))]
     if o.get("request"):
@@ -108,7 +122,10 @@ def review(o: dict) -> tuple[list[str], list[str]]:
     L += ["", "Something wrong? Say what to change: it is added to the same request. Merged? Say so."]
     if o.get("later"):
         L += [f"After this, {len(o['later'])} more on the list: say \"show the list\" to see them."]
-    return L, ["It's merged", "Change something"]
+    if not found:
+        return L, ["It's merged", "Change something"]
+    serious = any(x.get("severity") in ("blocker", "major") for x in found)
+    return L, ["Fix these first", "It's merged", "Change something"] if serious else ["It's merged", "Fix these first", "Change something"]
 
 
 SIMPLE = {
@@ -161,6 +178,7 @@ def add(o: dict) -> dict:
     elif st == "working":
         done = [t for c in o.get("changes") or [] for t in c.get("tasks") or []]
         L = [f"Working: {o.get('doing') or 'thinking'}" + (f", {sum(t['status'] == 'done' for t in done)} of {len(done)} tasks done" if done else "") + "."]
+        L += ["", *(f"{x}  " for x in o["ahead"])] if o.get("ahead") else []
     elif st == "later":
         items = o.get("items") or []
         if not items:

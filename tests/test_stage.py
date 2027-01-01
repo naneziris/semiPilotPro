@@ -4,6 +4,7 @@ import datetime as dt
 import json
 import subprocess
 import sys
+import time
 
 import pytest
 import yaml
@@ -1105,3 +1106,214 @@ def test_old_skills_are_named_in_status_and_in_the_chat(sh, capsys):
     assert "Update needed" in said["show"] and "0.9.1" in said["show"] and "semipilot init --harness claude" in said["show"]
     (d / "SKILL.md").write_text('---\nname: semipilot\nmetadata:\n  version: "99.0"\n---\n')
     assert "update semipilot" in outdated(sh.repo)
+
+
+# ---------------------------------------------------------------- 0.10.0: findings, scratch tests, the repair at the end
+FOUND = {**REVIEW_OK, "verdict": "ship_with_notes", "findings": [
+    {"severity": "minor", "file": "calc/add.py", "line": 1, "note": "No docstring."},
+    {"severity": "major", "file": "calc/add.py", "line": 2, "note": "Text is joined, not added.", "suggestion": "Refuse text."}]}
+
+
+def reviewed(sh, *more):
+    a, b = change("add"), change("mul")
+    sh.agents([scope(a), *(more or [scope(b)])], [draft(a), draft(b)], ["add", "mul"],
+              first={"You are the reviewer": [step(stdout=json.dumps(FOUND)), step(stdout=json.dumps(REVIEW_OK))]})
+    return sh.say("a calculator", "y")
+
+
+def test_every_finding_is_shown_and_the_picked_ones_become_a_correction(sh):
+    from semipilot import chatshow
+    code_, out = reviewed(sh)
+    assert code_ == 0 and "1. Major: Text is joined, not added. (`calc/add.py` line 2)" in out and "2. Minor: No docstring." in out, out
+    p = sh.pilot()
+    p.s = p.active()
+    shown = chatshow.add({"state": "review", **p.review_data()})
+    assert "2. Minor: No docstring. (`calc/add.py` line 1)" in shown["show"] and shown["choices"][0] == "Fix these first"
+
+    with pytest.raises(st.StageError, match="no finding 7"):
+        sh.pilot().request("fix 1 7")
+    code_, out = sh.say("fix 1", "y")                                                        # picked already: only the approval is asked
+    assert code_ == 0 and "Correction to" in out, out
+    asked_for = [c["prompt"] for c in sh.calls() if "SEMIPILOT SCOPE" in c["prompt"]][-1]
+    assert "Text is joined, not added." in asked_for and "Refuse text." in asked_for and "No docstring" not in asked_for
+    p = sh.pilot()
+    p.s = p.active()
+    data = p.review_data()
+    assert [f["note"] for f in data["findings"]] == ["No docstring."] and data["sent_back"] == 1
+    assert chatshow.add({"state": "review", **data})["choices"][0] == "It's merged"            # only a small one is left
+    assert len(forge_calls(sh.forge_log)) == 2                                                # the same request
+
+
+def test_a_dropped_fix_opens_the_findings_again(sh):
+    reviewed(sh)
+    assert sh.say("fix all", "drop")[0] == 0
+    p = sh.pilot()
+    p.s = p.active()
+    assert len(p.findings()) == 2 and p.review_data()["sent_back"] == 0
+
+
+def test_a_review_without_findings_looks_as_before():
+    from semipilot import chatshow
+    out = chatshow.add({"state": "review", "title": "T", "built": [], "branch": "b", "base": "main", "findings": []})
+    assert out["choices"] == ["It's merged", "Change something"] and "reviewer found" not in out["show"]
+
+
+def one(sh, tests, builds, final=(), extra=()):
+    a = change("add")
+    sh.agents([scope(a)], [draft(a)], ["add"], first={WRITER: [step(actions=tests)], T1: builds, "Every task of this change is built": list(final)})
+    return sh.say("a calculator", "y", *extra)
+
+
+def test_a_test_that_belongs_to_no_scenario_is_removed_before_the_lock(sh):
+    trial = write("tests/zz_scratch/test_trial.py", "def test_trial():\n    assert False\n")
+    helper = write("tests/helper_test.py", "def numbers():\n    return 2, 3\n")
+    code_, out = one(sh, [a_test("add"), trial, helper], [step(actions=[code("add")])])
+    assert code_ == 0, out
+    assert "tests/zz_scratch/test_trial.py" not in sh.files() and not (sh.repo / "tests/zz_scratch").exists()
+    writer = next(c["prompt"] for c in sh.calls() if WRITER in c["prompt"])
+    assert ".semipilot/runs/scratch/" in writer and not (sh.repo / ".semipilot/runs/scratch").exists()
+
+
+SUITE = f"{sys.executable} suite.py"
+
+
+def last_run_fails(sh):
+    """A check that is only complete in the full run: it needs the file `fine` once the code is there."""
+    (sh.repo / "suite.py").write_text("import pathlib, sys\nn = pathlib.Path('calc/add.py')\n"
+                                      "ok = not n.exists() or 'LATE' not in n.read_text() or not pathlib.Path('.semipilot/runs/last').exists()\n"
+                                      "sys.exit(0 if ok else 'an old rule is broken')\n")
+    sh.cfg["checks"].append({"name": "suite", "cmd": SUITE})
+    sh.save_cfg()
+    sh.commit("a check")
+    sh.git("push", "-q", "origin", "main")
+
+
+LATE = write("calc/add.py", "LATE = 1\n\n\ndef add(a, b):\n    return a + b\n")
+
+
+@pytest.fixture
+def late(sh, monkeypatch):
+    last_run_fails(sh)
+    from semipilot.orchestrator import Loop
+    real = Loop.final_checks
+    def final(self):
+        (self.repo / ".semipilot/runs/last").write_text("")
+        try:
+            return real(self)
+        finally:
+            (self.repo / ".semipilot/runs/last").unlink()
+    monkeypatch.setattr(Loop, "final_checks", final)
+    return sh
+
+
+def test_a_finished_build_gets_one_repair_before_it_is_undone(late):
+    sh = late
+    code_, out = one(sh, [a_test("add")], [step(actions=[LATE])],
+                     [step(stdout="REPAIRED: LATE broke the old rule, removed it", actions=[code("add")])])
+    assert code_ == 0 and "1 of 1 change built" in out, out
+    assert "LATE" not in sh.git("show", "HEAD:calc/add.py")
+    assert "an old rule is broken" in next(c["prompt"] for c in sh.calls() if "Every task of this change is built" in c["prompt"])
+    assert "repaired in" in (next(sh.repo.glob(".semipilot/runs/stage-*-sections/*.md")).read_text()
+                             + "".join(p.read_text() for p in sh.repo.glob(".semipilot/runs/*/report.md")))
+
+
+def test_a_repair_that_does_not_work_keeps_the_work_on_a_branch(late):
+    sh = late
+    code_, out = one(sh, [a_test("add")], [step(actions=[LATE])],
+                     [step(stdout="GIVE UP: the old rule says the opposite", actions=[write("tests/test_smoke.py", "def test_x():\n    pass\n")])])
+    assert code_ == 2 and "A repair did not work: the old rule says the opposite" in out and "on the branch kept/" in out, out
+    kept = next(b.strip(" *") for b in sh.git("branch").splitlines() if "kept/" in b)
+    assert "LATE" in sh.git("show", f"{kept}:calc/add.py") and "def test_x" not in sh.git("show", f"{kept}:tests/test_smoke.py")
+    assert "calc/add.py" not in sh.files() and not sh.git("status", "--porcelain").strip()
+
+
+def test_the_repair_cannot_touch_an_older_test(late):
+    sh = late
+    weaker = write("suite.py", "")
+    code_, out = one(sh, [a_test("add")], [step(actions=[LATE])], [step(stdout="REPAIRED: made the check easier", actions=[weaker])])
+    assert code_ == 2 and "A repair did not work" in out, out
+    assert "old rule" in sh.git("show", "HEAD:suite.py")
+
+
+# ---------------------------------------------------------------- 0.10.0: pictures of the screens, shorter specs
+def with_screens(sh, script, when="**/*.py", timeout=60):
+    (sh.repo / "shots.py").write_text(script)
+    (sh.repo / "docs/product/look").mkdir(parents=True)
+    (sh.repo / "docs/product/look/today.png").write_text("how it should look")
+    (sh.repo / "docs/product/look/today.html").write_text("<p>x</p>")
+    sh.cfg["screens"] = {"command": f"{sys.executable} shots.py", "when": [when], "timeout_seconds": timeout}
+    sh.save_cfg()
+    sh.commit("screens")
+    sh.git("push", "-q", "origin", "main")
+    return one(sh, [a_test("add")], [step(actions=[code("add")])])
+
+
+SHOTS = """import os, pathlib, subprocess, sys
+out = pathlib.Path(os.environ["SEMIPILOT_SCREENS"])
+(out / "Today.png").write_text("built")
+(out / "goals.png").write_text("built")
+pathlib.Path("left.txt").write_text("x")
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+"""
+
+
+def test_the_finished_screens_are_shown_next_to_their_references(sh):
+    from semipilot import chatshow
+    t0 = time.monotonic()
+    code_, out = with_screens(sh, SHOTS)
+    assert code_ == 0 and "Look at the 2 screen(s) before you merge" in out and time.monotonic() - t0 < 60, out
+    p = sh.pilot()
+    p.s = p.active()
+    data = p.review_data()
+    assert [(x["name"], x["reference"]) for x in data["screens"]["shots"]] == [("Today", "docs/product/look/today.png"), ("goals", "")]
+    page = (sh.repo / data["screens"]["page"]).read_text()
+    assert page.count("<img") == 3 and "How it should look" in page
+    assert "compare.html" in chatshow.add({"state": "review", **data})["show"]
+    assert not sh.git("status", "--porcelain").strip() and "left.txt" not in sh.files()
+    for who in ("SEMIPILOT SCOPE", "SEMIPILOT DRAFT", "only task T1"):
+        assert "docs/product/look/today.png" in next(c["prompt"] for c in sh.calls() if who in c["prompt"]), who
+
+
+@pytest.mark.parametrize("script, timeout, why", [("import sys; sys.exit('no browser')", 60, "failed: no browser"),
+                                                  ("import time; time.sleep(60)", 1, "took longer than 1 seconds"), ("", 60, "wrote no picture")])
+def test_pictures_that_fail_stop_nothing(sh, script, timeout, why):
+    code_, out = with_screens(sh, script, timeout=timeout)
+    assert code_ == 0 and why in out and "Review it, merge it" in out, out
+
+
+def test_no_pictures_when_nothing_visible_changed(sh):
+    code_, out = with_screens(sh, SHOTS, when="**/*.tsx")
+    assert code_ == 0 and "pictures" not in out.lower() and "screen(s)" not in out
+
+
+def long_draft(why=""):
+    d = "openspec/changes/add-add"
+    spec = SPEC.format(area="add", title="add two numbers", fn="add") + "".join(
+        f"\n#### Scenario: case {i} works [check: test_case_{i}]\n- **WHEN** it is called\n- **THEN** it works\n" for i in range(14))
+    return step(stdout="DRAFTED", actions=[
+        write(f"{d}/proposal.md", PROPOSAL.format(title="add two numbers", area="add", risk="low", extra="") + why), write(f"{d}/specs/add/spec.md", spec),
+        write(f"{d}/tasks.md", "# Tasks\n\n- [ ] 1.1 Add add; verify test_add passes\n")])
+
+
+def drafts_asked(sh):
+    return [c["prompt"] for c in sh.calls() if "SEMIPILOT DRAFT" in c["prompt"]]
+
+
+def test_long_specs_of_a_small_change_are_shortened_once(sh):
+    a = change("add")
+    sh.agents([scope(a)], [long_draft(), draft(a)], ["add"])
+    code_, out = sh.say("a calculator", "y")
+    assert code_ == 0 and "Shortening them" in out and "a lot for a low risk" not in out, out
+    asked_ = drafts_asked(sh)
+    assert len(asked_) == 2 and "15 new scenarios" in asked_[1] and "At most 12 new scenarios" in asked_[0]
+
+
+@pytest.mark.parametrize("why, calls, said", [("\nMore scenarios: every case is a law.\n", 1, "every case is a law"), ("", 2, "it gives no reason")])
+def test_specs_that_stay_long_are_proposed_with_the_reason(sh, why, calls, said):
+    sh.agents([scope(change("add"))], [long_draft(why), long_draft(why)], ["add"])
+    with pytest.raises(st.NeedsPerson):
+        sh.say("a calculator")
+    assert len(drafts_asked(sh)) == calls
+    p = sh.pilot()
+    p.s = p.active()
+    assert "15 new scenarios" in "\n".join(p.proposal()) and said in p.proposal_data([])["changes"][0]["many_scenarios"]

@@ -57,6 +57,7 @@ def make(p: dict, plan: Optional[dict], cfg: dict, tests: list[str]) -> dict:
     out["tasks"] = [{**{k: t.get(k) for k in ("id", "title", "status", "attempts", "commit", "diff")},
                      **({"category": categories.of(planned[t["id"]], cfg)} if t.get("id") in planned else {})} for t in p.get("tasks") or []]
     out["test_repairs"] = p.get("test_repairs") or []
+    out["final_repair"] = p.get("final_repair") or {}
     out["review"] = {"verdict": review.get("verdict"), "findings": [{"severity": f.get("severity")} for f in review.get("findings") or []]} \
         if review else {}
     out["budget"] = {k: budget[k] for k in ("cost_usd", "cost_by_role", "elapsed_min", "iterations_used") if budget.get(k)}

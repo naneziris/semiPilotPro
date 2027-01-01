@@ -61,7 +61,7 @@ def feature_row(p: dict) -> dict:
     retries = sum(max(0, int(t.get("attempts") or 0) - 1) for t in tasks)
     review = (p.get("review") or {}).get("verdict")
     first_pass = (p.get("stop_reason") == "completed" and critic_rejections == 0 and replans == 0 and retries == 0
-                  and bool(tasks) and p.get("final_checks_passed") is not False and review != "needs_changes")
+                  and bool(tasks) and p.get("final_checks_passed") is not False and not p.get("final_repair") and review != "needs_changes")
     start = _time((p.get("plan_approval") or {}).get("at")) or _time(p.get("plan_accepted_at"))
     end = _time((p.get("mr") or {}).get("at"))
     hours = round((end - start).total_seconds() / 3600, 1) if start and end and end >= start else None
@@ -163,6 +163,32 @@ def summary(rows: list[dict]) -> str:
         out += f", median plan → MR {sorted(hours)[len(hours) // 2]:g} h"
     drifted = sum(1 for r in finished if r["drift"] != "none")
     return out + f", {drifted} with drift from the plan." + tail
+
+
+PARTS = (("specs and plans", ("scoper", "drafter", "planner", "plan-critic", "plan-fidelity-critic")), ("reviewing the specs", ("gate-critic",)),
+         ("tests and code", ("test-writer", "test-fixer", "implementer", "builder")), ("reviewing the code", ("reviewer",)))
+
+
+def everything(repo: Path) -> list[str]:
+    """Every agent call made on this computer, also those no finished run counts: specs, their reviews, light builds, what was undone."""
+    from . import forecast
+    runs = Layout(repo).runs
+    calls = [c for f in runs.glob("*/calls.jsonl") for c in forecast.read_calls(f)]
+    if not calls:
+        return []
+    cost = sum(c.get("cost_usd") or 0 for c in calls)
+    L = [f"Everything on this computer: {len(calls):,} agent calls, {sum(c['duration_s'] for c in calls) / 3600:.1f} hours"
+         + (f", ${cost:,.2f} at list prices." if cost else ".")]
+    known = {r for _, roles in PARTS for r in roles}
+    for name, roles in PARTS + (("other", None),):
+        mine = [c for c in calls if (c.get("role") in roles if roles else c.get("role") not in known)]
+        part = sum(c.get("cost_usd") or 0 for c in mine) if cost else sum(c["duration_s"] for c in mine)
+        if mine:
+            L.append(f"  {name}: {len(mine):,} calls, " + (f"${part:,.2f} ({round(100 * part / cost)}%)" if cost else f"{part / 3600:.1f} hours"))
+    t = forecast.backtest(forecast.history(runs)["builds"])
+    if t:
+        L.append(f"Time estimates: {round(100 * t['inside'])}% of {t['builds']} past builds ended inside the range they would have shown.")
+    return L
 
 
 def document(rows: list[dict], now: Optional[dt.datetime] = None) -> str:

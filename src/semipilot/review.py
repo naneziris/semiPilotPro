@@ -55,7 +55,9 @@ def normalize(raw: Optional[dict], max_findings: int) -> dict:
                                 "task": _one_line(f.get("task"), 10) or None, "note": _one_line(f["note"], 500),
                                 "suggestion": _one_line(f.get("suggestion"), 500)})
     out["findings"].sort(key=lambda f: SEVERITIES.index(f["severity"]))
-    out["findings"] = out["findings"][:max_findings]
+    left_out = len(out["findings"]) - max_findings
+    if left_out > 0:
+        out["findings"], out["findings_left_out"] = out["findings"][:max_findings], left_out  # said where they are shown
     out["read_first"] = [_one_line(x) for x in (raw.get("read_first") or []) if _one_line(x)][:8]
     if out["verdict"] != "needs_changes" and (any(f["severity"] == "blocker" for f in out["findings"])
                                               or any(r["score"] == "fail" for r in out["rubric"])):
@@ -336,6 +338,7 @@ def to_look_at(loop) -> dict:
     rv = loop.progress.review or {}
     return {"summary": rv.get("summary") or "",
             "findings": [{k: f.get(k) for k in ("severity", "file", "line", "note", "suggestion")} for f in rv.get("findings", [])],
+            **({"findings_left_out": rv["findings_left_out"]} if rv.get("findings_left_out") else {}),
             "read_first": rv.get("read_first", [])[:5],
             "assumptions": [{"what": m.group(1).strip(), "chosen": m.group(2).strip()} for m in
                             re.finditer(r"^## D-\d+\s*[—–-]+\s*(.+?)$.*?^- Chosen:\s*(.+?)$", loop.decisions_text(), re.MULTILINE | re.DOTALL)]}
@@ -376,6 +379,12 @@ def mr_body(loop, issue: Optional[str] = None) -> str:
     for f in rv.get("findings", []):
         if f["severity"] in ("blocker", "major"):
             L.append(f"- {f['severity']}: `{f['file']}` — {f['note']}")
+    small = [f for f in rv.get("findings", []) if f["severity"] not in ("blocker", "major")]
+    if small:
+        L.append(f"- {len(small)} smaller finding(s):")
+        L += [f"  - {f['severity']}: `{f['file']}`{' line ' + str(f['line']) if f.get('line') else ''} — {f['note']}" for f in small]
+    if rv.get("findings_left_out"):
+        L.append(f"- {rv['findings_left_out']} more finding(s) were left out (`review.max_findings`)")
     for x in rv.get("read_first", [])[:5]:
         L.append(f"- Read first: {x}")
     L += ["", "### Verification", ""]

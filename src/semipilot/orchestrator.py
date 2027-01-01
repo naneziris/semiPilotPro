@@ -37,11 +37,12 @@ from typing import Optional
 
 from .config import (INSTRUCTION_CANDIDATES, Layout, instructions_file, kb_commands, knowledge_layer_present, local_set,
                      sync_excludes)
-from . import guard
+from . import forecast, guard
 from . import openspec as openspec_mod
 from . import ready as ready_mod
 from . import review as review_mod
 from . import risk as risk_mod
+from . import screens
 from . import taskplan
 from . import usage as usage_mod
 from .activity import Activity
@@ -566,6 +567,8 @@ def is_contract_error(errors: str, cfg: dict) -> bool:
 # or a line that is only the name (a formatter puts a long one below its `it(`).
 TEST_LINE = re.compile(r"""\b(?:def|fn|func|function|void|it|test|describe|context|scenario|Run)\b|^\s*[@"'`]""", re.IGNORECASE)
 
+HAS_TEST = re.compile(r"""^\s*(?:async\s+)?def\s+test|^\s*(?:it|test|describe|context|specify|Deno\.test)\b\s*[.(]|\bfunc\s+Test|@Test\b|#\[test\]""", re.MULTILINE)
+
 
 class TestLock:
     def __init__(self, repo: Path, patterns: list[str]):
@@ -708,6 +711,7 @@ class Progress:
     # ---- since 0.5
     openspec: dict = field(default_factory=dict)      # OpenSpec change: {"change", "hash", "initial_done": [ids]}
     # ---- since 0.6
+    final_repair: dict = field(default_factory=dict)  # since 0.10.0: {"why", "files", "commit"}, or {"failed": why}
     test_repairs: list = field(default_factory=list)  # since 0.9.9: [{"task", "files", "why", "commit"}], wrong locked tests put right
     escalations: list = field(default_factory=list)   # [{"task", "attempt", "model", "effort", "why"}] (escalate_on_retry)
 
@@ -778,6 +782,8 @@ class Loop:
             m = re.match(r"(T\d+) done ", msg)
             if m:
                 line = f"      ✓ {next((t['title'] for t in self.progress.tasks if t['id'] == m.group(1)), m.group(1))}"
+                ahead = forecast.short(self.repo)
+                line += f" · {ahead}" if ahead else ""
                 (self.cfg.get("_say") or (lambda l: print(l, flush=True)))(line)
             return
         print(f"[{self.now().astimezone().strftime('%H:%M:%S')}] {msg}", flush=True)
@@ -885,7 +891,8 @@ class Loop:
     def last_good_commit(self) -> str:
         done = [t["commit"] for t in self.progress.tasks if t["status"] == "done" and t.get("commit")]
         good = done[-1] if done else (self.progress.tests_commit or self.progress.base_commit)
-        for r in self.progress.test_repairs:  # a repaired test is good too, when it came after the last finished task
+        last = [self.progress.final_repair] if self.progress.final_repair.get("commit") else []
+        for r in self.progress.test_repairs + last:  # a repair is good too, when it came after the last finished task
             if self.git.is_ancestor(good, r["commit"]):
                 good = r["commit"]
         return good
@@ -1919,7 +1926,7 @@ class Loop:
                              decisions_path=self.decisions_rel, criteria=crit,
                              plan_tasks=[{k: t[k] for k in ("id", "title", "expected_files", "acceptance_checks", "interfaces") if k in t}
                                          for t in self.plan["tasks"]],
-                             test_patterns=self.cfg["tests"]["patterns"], **self.kl_context()) + self.bring_back_tests()
+                             test_patterns=self.cfg["tests"]["patterns"], scratch=self.scratch_rel, **self.kl_context()) + self.bring_back_tests()
         self.write_tests(prompt, "test-writer")
         shared = self.shared_test_files()
         if shared:
@@ -1981,8 +1988,12 @@ class Loop:
 
     def write_tests(self, prompt: str, label: str) -> None:
         """One call of the test-writer. Only its test files stay."""
-        snap = self.local_snapshot()
-        res = self.runner.run("test-writer", prompt, label)
+        snap, scratch = self.local_snapshot(), self.repo / self.scratch_rel
+        scratch.mkdir(parents=True, exist_ok=True)
+        try:
+            res = self.runner.run("test-writer", prompt, label)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
         self.restore_local(snap, "the test-writer")
         self.guard_branch("the test-writer")
         q = blocked_question(res.text)
@@ -1995,6 +2006,48 @@ class Loop:
             self.git.restore_paths(self.progress.base_commit, non_test)
             self.progress.warnings.append(f"test-writer touched non-test files, reverted: {', '.join(non_test)}")
         self.enforce_protect(self.progress.base_commit, "the test-writer")
+        self.drop_scratch_tests()
+
+    def scratch_tests(self) -> list[str]:
+        """New test files that prove nothing of this change: they hold tests, and none of them is named after a scenario. Once
+        locked, such a file runs with the full suite forever, and nobody may change it. What a kept file imports stays, and so does
+        a file without tests (a helper, a fixture) and the only one that mentions a ref at all."""
+        checks = {str(c.get("name")) for c in self.cfg["checks"]}
+        refs = {r for t in self.plan["tasks"] for r in t["acceptance_checks"]} - checks - {""}
+        if not refs:
+            return []
+        text, named, found = {}, {}, re.compile("|".join(re.escape(r) for r in sorted(refs, key=len, reverse=True)))
+        for f in self.git.changed_files(self.progress.base_commit):
+            if not self.is_managed(f) and self.lock.matches(f) and (self.repo / f).is_file():
+                text[f] = (self.repo / f).read_text(encoding="utf-8", errors="ignore")
+                named[f] = set(found.findall("\n".join(l for l in text[f].splitlines() if TEST_LINE.search(l))))
+        new = [f for f in text if self.git.show_file(self.progress.base_commit, f) is None]
+        odd = [f for f in new if not named[f] and HAS_TEST.search(text[f])]
+        odd = [f for f in odd if not set(found.findall(text[f])) - set().union(*named.values())]
+        while True:  # a helper of a helper stays too
+            kept = "\n".join(t for f, t in text.items() if f not in odd)
+            used = [f for f in odd if re.search(rf"\b{re.escape(Path(f).name.split('.')[0])}\b", kept)]
+            if not used:
+                return sorted(odd)
+            odd = [f for f in odd if f not in used]
+
+    def drop_scratch_tests(self) -> None:
+        odd = self.scratch_tests()
+        for f in odd:
+            (self.repo / f).unlink()
+            for d in (self.repo / f).parents:  # and the folder that was made for it
+                if d == self.repo or any(d.iterdir()):
+                    break
+                d.rmdir()
+        if odd:
+            self.log(f"removed {len(odd)} test file(s) that belong to no scenario: {', '.join(odd)}")
+            self.progress.warnings.append(f"the test-writer left {len(odd)} test file(s) that belong to no scenario, removed before the tests were "
+                                          f"locked: {', '.join(odd)}")
+
+    @property
+    def scratch_rel(self) -> str:
+        """Where an agent may try something out: outside the project's tests, and ignored by git."""
+        return self.lay.rel(self.lay.runs / "scratch") + "/"
 
     # Which task a test file belongs to: the acceptance refs its tests are named after.
     def refs_in(self, text: str) -> set[str]:
@@ -2157,6 +2210,7 @@ class Loop:
             prompt = self.prompt("implementer", task_json=task, task_id=task["id"], expected_files=task["expected_files"],
                                  spec_path=self.spec_rel, questions_path=self.questions_rel, decisions_path=self.decisions_rel,
                                  locked_tests=sorted(self.lock.checksums), errors=last_errors or "(first attempt — no previous errors)",
+                                 look=screens.words(self.repo, self.cfg),
                                  **self.kl_context())
             snap = self.local_snapshot()
             why_esc = self.should_escalate("implementer", entry, max_retries)
@@ -2455,11 +2509,56 @@ class Loop:
         if any(t["status"] != "done" for t in self.progress.tasks):
             return
         ok, errors, results = self.checks()
+        if not ok and self.repair_last_run(errors):
+            ok, errors, results = self.checks()
         self.progress.check_results = results
         self.progress.final_checks_passed = ok
         if not ok:
             self.progress.warnings.append("FINAL full-suite checks FAILED after all tasks passed individually: " + self.summarize(errors))
             self.log("final full-suite checks failed")
+
+    def repair_last_run(self, errors: str) -> bool:
+        """Every task is done and passed its own checks, and only the full run at the end fails. One try to put that right before the
+        whole change is given up. It may touch the code of this change and the tests written for it, never a test that was there
+        before. Kept only when the full run passes afterwards."""
+        p = self.progress
+        if p.final_repair or not int(self.cfg["budget"].get("final_repairs", 1) or 0) or self.budget_exhausted():
+            return False
+        good, mine = self.last_good_commit(), self.written_tests()
+        files = sorted({f for t in self.plan["tasks"] for f in t["expected_files"]})
+        self.log("the full run at the end fails: one try to repair it")
+        snap = self.local_snapshot()
+        res = self.runner.run("implementer", self.prompt("final-repair", errors=errors, files=files, tests=mine, spec_path=self.spec_rel,
+                                                         tasks=[{k: t[k] for k in ("id", "title") if k in t} for t in self.plan["tasks"]],
+                                                         **{k: v for k, v in self.kl_context().items() if k == "knowledge"}), "final-repair")
+        self.restore_local(snap, "the final repair")
+        self.guard_branch("the final repair")
+        self.enforce_protect(good, "the final repair")
+        base = p.tests_commit and f"{p.tests_commit}~1"
+        old = {f for f in mine if base and self.git.show_file(base, f) is not None}
+        changed = [f for f in self.git.changed_files(good) if not self.is_managed(f)]
+        allowed = (set(files) | set(mine)) - old
+        stray = [f for f in changed if f not in allowed and not self.is_card(f)]
+        if stray:
+            self.git.restore_paths(good, stray)
+        changed = [f for f in changed if f not in stray]
+        lost = [f for f in changed if f in mine and (not (self.repo / f).exists()
+                                                     or self.refs_in(self.git.show_file(good, f) or "") - self.refs_of_file(f))]
+        said = re.search(r"^\W*(REPAIRED|GIVE UP)\W*:\s*(.+)", res.text or "", re.MULTILINE)
+        why = " ".join(said.group(2).split())[:400] if said else ""
+        ok = bool(changed) and not lost and bool(said) and said.group(1) == "REPAIRED" and self.checks()[0]
+        if not ok:
+            p.final_repair = {"failed": why or ("it removed a test" if lost else "the full run still fails")}
+            self.reset_tree("the final repair did not work")
+            return False
+        if any(f in mine for f in changed):
+            self.lock.lock(list(self.lock.checksums))
+        sha = self.git.commit(self.commit_message("repair what the full run found", kind="fix"), exclude=self.managed())
+        p.final_repair = {"why": why, "files": changed, "commit": sha}
+        p.warnings.append(f"every task was done and the full run failed; repaired in {sha[:8]} ({', '.join(changed)}): {why} — REVIEW: read this commit")
+        self.log(f"repaired at {sha[:8]}: {', '.join(changed)}")
+        self.save()
+        return True
 
     def run_diff_exceeded(self) -> bool:
         total = sum((t["diff"] or {}).get("added", 0) + (t["diff"] or {}).get("removed", 0) for t in self.progress.tasks if t.get("diff"))
@@ -2504,6 +2603,7 @@ class Loop:
             e.pop("review", None)
         if self.progress.test_repairs:  # its commit may hold code that was just reverted; the tests are the same here
             self.progress.test_repairs[-1]["commit"] = self.git.head()
+        self.progress.final_repair = {}  # what it repaired may be gone: the next full run decides again
         self.progress.review = {}
         self.progress.stop_reason = "rolled_back"
         if self.change and self.sync_ticks():  # untick exactly what was reverted, whatever the reverts left behind
