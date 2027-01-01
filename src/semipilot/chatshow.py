@@ -81,6 +81,8 @@ def proposal(o: dict) -> tuple[list[str], list[str]]:
 def review(o: dict) -> tuple[list[str], list[str]]:
     money = _money(o.get("cost_usd_list_price"), o.get("minutes"))
     L = [f"## Built: {o.get('title')}", "", "All checks pass." + (f" It took {money}." if money else "")]
+    for x in o.get("looks") or []:
+        L += ["", f"**Only the look:** {x['what']}"]
     if o.get("size"):
         L += ["", f"**To review:** {o['size']}" + (f" {o['size_over']}" if o.get("size_over") else "")]
     if o.get("not_built"):
@@ -128,7 +130,31 @@ def review(o: dict) -> tuple[list[str], list[str]]:
     return L, ["Fix these first", "It's merged", "Change something"] if serious else ["It's merged", "Fix these first", "Change something"]
 
 
+def look(o: dict) -> tuple[list[str], list[str]]:
+    L = ["## The new look", "", str(o.get("what") or ""), "", f"{o.get('lines')} changed lines. All checks pass."]
+    if o.get("note"):
+        L += ["", f"**First:** {o['note']}"]
+    pictures = o.get("screens") or {}
+    L += ["", "**Look at it now, on your phone or in a narrow window too.** No test can tell whether it looks right. It is in your project folder "
+              "already, so your running app shows it."]
+    if pictures.get("page"):
+        L.append(f"Pictures of the screens: open `{pictures['page']}` in a browser.")
+    elif pictures.get("problem"):
+        L.append(f"No pictures: {pictures['problem']}.")
+    if o.get("test_diff"):
+        names = ", ".join(f"`{f}`" for f in list(o.get("tests") or []) + list(o.get("specs") or []))
+        L += ["", f"**These said the old look and were changed. Is that what you want?** {names}", "```diff", *o["test_diff"], "```"]
+        L += [f"and {o['more_tests']} more lines: `git diff`"] if o.get("more_tests") else []
+    L += ["", "The code:", "```diff", *(o.get("diff") or []), "```"] + ([f"and {o['more']} more lines: `git diff`"] if o.get("more") else [])
+    return L, ["Keep it", "Change something", "Undo it"]
+
+
 SIMPLE = {
+    "short": lambda o: ([f"## {o.get('title')}", "", "**This changes only how it looks.** " + str(o.get("why") or ""), "",
+                         "I propose the short way: no specs, one agent changes it, your checks run, and you look at it in your app before it is kept. "
+                         "If it turns out to be more than the look, it goes the normal way and you approve it first."],
+                        ["Do it the short way", "Write specs first", "Change something"]),
+    "look": look,
     "ready": lambda o: ([f"**Not yet: {o.get('name')}.** {o.get('fix')}"], ["Done, go on", "Stop for today"]),
     "blocked": lambda o: ([f"**{o.get('title')} needs one answer:** {o.get('question')}", "Or say skip to leave that part out."], []),
     "retry": lambda o: ([f"**{o.get('title')} got stuck:** {o.get('why')}", f"What was tried: `{o.get('report')}`"],
@@ -144,7 +170,7 @@ SIMPLE = {
 }
 
 # What the chat sends back for each button (`answer`, except approve and drop, which only the person's command does).
-REPLIES = {"Build it": "approve",
+REPLIES = {"Build it": "approve", "Do it the short way": "y", "Write specs first": "n",
            "Make it smaller": "Make it smaller: only the first useful part, and the rest goes to later.",
            "Done, go on": "y", "Stop for today": "n", "Go on from there": "y", "Plan it again": "new",
            "Fix that first": "n", "Build anyway": "y", "Start that": "y", "Not now": "n", "Keep it": "y", "Undo it": "n",

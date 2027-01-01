@@ -44,7 +44,7 @@ from . import forecast, forge, guard, ready, record
 from . import openspec as osm
 from . import review as review_mod
 from . import risk as risk_mod
-from . import screens, size
+from . import looks, screens, size
 from .activity import spent
 from .config import Layout, instructions_file, knowledge_layer_present
 from .harness import UnknownHarnessError, get_harness
@@ -135,6 +135,7 @@ def keep_awake(cfg: dict) -> Optional[subprocess.Popen]:
 
 
 # ------------------------------------------------------------------------------- the stage's state
+LOOK = re.compile(r"(?:the\s+)?look(?:\s+only)?\s*:\s*(\S.*)", re.IGNORECASE | re.DOTALL)
 FIX = re.compile(r"fix\s+(all|\d+(?:[\s,]+(?:and\s+)?\d+)*)[.!]?$", re.IGNORECASE)
 
 
@@ -312,6 +313,8 @@ class Pilot:
         self.live, self.asking = live, {}
         self.say = say
         self._ask = ask
+        self.not_look = ""     # why a change of the look turned out to be more
+        self.pictured = False  # the person has seen the pictures already
         activity.outlook = lambda text: forecast.short(self.repo, text, time.time())
         self.sleep = sleep_fn
         self.git = Git(self.repo)
@@ -757,6 +760,11 @@ class Pilot:
                 "This is a correction to a stage that is built and waits for review. It built: "
                 + (", ".join(f"{c['title']} ({c['id']})" for c in s.built()) or s.title)
                 + ". Those changes are archived: write new changes on top of what is there. Put nothing in `later`.")
+        only = LOOK.fullmatch(text.strip())
+        if only:  # the person said that it is only the look: nobody has to read the project to find that out
+            text = s.data["request"] = only.group(1).strip()
+            if looks.on(self.cfg):
+                return self.look(text, first_line(text, 70), fix)
         self.say("Reading the project…")
         scope = self.scope(text)
         if scope["questions"]:
@@ -766,6 +774,8 @@ class Pilot:
                 scope = self.scope(text)
         if scope["kind"] == "edit":
             return self.edit(text, scope, fix)
+        if scope["kind"] == "look":
+            return self.propose_look(text, scope, fix)
         if not fix:
             self.name(scope["title"])
         self.take(scope)
@@ -786,6 +796,8 @@ class Pilot:
         esc = (self.cfg.get("autonomy") or {}).get("escalate") or {}
         limit = int(self.scfg.get("max_changes", 4))
         context = s.data.get("context") or ""
+        if self.not_look:
+            context += f"\n\n{self.not_look} So `kind` is `stage`."
         if feedback:
             context += ("\n\nYour proposal was:\n" + json.dumps(s.data.get("scope"), indent=2) + "\n\nThe person answered, and this "
                         f"outranks everything else:\n<answer>{feedback}</answer>\nChange the split only if their answer asks for it; keep "
@@ -800,7 +812,7 @@ class Pilot:
         listed = backlog(self.repo, but=s.follows)  # what `follows` left is in the request already
         for _ in range(3):
             res = r.run("scoper", self.prompt(
-                "stage-scope", request=text, context=context, max_changes=limit, max_lines=size.limit(self.cfg) or 1000, errors=errors, answers=self.answers(),
+                "stage-scope", look_lines=str(looks.settings(self.cfg).get("max_lines") or 0), request=text, context=context, max_changes=limit, max_lines=size.limit(self.cfg) or 1000, errors=errors, answers=self.answers(),
                 product=self.product(), max_later=int(self.scfg.get("max_later", 5)),
                 backlog="\n".join(f"- {i['title']}: {i['summary']}" for i in listed) or "(nothing)",
                 escalate=", ".join(f"`{p}`" for t in ("medium", "high") for p in (esc.get(t) or [])) or "(none)"), "scope")
@@ -818,7 +830,9 @@ class Pilot:
         """Check the scope and normalise it in place. [] = usable."""
         if not o:
             return ["no JSON object found in your answer"]
-        o["kind"] = "edit" if str(o.get("kind")).lower() == "edit" else "stage"
+        o["kind"] = str(o.get("kind")).lower() if str(o.get("kind")).lower() in ("edit", "look") else "stage"
+        if o["kind"] == "look" and (self.not_look or not looks.on(self.cfg)):
+            return ["`kind` cannot be `look` here: answer with a `stage`"]
         o["title"] = " ".join(str(o.get("title") or "Stage").split())
         o["questions"] = [] if answered else [
             {"question": str(q["question"]).strip(), "default": str(q.get("default") or "no").strip(), "split": q.get("split") is not False,
@@ -840,7 +854,7 @@ class Pilot:
         bad = [p for p in o["packages"] if not PACKAGE.match(p)]
         if bad:
             return [f"packages are names with an optional version, nothing else: {', '.join(bad)}"]
-        if o["kind"] == "edit":
+        if o["kind"] in ("edit", "look"):
             o["changes"] = []
             return []
         chs = [c for c in (o.get("changes") or []) if isinstance(c, dict)]
@@ -1197,8 +1211,9 @@ class Pilot:
             self.ready()
             return
         scope = self.scope(s.request, feedback=feedback)
-        if scope["kind"] == "edit":
-            raise StageError("what is left is only an edit: `semipilot --drop`, then ask for just that")
+        if scope["kind"] != "stage":
+            raise StageError("what is left is only " + ("an edit" if scope["kind"] == "edit" else "a change of the look")
+                             + ": `semipilot --drop`, then ask for just that")
         self.take(scope, feedback=f"### The person's answer to your drafts (it outranks everything)\n{feedback}")
 
     @staticmethod
@@ -1579,13 +1594,15 @@ class Pilot:
                                                           if x["title"].lower() not in {l["title"].lower() for l in s.later}],
                 "findings": [{k: v for k, v in x.items() if k != "key"} for x in found],
                 "findings_left_out": sum(c.get("findings_left_out") or 0 for c in built), "sent_back": sum(map(len, (s.data.get("sent_back") or {}).values())),
-                "screens": s.data.get("screens") or {},
+                "screens": s.data.get("screens") or {}, "looks": s.data.get("looks") or [],
                 "minutes": s.minutes, "cost_usd_list_price": s.data.get("cost") or 0,
                 "details": str(text.relative_to(self.repo)) if text.exists() else ""}
 
     def take_pictures(self) -> None:
         """Before the request opens: the finished screens, for the person to compare. Whatever goes wrong here is said and stops nothing."""
         s, head = self.s, self.git.head()
+        if self.pictured:
+            return
         try:
             base = _run_git(self.repo, "merge-base", head, s.base)[1].strip() or s.base
             changed = self.git.run("diff", "--name-only", "--relative", base, head, check=False).splitlines()
@@ -1690,6 +1707,10 @@ class Pilot:
         if left:
             L += ["", "**Not built** (undone: nothing of it is in this request)", ""]
             L += [f"- {c['title']}: {c.get('reason')}" for c in left]
+        for x in s.data.get("looks") or []:
+            L += ["", f"**Only the look: {x['title']}.** {x['what']}", "", f"{x['lines']} changed lines. One agent made it, without specs and without a "
+                  "reviewer; the existing checks pass, and a person looked at it before it was kept."]
+            L += [f"- Test that follows the new look: `{f}`" for f in x["tests"]] + [f"- Spec that follows the new look: `{f}`" for f in x["specs"]]
         L += [""] + [f"Note: {c['title']}: {c['note']}" for c in built if c.get("note")]
         if s.installed:
             L += ["", f"New packages: {', '.join(s.installed)}"]
@@ -1743,6 +1764,7 @@ class Pilot:
         s, start = self.s, self.git.head()
         (self.lay.runs / "asked.json").unlink(missing_ok=True)
         self.say("A small edit. Doing it…")
+        self.settle()  # your checks may need something that is not running
         r, errors, rules = self.runner(), "(none)", guard.from_config(self.cfg)
         for _ in range(2):
             res = r.run("builder", self.prompt("direct-edit", request=text, errors=errors), "edit")
@@ -1777,6 +1799,206 @@ class Pilot:
         s.write()
         self.commit("edit")
         return self.open_request()
+
+    # ------------------------------------------------------------------ only the look: no specs, the person's eyes decide
+    def propose_look(self, text: str, scope: dict, fix: bool) -> int:
+        """The scoper sees that it is only the look: semiPilot proposes the short way, the person decides."""
+        why = first_line(str(scope.get("why") or ""), 300)
+        self.say(f"\n{scope['title']}\n  This changes only how it looks{': ' + why if why else '.'}\n"
+                 "  I propose the short way: no specs, one agent changes it, your checks run, and you look at it before it is kept.")
+        a = self.ask("\nDo it the short way?  y, n (write specs first), or type what to change:  ", "short", title=scope["title"], why=why)
+        low = a.lower().rstrip(".!")
+        if low in YES or not low:
+            return self.look(text, scope["title"], fix)
+        if low in ("q", "quit", "exit", "later", "not now"):
+            self.say("Nothing started.")
+            return 3
+        if low in ("n", "no", "specs", "write specs first"):
+            self.not_look = "The person wants specs for this, although it changes only the look."
+            return self.shape(text, fix)
+        return self.shape(f"{text}\n\nAnd: {a}", fix)  # with that it may be more than the look
+
+    def look(self, text: str, title: str, fix: bool) -> int:
+        s, start = self.s, self.git.head()
+        (self.lay.runs / "asked.json").unlink(missing_ok=True)
+        self.say("Only the look. No specs needed, doing it…")
+        try:
+            self.settle()
+            return self._look(text, title, fix, start)
+        except BaseException:  # stopped, or nobody there to look: nothing half done stays in the project
+            if self.git.head() == start:
+                self.git.reset_hard(start)
+            raise
+
+    def _look(self, text: str, title: str, fix: bool, start: str) -> int:
+        s, said, t0, waited = self.s, "", time.monotonic(), 0.0
+        while True:
+            got = self.make_look(text, said, start)
+            if isinstance(got, str):  # more than the look: the normal way, and its approval comes before anything expensive
+                self.git.reset_hard(start)
+                self.not_look = f"It was tried as a change of the look only, and it is more than that: {got}."
+                self.say(f"It is more than the look: {got}.\nSo it is done the normal way, with specs you approve.")
+                return self.shape(text, fix)
+            if not got["files"]:
+                self.say("Nothing needed changing. " + got["what"])
+                return 0
+            shots = self.look_pictures(start)
+            self.show_look(got, shots)
+            wait = time.monotonic()
+            a = self.ask_look(got, shots, start)
+            waited += time.monotonic() - wait
+            low = a.lower().rstrip(".!")
+            if low in ("n", "no", "undo", "undo it", "drop"):
+                self.git.reset_hard(start)
+                self.say("Undone.")
+                return 0
+            if low in YES:
+                break
+            said = (said + "\n" if said else "") + f"- {a}"
+            self.say("\nChanging it…")
+        if not fix:
+            self.name(title)
+            s.data.update(kind="look", why=got["what"])
+        s.data["looks"] = (s.data.get("looks") or []) + [{"title": title, "what": got["what"], "lines": got["lines"], "tests": got["tests"], "specs": got["specs"]}]
+        s.data["screens"], self.pictured = shots, bool(shots)
+        s.data["minutes"] = round(float(s.minutes) + (time.monotonic() - t0 - waited) / 60, 1)
+        self.git.commit(f"style: {title[:1].lower() + title[1:]}", exclude=[])
+        s.data["status"] = "built"
+        s.write()
+        self.commit("look")
+        return self.open_request()
+
+    def make_look(self, text: str, said: str, start: str):
+        """One version that passes everything: {"files", "tests", "specs", "lines", "what", "diff", "test_diff"}. Or a str: why it is more than the look."""
+        st, r, errors, branch, over = looks.settings(self.cfg), self.runner(), "(none)", self.git.current_branch(), []
+        for _ in range(max(1, int(st.get("attempts") or 3))):
+            res = r.run("builder", self.prompt("look-edit", request=text, said=said, errors=errors, max_lines=str(st["max_lines"]),
+                                               look=screens.words(self.repo, self.cfg), product="", files=", ".join(f"`{f}`" for f in st["files"]),
+                                               answers="Their answers:\n" + self.answers() if self.s.qa else ""), "look")
+            if self.git.current_branch() != branch:
+                raise StageError(f"an agent switched the branch; `git checkout {branch}`, then say it again")
+            more = re.search(r"^\W*MORE THAN LOOK\W*:\s*(.+)", res.text or "", re.MULTILINE)
+            if more:
+                return more.group(1).strip().rstrip(".")[:300]
+            q = blocked_question(res.text)
+            if q:
+                raise StageError(f"not done: {q}")
+            got = self.judge_look(start)
+            got["what"] = first_line(((res.text or "").strip().splitlines() or [""])[-1], 300)  # what it thought aloud comes before
+            if not got["files"]:
+                return got
+            if got["bad"]:
+                raise StageError(f"not done: {got['bad']}")
+            over = got["over"]
+            if over or got["problems"]:
+                errors = "\n".join(f"- {p}" for p in over + got["problems"])
+                continue
+            ok, errors, _ = run_checks(self.cfg, self.repo)
+            if ok:
+                return got
+        if over:
+            return "; ".join(over)
+        raise StageError("the new look breaks a check, so it was undone:\n" + "\n".join(errors.splitlines()[-8:])
+                         + '\nSay it differently, or without "look:" to do it the normal way.')
+
+    def judge_look(self, start: str) -> dict:
+        """What scripts see in the working tree, compared with `start`."""
+        changed = self.git.changed_files(start)
+        bad = guard.scan_change(guard.from_config(self.cfg), changed, self.git.added_lines(start)) if changed else []
+        kinds, read = looks.sort_files(changed, self.cfg), lambda f: (self.repo / f).read_text(encoding="utf-8", errors="ignore") if (self.repo / f).is_file() else None  # noqa: E731
+        was = lambda f: self.git.show_file(start, f)  # noqa: E731
+        lines = sum(self.git.diff_lines(start, paths=kinds["code"])) if kinds["code"] else 0
+        out = {"files": changed, "tests": kinds["tests"], "specs": kinds["specs"], "lines": lines, "bad": guard.describe(bad) if bad else "",
+               "over": looks.more_than_look(kinds, lines, self.cfg, lambda f: was(f) or "", lambda f: read(f) or ""),
+               "problems": [p for p in [looks.spec_problem(f, was(f), read(f)) for f in kinds["specs"]]
+                            + [looks.test_problem(f, was(f), read(f)) for f in kinds["tests"]] if p]}
+        if not (out["over"] or out["problems"] or bad):
+            out["problems"] = [f"{f}: the old test passes with your change too, so it must stay as it was" for f in self.needless(kinds["tests"], start)]
+        out.update(diff=self.diff_of(start, kinds["code"]), test_diff=self.diff_of(start, kinds["tests"] + kinds["specs"]), seen=self.contents(changed))
+        return out
+
+    def needless(self, tests: list[str], start: str) -> list[str]:
+        """The changed tests whose old version passes with the new code. Those had no reason to change."""
+        scoped = [c["name"] for c in self.cfg["checks"] if "{task_tests}" in str(c.get("cmd", ""))]
+        out = []
+        for f in tests if scoped else []:
+            now = (self.repo / f).read_bytes()
+            try:
+                self.git.restore_paths(start, [f])
+                if run_checks(self.cfg, self.repo, only=scoped, task_tests=[f])[0]:
+                    out.append(f)
+            finally:
+                (self.repo / f).write_bytes(now)
+                self.git.run("reset", "-q", "--", f)
+        return out
+
+    def diff_of(self, start: str, files: list[str]) -> list[str]:
+        if not files:
+            return []
+        self.git.run("add", "-N", "--", ".")
+        try:
+            return self.git.run("diff", "--no-color", "-U1", "--relative", start, "--", *files).strip().splitlines()
+        finally:
+            self.git.run("reset", "-q", "--", ".")
+
+    def contents(self, files: list[str]) -> dict:
+        return {f: (self.repo / f).read_bytes() if (self.repo / f).is_file() else None for f in files}
+
+    def look_pictures(self, start: str) -> dict:
+        """Like `take_pictures`, but before anything is committed."""
+        before = self.git.changed_files(start)
+        if not screens.wanted(self.cfg, before):
+            return {}
+        try:
+            self.say("Taking pictures of the screens…")
+            out = self.lay.runs / "look-screens"
+            shots, problem = screens.take(self.repo, self.cfg, out)
+            self.git.restore_paths(start, [f for f in self.git.changed_files(start) if f not in before])
+            return {"shots": shots, "problem": problem, **({"page": screens.page(self.repo, out, "The new look", shots)} if shots else {})}
+        except Exception as e:  # noqa: BLE001
+            return {"shots": [], "problem": f"{type(e).__name__}: {e}"}
+
+    def show_look(self, got: dict, shots: dict) -> None:
+        if self.live:  # the chat shows it (chatshow.look)
+            return
+        self.say(f"\n{got['what']}\n{got['lines']} changed lines, all checks pass.\n")
+        for l in got["diff"][:60] + ([f"… {len(got['diff']) - 60} more lines: git diff"] if len(got["diff"]) > 60 else []):
+            self.say("  " + l)
+        if got["test_diff"]:
+            self.say("\nThese tests or specs said the old look and were changed. Read them:")
+            for l in got["test_diff"][:120] + ([f"… {len(got['test_diff']) - 120} more lines: git diff"] if len(got["test_diff"]) > 120 else []):
+                self.say("  " + l)
+        if shots.get("page"):
+            self.say(f"\nPictures: {self.repo / shots['page']}")
+        self.say("\nLook at it in your app now. No test can tell whether it looks right.")
+
+    def ask_look(self, got: dict, shots: dict, start: str) -> str:
+        """The person's answer. A yes counts for what was checked: when files changed meanwhile, that is settled first."""
+        note = ""
+        while True:
+            a = self.ask((f"\n{note}" if note else "") + "\nKeep it?  y, n (undo it), or type what to change:  ", "look", what=got["what"], lines=got["lines"],
+                         files=got["files"], tests=got["tests"], specs=got["specs"], diff=got["diff"][:60], more=max(0, len(got["diff"]) - 60),
+                         test_diff=got["test_diff"][:120], more_tests=max(0, len(got["test_diff"]) - 120), screens=shots, note=note)
+            if not a:
+                continue
+            if a.lower().rstrip(".!") not in YES:
+                return a
+            extra = [f for f in self.git.changed_files(start) if f not in got["seen"]]
+            if extra:  # `next dev` writes files of its own, or the person works on something else
+                note = f"Other files changed while you looked: {', '.join(extra[:5])}. Undo or stash those first; they are not part of this."
+                continue
+            if self.contents(got["files"]) == got["seen"]:
+                return a
+            self.say("You changed something too. Checking it again…")
+            new = self.judge_look(start)
+            wrong = new["bad"] or "; ".join(new["over"] + new["problems"])
+            if not wrong:
+                ok, errors, _ = run_checks(self.cfg, self.repo)
+                wrong = "" if ok else "a check fails: " + " ".join(errors.splitlines()[-3:])[:400]
+            if not wrong:
+                got.update({k: v for k, v in new.items() if k != "what"})
+                return a
+            note = f"With your own changes it cannot be kept like this: {wrong}"
 
     def commit(self, what: str) -> str:
         """Commit the stage's own files (nothing in private mode: they stay local). Returns HEAD."""

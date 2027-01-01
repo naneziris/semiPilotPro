@@ -99,6 +99,7 @@ OpenSpec too, as draft changes. For small, clear things semiPilot can also scope
 | **Source of truth** | OpenSpec changes and specs, with OpenSpec's file names. Colleagues who use OpenSpec without semiPilot review them as any other change; `tasks.md` is the plan everyone reads. You can stop using semiPilot at any time |
 | **Runs on** | Claude Code or GitHub Copilot CLI, chosen per project |
 | **Stops for you** | twice: to approve a stage, and to review its request |
+| **Only the look** | spacing, sizes, colours: one agent, your checks, and you look at it. Minutes, without specs |
 | **Left out, not waited for** | a change that gets stuck is undone and listed; the rest is delivered |
 | **Knowledge layer** | one short card per module, written with the code, checked by a script, no extra agent calls |
 | **License** | MIT |

@@ -294,6 +294,37 @@ screens:
   timeout_seconds: 300
   when: ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.html", "**/*.css", "**/*.scss"]  # only when one of these changed
 
+# Changes of the look only ("look: more space between the cards", or when the scoper sees that it is nothing else): one agent, your
+# existing checks, and you look at it before it is kept. No specs, no critic, no reviewer. Whatever a script finds to be more than the
+# look is built the normal way. max_lines: 0 = off.
+look:
+  max_lines: 150                 # changed lines in `files`, tests and specs not counted
+  attempts: 3
+  files: ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.html", "**/*.css", "**/*.scss", "**/*.sass", "**/*.less", "**/*.svg",
+          "**/look.ts", "**/styles.ts", "**/theme.ts", "**/*.styles.ts", "**/tailwind.config.*"]  # a project keeps its shared styles here
+  # What makes a screen do something (regular expressions). Counted before and after: a change of the look adds and removes none.
+  behaviour:
+    - "\\bon[A-Z]\\w*="                          # onClick=
+    - "\\buse[A-Z]\\w*\\("                       # useState(
+    - "\\b(?:fetch|setTimeout|setInterval)\\("
+    - "\\bawait\\b"
+    - "\\b(?:action|formAction|method|required|disabled)="
+    - "\\bhref=\\{?[\"'`]?[^\\s\"'`>}]*"            # a link, with where it goes
+    - "[\"']use (?:server|client)[\"']"
+    - "\\b(?:localStorage|sessionStorage|document\\.cookie|dangerouslySetInnerHTML)\\b"
+    - "(?:\\s@|\\bv-on:|\\bon:)[a-z]+="           # Vue, Svelte
+    # what shows in which case; a condition that only picks a class or a style does not count, unless that hides something
+    - "[\\w.!)\\]\"']+\\s*(?:&&|\\|\\||\\?\\?)"
+    - "\\bif\\s*\\([^\\n]*"
+    - "[\\w.)\\]\"']+\\s\\?\\s"
+    - "\\bv-(?:if|else-if|show|for)=[\"'][^\"']*|\\{#(?:if|each)[^}]*"
+    - "\\.(?:filter|find|sort|slice|some|every|reduce)\\("       # which data shows
+    - "<\\w*(?:Hidden|Hide|Show|When|During|Only|Guard|If)[A-Z]?\\w*"   # a component that decides what shows
+    - "(?<!=)>\\s*\\{(?:[\\w.]+|`[^`\\n]*`)\\}"              # a value that is shown
+    - "\\bset[A-Z]\\w*\\("
+    - "\\bkey="
+    - "<(?:script|form|input|button|select|textarea|a|Link)\\b"
+
 # Telling you that a stage is done or needs you. desktop: macOS / Linux notification. command: a shell command of your
 # own, run with SEMIPILOT_TITLE and SEMIPILOT_MESSAGE set, e.g. 'curl -s -d "$SEMIPILOT_MESSAGE" ntfy.sh/<your-topic>'.
 notify:

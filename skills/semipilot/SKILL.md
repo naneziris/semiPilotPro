@@ -5,7 +5,7 @@ license: MIT
 argument-hint: "[what you want, or nothing to continue]"
 metadata:
   author: Nikos Aneziris
-  version: "0.10.0"
+  version: "0.11.0"
   suite: semipilot
 ---
 
@@ -62,6 +62,12 @@ the change itself, fine for small, clear things). A small fix, a typo, continuin
 You cannot run `/openspec-*` for them: tell them to type it. If `/openspec-explore` is unknown, OpenSpec's skills are not installed:
 `openspec init --tools claude,github-copilot --scope project`.
 
+**Only how a screen looks** (spacing, sizes, colours, the order of what is there, closer to a picture): no OpenSpec and no proposal. When that is
+clearly all they want, `start` directly with their words, unchanged. semiPilot sees that it is only the look and proposes the short way (kind
+`short`); they choose. Never tell them to type `look:`, and never add it yourself. After that it comes back with kind `look`: show it, and ask
+them to open the app and really look before they choose, because nothing else checks how it looks. Never answer either one for them. Tell
+them to leave the folder alone until then.
+
 Never build an OpenSpec change with `/openspec-apply-change` on a `semipilot` change: that skips the critic, the approval and the tests
 first. semiPilot builds it.
 
@@ -80,6 +86,7 @@ Every result has `show`, `choices` and `tell_the_person`. Do what `tell_the_pers
    - **Fix these first** → ask which ones (AskUserQuestion, several answers allowed, or all of them), then
      `semipilot chat start "fix 1 3"` with the numbers from the list, or `"fix all"`. Only what they picked. It comes back as a
      proposal for the same request.
+   - **Do it the short way** / **Write specs first** / **Keep it** / **Undo it** → the reply from `replies`, only when they just chose it. **Change something** → ask what, then `answer` with it.
    - **It's merged** / **Go on** → `semipilot chat go`.
    - **Yes, throw it away** → `semipilot chat drop "<title>"`, only when they just chose it.
 3. `state` `refused`: you ran the wrong command, `why` says the right one. Do not bother the person with it.

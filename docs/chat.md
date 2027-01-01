@@ -71,6 +71,11 @@ its checks pass. Someone who uses OpenSpec without semiPilot reviews the change 
 - **The chat costs usage too.** Every question is a turn. It does not watch the build: it sleeps until semiPilot has something to say.
   A new chat for every feature keeps that small.
 
+## Only the look
+
+For spacing, sizes, colours or the order of what is on a screen, say what you want as always. semiPilot sees that it is only the look and proposes
+the short way, without specs: *Do it the short way* or *Write specs first*. When the change is there, the chat asks you to look at it in your app: *Keep it*, *Change something* or *Undo it*. More: [stages.md](stages.md#only-the-look).
+
 ## The findings of the reviewer
 
 When the request is ready, the chat lists what the reviewer agent found, the serious ones first, each with a number. *Fix these first* asks

@@ -77,7 +77,7 @@ def history(runs: Path) -> dict:
         for c in calls:
             if c.get("role") in SPEC_ROLES and c.get("kind") == "ok":
                 roles.setdefault(c["role"], []).append((c["at"], c["duration_s"] / 60))
-            elif c.get("role") == "builder" and c.get("label") != "edit":
+            elif c.get("role") == "builder" and c.get("label") not in ("edit", "look"):
                 key = (f.parent.name, str(c.get("label")).rsplit("-", 1)[0])
                 light.setdefault(key, []).append(c)
     return {"builds": sorted(builds, key=lambda b: b["at"]),
